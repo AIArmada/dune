@@ -259,6 +259,44 @@ rm ci-marker
 composer ci
 test "$(cat ci-marker)" = done
 
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
+if DUNE_TEST_PROCESSES=0 vendor/bin/dune tests > invalid-workers.log 2>&1; then
+    echo "Dune accepted an invalid worker count" >&2
+    exit 1
+fi
+grep -F 'DUNE_TEST_PROCESSES must be an integer' invalid-workers.log
+
+for status in skipped incomplete risky; do
+    case "$status" in
+        skipped) body='self::markTestSkipped("parallel negative control");' ;;
+        incomplete) body='self::markTestIncomplete("parallel negative control");' ;;
+        risky) body='strlen("parallel negative control");' ;;
+    esac
+    cat > tests/ParallelFailureTest.php <<PHP
+<?php
+declare(strict_types=1);
+namespace Tests;
+use PHPUnit\\Framework\\TestCase;
+final class ParallelFailureTest extends TestCase
+{
+    public function testNegativeControl(): void
+    {
+        $body
+    }
+}
+PHP
+    if DUNE_TEST_PROCESSES=2 vendor/bin/dune tests > "parallel-$status.log" 2>&1; then
+        echo "Parallel Dune accepted a $status test" >&2
+        exit 1
+    fi
+    grep -i "$status" "parallel-$status.log"
+    if grep -F '[test-discovery]' "parallel-$status.log"; then
+        echo "Parallel negative control did not reach test execution" >&2
+        exit 1
+    fi
+    rm tests/ParallelFailureTest.php
+done
+
 vendor/bin/dune inventory > inventory.json
 php -r '
 $rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);

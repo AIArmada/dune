@@ -130,6 +130,10 @@ final readonly class Runner
 
     private function tests(): int
     {
+        $workers = getenv('DUNE_TEST_PROCESSES');
+        if ($workers !== false && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
+            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32.');
+        }
         $binary = $this->project->root.'/vendor/bin/pest';
         if (! is_file($binary)) {
             throw new RuntimeException('Missing tool: pest. Run composer install.');
@@ -154,7 +158,12 @@ final readonly class Runner
             return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
         }
 
-        return $this->tool('pest', ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite']);
+        $arguments = ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
+        if ($workers !== false && (int) $workers > 1) {
+            array_push($arguments, '--parallel', '--processes='.$workers);
+        }
+
+        return $this->tool('pest', $arguments);
     }
 
     /** @param list<string> $args */
