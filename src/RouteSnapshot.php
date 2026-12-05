@@ -15,6 +15,7 @@ final class RouteSnapshot
         if ($raw === false) {
             throw new RuntimeException('Cannot read route snapshot: '.$path);
         }
+
         return self::decode($raw);
     }
 
