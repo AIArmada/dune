@@ -63,6 +63,7 @@ final readonly class Architecture
         $visited = [];
         $catalogs = new CatalogSet($this->project);
         $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
+        usort($sources, static fn (array $left, array $right): int => strlen($right['namespace']) <=> strlen($left['namespace']));
         foreach ($catalogs->catalogs as $catalog) {
             $source = $catalog->source;
             foreach ($this->project->phpFiles($source['path']) as $file) {
@@ -113,6 +114,8 @@ final readonly class Architecture
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
         $configuration = $source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1;
+        $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
+        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ! array_any($sources, static fn (array $candidate): bool => $candidate['application']));
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         if ($feature !== null) {
             $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
@@ -222,17 +225,25 @@ final readonly class Architecture
             if ($action && in_array($target, [Container::class, ContainerContract::class, 'Illuminate\Foundation\Application', ApplicationContract::class, ContainerInterface::class], true)) {
                 $report('banned-footgun', $line, 'Actions must inject their actual dependencies, not a service container: '.$target);
             }
+            $targetNamespace = null;
             foreach ($sources as $other) {
-                if ($other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\')) {
+                if (! str_starts_with($target, $other['namespace'].'\\')) {
                     continue;
                 }
-                $otherLocal = substr($target, strlen($other['namespace']) + 1);
+                $targetNamespace = $other['namespace'];
+                if ($targetNamespace === $namespace) {
+                    break;
+                }
+                $otherLocal = substr($target, strlen($targetNamespace) + 1);
                 if ($source === null) {
                     if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $file) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\')) {
                         $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
                     }
 
-                    continue;
+                    break;
+                }
+                if (($feature !== null || $action || preg_match('~^(Platform|Shared|Contracts|Data)/~', $relative)) && preg_match('/^(Host|Drivers)\\\\/', $otherLocal)) {
+                    $report('layer-direction', $line, 'Depend on another package public contract, not its concrete adapter: '.$target);
                 }
                 if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $otherLocal)) {
                     $report('api-leak', $line, 'Public contracts cannot expose another source root internal type: '.$target);
@@ -244,15 +255,15 @@ final readonly class Architecture
                         $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
                     }
                 }
+                break;
             }
-            $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
-            if ($source !== null && ! $source['application'] && str_starts_with($target, 'App\\')) {
+            if ($packageRuntime && str_starts_with($target, 'App\\')) {
                 $report('package-host', $line, 'Package cannot import '.$target);
             }
-            if ($namespace !== '' && str_starts_with($target, $namespace.'\\')) {
+            if ($namespace !== '' && $targetNamespace === $namespace) {
                 $local = substr($target, strlen($namespace) + 1);
                 if (preg_match('/^Features\\\\([^\\\\]+)\\\\(.+)$/D', $local, $match) === 1) {
                     if ($catalog !== null && ! in_array($match[1], $catalog->features, true)) {
@@ -320,7 +331,7 @@ final readonly class Architecture
             if ($source !== null && (in_array($method, ['unguard', 'unguarded'], true) || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
                 $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
             }
-            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === Date::class && $method === 'use'))) {
+            if ($packageRuntime && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands', 'unguard', 'unguarded'], true) || ($class === Date::class && $method === 'use'))) {
                 $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
             }
             if ($source !== null && ! $externalBoundary && in_array($class, [Http::class, Process::class, File::class], true)) {

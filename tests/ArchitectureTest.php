@@ -771,3 +771,46 @@ it('rejects focused and platform-conditional Pest tests', function (): void {
             ->and($errors)->not->toContain('GroupedTest.php');
     });
 });
+
+it('isolates package auxiliary runtime files from host application classes and global settings', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Thing {}',
+        'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return \\App\\Models\\User::class;',
+        'packages/ledger/database/migrations/2026_01_01_000000_bad.php' => '<?php declare(strict_types=1); \\Illuminate\\Database\\Eloquent\\Model::unguard();',
+        'packages/ledger/tests/HostTest.php' => '<?php declare(strict_types=1); use App\\Models\\User; it("uses a host fixture", function (): void {});',
+        'config/app.php' => '<?php declare(strict_types=1); return \\App\\Models\\User::class;',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('packages/ledger/config/ledger.php:1 [package-host]', 'packages/ledger/database/migrations/2026_01_01_000000_bad.php:1 [package-host]')
+            ->and($errors)->not->toContain('HostTest.php', 'config/app.php');
+    });
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Library; final class Thing {}',
+        'config/library.php' => '<?php declare(strict_types=1); return \\App\\Models\\User::class;',
+    ], function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('config/library.php:1 [package-host]');
+    });
+});
+
+it('resolves the most specific package namespace and keeps concrete adapters behind contracts', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Contracts/Gateway.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Contracts; interface Gateway {}',
+        'packages/ledger/src/Drivers/Gateway.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Drivers; final class Gateway implements \\Example\\Ledger\\Contracts\\Gateway {}',
+        'packages/ledger-addon/composer.json' => '{"name":"example/ledger-addon","autoload":{"psr-4":{"Example\\\\Ledger\\\\Addon\\\\":"src/"}}}',
+        'packages/ledger-addon/src/Data/Amount.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Addon\\Data; final readonly class Amount {}',
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public \\Example\\Ledger\\Addon\\Data\\Amount $amount) {} }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function __construct(private \\Example\\Ledger\\Drivers\\Gateway $gateway) {} }',
+        'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; final class Registry { public function get(): string { return \\Example\\Ledger\\Drivers\\Gateway::class; } }',
+        'app/Providers/AppServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Providers; final class AppServiceProvider { public function bindings(): array { return [\\Example\\Ledger\\Contracts\\Gateway::class => \\Example\\Ledger\\Drivers\\Gateway::class]; } }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Actions/Issue.php:1 [layer-direction]', 'Platform/Registry.php:1 [layer-direction]')
+            ->and($errors)->not->toContain('InvoiceId.php', 'AppServiceProvider.php');
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function __construct(private \\Example\\Ledger\\Contracts\\Gateway $gateway) {} }');
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->not->toContain('Actions/Issue.php');
+    });
+});

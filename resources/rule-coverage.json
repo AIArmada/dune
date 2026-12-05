@@ -183,7 +183,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review. Native process and cURL execution calls are also rejected outside adapters in features and package source. Recognized external dependencies and execution are checked throughout application source, not only feature directories. Applications use Host; packages use Drivers or Host."
+      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review. Native process and cURL execution calls are also rejected outside adapters in features and package source. Recognized external dependencies and execution are checked throughout application source, not only feature directories. Applications use Host; packages use Drivers or Host. Features, Actions, Platform and shared boundaries cannot import concrete adapters in other discovered roots; providers can bind public contracts. Dependency classification uses the most specific matching PSR-4 namespace."
     },
     {
       "id": "host-parsing",
@@ -206,7 +206,7 @@
         "ArchitectureTest",
         "package-consumer.sh"
       ],
-      "limitation": "Known global mutation methods and static App references checked."
+      "limitation": "Known global mutation methods and static App references checked. Package runtime auxiliary files (configuration, database, routes and bootstrap) are checked for App references and known host global mutations; tests are not treated as package runtime."
     },
     {
       "id": "php-strict",
