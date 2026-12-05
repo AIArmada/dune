@@ -35,10 +35,24 @@ cat > packages/ledger/composer.json <<'JSON'
 {
     "name": "example/ledger",
     "require": {"php":"^8.5","spatie/laravel-package-tools":"^1.0"},
-    "autoload": {"psr-4":{"Example\\Ledger\\":"src/"}},
+    "autoload": {"psr-4":{"Example\\Ledger\\":"src/","Example\\Ledger\\Database\\Factories\\":"database/factories/"}},
     "extra":{"laravel":{"providers":["Example\\Ledger\\LedgerServiceProvider"]}}
 }
 JSON
+mkdir -p packages/ledger/database/factories
+cat > packages/ledger/database/factories/FeeFactory.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Database\Factories;
+final class FeeFactory
+{
+    /** @return array{subtotal: int} */
+    public function definition(): array
+    {
+        return ['subtotal' => 1000];
+    }
+}
+PHP
 cat > packages/ledger/src/Platform/FeatureModule.php <<'PHP'
 <?php
 declare(strict_types=1);

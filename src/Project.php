@@ -67,6 +67,7 @@ final readonly class Project
         }
         $sources = [];
         $entries = [];
+        $databaseMappings = [];
         foreach ($manifests as $file) {
             $manifest = $this->manifest($file);
             $prefix = $file === 'composer.json' ? '' : dirname($file).'/';
@@ -110,6 +111,22 @@ final readonly class Project
                     if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
+                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $relative)) {
+                        throw new RuntimeException('Move test namespace '.$namespace.' to autoload-dev: '.$file);
+                    }
+                    if (preg_match('~^(.+)\\\\Database\\\\(Factories|Seeders)\\\\$~D', $namespace, $databaseMatch) === 1) {
+                        $directory = 'database/'.strtolower($databaseMatch[2]);
+                        if (! preg_match('~^(packages/[^/]+/)?'.preg_quote($directory, '~').'$~D', $relative, $location) || $this->hasSymlink($relative)) {
+                            throw new RuntimeException('Noncanonical package database namespace mapping: '.$namespace);
+                        }
+                        $package = $location[1] ?? '';
+                        if (! is_file($this->root.'/'.$package.'composer.json') || $this->hasSymlink($package.'composer.json')) {
+                            throw new RuntimeException('Database namespace has no local package manifest: '.$namespace);
+                        }
+                        $databaseMappings[] = ['namespace' => $databaseMatch[1], 'package' => $package];
+
+                        continue;
+                    }
                     if (is_dir($this->root.'/'.$relative)) {
                         $real = realpath($this->root.'/'.$relative);
                         if ($this->hasSymlink($relative) || $real === false || ! str_starts_with($real, $this->root.'/')) {
@@ -125,6 +142,12 @@ final readonly class Project
         }
 
         $sources = array_values(array_unique($sources, SORT_REGULAR));
+        foreach ($databaseMappings as $mapping) {
+            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && ($mapping['package'] === '' ? ! str_starts_with($source['path'], 'packages/') : str_starts_with($source['path'], $mapping['package'])));
+            if (! $covered) {
+                throw new RuntimeException('Database namespace has no matching capability source: '.$mapping['namespace']);
+            }
+        }
         $namespaces = [];
         foreach ($sources as $source) {
             $path = $source['path'];

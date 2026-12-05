@@ -692,3 +692,36 @@ it('limits env access to canonical configuration and rejects unguarded root or a
             ->and($errors)->not->toContain('config/app.php');
     });
 });
+
+it('discovers canonical package database namespaces without treating factories as capabilities', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Example\\\\Ledger\\\\":"packages/ledger/src/","Example\\\\Ledger\\\\Database\\\\Factories\\\\":"packages/ledger/database/factories"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/","Example\\\\Ledger\\\\Database\\\\Factories\\\\":"database/factories/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Thing {}',
+        'packages/ledger/database/factories/ThingFactory.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Database\\Factories; final class ThingFactory {}',
+    ]), function (Project $project): void {
+        expect($project->sources())->toHaveCount(2)
+            ->and($project->paths())->toContain('packages/ledger/database')
+            ->and($project->phpFiles('packages/ledger/database'))->toBe(['packages/ledger/database/factories/ThingFactory.php'])
+            ->and(new Architecture($project)->check())->toBe([]);
+        $manifest = $project->manifest();
+        $manifest['autoload']['psr-4']['Example\\Ledger\\Database\\Factories\\'] = 'database/factories';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Database namespace has no matching capability source');
+    });
+});
+
+it('requires test namespaces to be development autoload mappings', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Example\\\\Tests\\\\":"tests/src/","Tests\\\\":"tests/"}}}',
+        'tests/src/ExampleTest.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'to autoload-dev');
+        $manifest = $project->manifest();
+        $manifest['autoload-dev']['psr-4'] = ['Example\\Tests\\' => 'tests/src/', 'Tests\\' => 'tests/'];
+        $manifest['autoload']['psr-4'] = ['App\\' => 'app/'];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect($project->sources())->toHaveCount(1)
+            ->and($project->paths())->toContain('tests');
+    });
+});
