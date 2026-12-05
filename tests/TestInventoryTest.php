@@ -38,3 +38,25 @@ it('rejects default suite and group filters while allowing ordinary test suite d
         expect($inventory->configurationErrors())->toHaveCount(1);
     });
 });
+
+it('uses the active PHPUnit database declaration and rejects conflicting or unsafe CI targets', function (): void {
+    duneFixture(duneApp([
+        'phpunit.xml.dist' => '<phpunit><php><env name="DB_DATABASE" value="commerce_test"/></php></phpunit>',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        expect($inventory->ciDatabase())->toBe('commerce_test');
+        $file = $project->root.'/phpunit.xml';
+        file_put_contents($file, '<phpunit><php><env name="DB_DATABASE" value="ilmu360_test" force="true"/><server name="DB_DATABASE" value="ilmu360_test"/><env name="DB_CONNECTION" value="pgsql"/><env name="DB_URL" value=""/></php></phpunit>');
+        expect($inventory->ciDatabase())->toBe('ilmu360_test');
+        foreach ([
+            '<env name="DB_DATABASE" value="one"/><server name="DB_DATABASE" value="two"/>' => 'Conflicting DB_DATABASE',
+            '<env name="DB_DATABASE" value="template1"/>' => 'dedicated PostgreSQL CI database',
+            '<env name="DB_DATABASE" value="unsafe;name"/>' => 'safe identifier',
+            '<env name="DB_CONNECTION" value="sqlite"/>' => 'requires DB_CONNECTION=pgsql',
+            '<env name="DB_URL" value="pgsql://external/db"/>' => 'requires an empty DB_URL',
+        ] as $php => $message) {
+            file_put_contents($file, '<phpunit><php>'.$php.'</php></phpunit>');
+            expect(fn () => $inventory->ciDatabase())->toThrow(RuntimeException::class, $message);
+        }
+    });
+});

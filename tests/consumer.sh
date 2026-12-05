@@ -284,9 +284,10 @@ cat > phpunit.xml <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit bootstrap="vendor/autoload.php" colors="true">
     <testsuites><testsuite name="Consumer"><directory>tests</directory></testsuite></testsuites>
+    <php><env name="DB_DATABASE" value="dune_consumer_test" force="true"/><server name="DB_DATABASE" value="dune_consumer_test"/></php>
 </phpunit>
 XML
-export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=dune DB_USERNAME=dune DB_PASSWORD=dune-test
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=dune_consumer_test DB_USERNAME=dune DB_PASSWORD=dune-test
 cat > verify/feature-map/greeting.md <<'MD'
 # Greeting
 
@@ -309,6 +310,9 @@ composer install --no-interaction --prefer-dist
 vendor/bin/dune install
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
+grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
+grep -F "DB_DATABASE: 'dune_consumer_test'" .github/workflows/dune.yml
+grep -F 'Generate disposable application key' .github/workflows/dune.yml
 version_check="$(sed -n '/^      - name: Verify PostgreSQL major version$/{n;n;s/^          //;p;}' .github/workflows/dune.yml)"
 test -n "$version_check"
 bash -e -c "$version_check" | grep -E '^PostgreSQL 19[0-9]{4}$'

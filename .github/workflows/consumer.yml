@@ -9,13 +9,13 @@ jobs:
       postgres:
         image: postgres:19
         env:
-          POSTGRES_DB: dune
+          POSTGRES_DB: dune_consumer_test
           POSTGRES_USER: dune
           POSTGRES_PASSWORD: dune-test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U dune -d dune"
+          --health-cmd "pg_isready -U dune -d dune_consumer_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

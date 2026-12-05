@@ -76,23 +76,26 @@ final readonly class Installer
             $service = <<<'YAML'
     env:
       APP_ENV: testing
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
       DB_CONNECTION: pgsql
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
-      DB_DATABASE: dune
+      DB_DATABASE: '__DUNE_DATABASE__'
       DB_USERNAME: dune
       DB_PASSWORD: dune-test
     services:
       postgres:
         image: postgres:19
         env:
-          POSTGRES_DB: dune
+          POSTGRES_DB: '__DUNE_DATABASE__'
           POSTGRES_USER: dune
           POSTGRES_PASSWORD: dune-test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U dune -d dune"
+          --health-cmd "pg_isready -U dune -d __DUNE_DATABASE__"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -102,8 +105,17 @@ YAML;
         run: >-
           php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { fwrite(STDERR, "Expected PostgreSQL 19\n"); exit(1); } echo "PostgreSQL ".$version.PHP_EOL;'
 YAML;
+            $database = new TestInventory($this->project)->ciDatabase();
+            $service = str_replace('__DUNE_DATABASE__', $database, $service);
             $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
             $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
+            if (is_file($root.'/artisan')) {
+                $key = <<<'YAML'
+      - name: Generate disposable application key
+        run: php -r 'echo "APP_KEY=base64:".base64_encode(random_bytes(32)).PHP_EOL;' >> "$GITHUB_ENV"
+YAML;
+                $workflow = str_replace("      - run: composer install", $key."\n      - run: composer install", $workflow);
+            }
         }
 
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
