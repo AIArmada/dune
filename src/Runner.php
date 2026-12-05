@@ -29,7 +29,7 @@ final readonly class Runner
             return $comparison['same'] ? 0 : 1;
         }
         if (count($args) !== 1) {
-            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|coverage|routes:snapshot|routes:compare <before> <after>|cache:check\n");
+            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|routes:compare <before> <after>|cache:check\n");
 
             return 2;
         }
@@ -37,6 +37,7 @@ final readonly class Runner
         return match ($args[0]) {
             'install', 'sync' => $this->install(),
             'doctor' => $this->report($this->installer->drift()),
+            'verify:map' => $this->report(VerificationMap::check($this->project)),
             'architecture' => $this->report(new Architecture($this->project)->check()),
             'lint' => $this->lint(),
             'format' => $this->tool('pint', ['--config=.dune/pint.json']),
@@ -76,6 +77,10 @@ final readonly class Runner
         }
 
         $results = [$this->report(new Architecture($this->project)->check()), $this->lint(), $this->analyse()];
+
+        if (is_dir($this->project->root.'/verify/feature-map')) {
+            $results[] = $this->report(VerificationMap::check($this->project));
+        }
 
         return max($results);
     }

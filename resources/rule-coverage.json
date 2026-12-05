@@ -294,10 +294,16 @@
       "id": "feature-map",
       "source": ".ai/skills/laravel-dune-verify/SKILL.md § 3; DUNE-UNIVERSAL-SPEC.md § 6",
       "requirement": "Four-H2 feature map structure",
-      "status": "pending",
-      "enforcement": [],
-      "evidence": [],
-      "limitation": "Structural validation not yet implemented."
+      "status": "enforced",
+      "enforcement": [
+        "feature-map",
+        "verify:map"
+      ],
+      "evidence": [
+        "VerificationMapTest",
+        "consumer.sh"
+      ],
+      "limitation": "Checks map structure, not capability inventory completeness or journey evidence quality."
     },
     {
       "id": "verification-harness",

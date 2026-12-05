@@ -21,7 +21,7 @@ final readonly class Installer
     public function managedScripts(): array
     {
         $scripts = [];
-        foreach (['check', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
+        foreach (['check', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
             $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
         }
 

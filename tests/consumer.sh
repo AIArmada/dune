@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config
+mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map
 
 cat > composer.json <<'JSON'
 {
@@ -133,6 +133,23 @@ cat > phpunit.xml <<'XML'
 </phpunit>
 XML
 export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+cat > verify/feature-map/greeting.md <<'MD'
+# Greeting
+
+## Sub-features
+Public greeting.
+
+## How to get to it (user POV)
+Open /greeting.
+
+## Driving it with Pest
+Preconditions:
+Application installed.
+Run the greeting test.
+
+## Gotchas
+No authentication required.
+MD
 touch .env
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
@@ -144,6 +161,7 @@ find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-a
 diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync
 vendor/bin/dune doctor
+vendor/bin/dune verify:map
 composer test
 
 vendor/bin/dune routes:snapshot > before.json

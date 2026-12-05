@@ -20,6 +20,7 @@ final readonly class Architecture
 {
     public const array RULES = [
         'strict-types' => 'Require strict scalar types in production PHP files.',
+        'feature-map' => 'Validate the four required user-facing verification map sections.',
         'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
