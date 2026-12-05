@@ -175,3 +175,23 @@ it('rejects duplicate extension registrations and test suppression shortcuts', f
         expect(new Architecture($project)->check())->toHaveCount(2);
     });
 });
+
+it('enforces explicit feature HTTP route groups including nested groups', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["web"])->group(function (): void { Route::prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); });',
+        'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => "api", "prefix" => "billing", "as" => "billing."], function (): void { Route::get("/", fn () => "ok"); });',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Features/Billing/Routes/web.php', '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::get("/", fn () => "bad");');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[route-group]');
+    });
+});
+
+it('protects generated Laravel cache files in managed tooling configurations', function (): void {
+    duneFixture(duneApp(['bootstrap/cache/services.php' => '<?php return array();']), function (Project $project): void {
+        $files = new Installer($project)->managedFiles();
+        expect($files['.dune/pint.json'])->toContain('bootstrap/cache')
+            ->and($files['.dune/rector.php'])->toContain('bootstrap/cache/*');
+        expect($project->phpFiles('bootstrap'))->toBe([]);
+    });
+});

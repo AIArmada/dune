@@ -128,6 +128,9 @@ final readonly class Runner
                 $result = $this->artisan(['platform:cache'], $environment);
             }
             $result = max($result, $this->artisan(['route:cache'], $environment), $this->artisan(['config:cache'], $environment));
+            if ($result === 0) {
+                $result = $this->artisan(['route:list', '--json'], $environment);
+            }
         } finally {
             if ($platform) {
                 $result = max($result, $this->artisan(['platform:clear'], $environment));

@@ -20,6 +20,7 @@ final readonly class Architecture
 {
     public const array RULES = [
         'strict-types' => 'Require strict scalar types in production PHP files.',
+        'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
@@ -88,6 +89,11 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
+        if ($feature !== null && preg_match('~^Features/[^/]+/Routes/(web|api)\.php$~D', $relative)) {
+            foreach (RouteGroupCheck::violations($ast) as $line) {
+                $report('route-group', $line, 'Place the HTTP route inside explicit Route middleware, prefix and name groups.');
+            }
+        }
         $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
         if ($source !== null && ! preg_match('~(^|/)Database/Migrations/~i', $relative)) {
             $strict = $finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Declare_ && array_any($node->declares, static fn (Node\DeclareItem $item): bool => $item->key->toString() === 'strict_types' && $item->value instanceof Node\Scalar\Int_ && $item->value->value === 1));

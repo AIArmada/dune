@@ -36,7 +36,7 @@ cat > bootstrap/app.php <<'PHP'
 <?php
 declare(strict_types=1);
 use Illuminate\Foundation\Application;
-return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->create();
+return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->withMiddleware()->withExceptions()->create();
 PHP
 cat > bootstrap/providers.php <<'PHP'
 <?php
@@ -133,11 +133,15 @@ cat > phpunit.xml <<'XML'
 </phpunit>
 XML
 export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+touch .env
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
+find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-before.txt
 vendor/bin/dune format
 vendor/bin/dune refactor
 vendor/bin/dune format
+find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-after.txt
+diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync
 vendor/bin/dune doctor
 composer test

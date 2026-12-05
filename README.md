@@ -22,3 +22,5 @@ For conversions, capture `vendor/bin/dune routes:snapshot > before.json` and aga
 `composer arch:check` is also installed as the original Dune verification entrypoint. Feature database writes whose table cannot be statically identified fail closed. A package model may use a configuration-backed `getTable()` instead of a literal table; proving the configuration value is a consumer integration responsibility.
 
 The Laravel consumer workflow installs Dune through a Composer path repository in a disposable Laravel 13 application and verifies HTTP, static enforcement, cache checks, and Boost publishing to Codex. The process adapter is isolated under Drivers behind its contract.
+
+Generated Laravel bootstrap and framework caches are excluded from formatting and Rector. HTTP feature route groups must explicitly set middleware, URI prefix and route-name prefix; the check recognizes Laravel Route facade groups, including nested groups.
