@@ -348,7 +348,7 @@
       "status": "pending",
       "enforcement": [],
       "evidence": [],
-      "limitation": "No independent-agent blinded trials executed; context-size checks are not efficacy evidence."
+      "limitation": "A randomized four-arm model-matrix harness and independent executable acceptance checks are implemented. No independent agent trials or cross-model subjective judge have been executed; fixture tests are not efficacy evidence."
     },
     {
       "id": "development-only",

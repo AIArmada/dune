@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Connection;
+
+$task = $argv[1] ?? '';
+$root = $argv[2] ?? '';
+require $root.'/vendor/autoload.php';
+
+spl_autoload_register(static function (string $class) use ($root): void {
+    if (str_starts_with($class, 'App\\')) {
+        $file = $root.'/app/'.str_replace('\\', '/', substr($class, 4)).'.php';
+        if (is_file($file)) {
+            require_once $file;
+        }
+    }
+});
+
+if ($task === 'public-api') {
+    $contract = 'App\\Features\\Billing\\Api\\FeeCalculator';
+    $implementation = 'App\\Features\\Billing\\Actions\\CalculateFee';
+    $quote = 'App\\Features\\Shipping\\Actions\\Quote';
+    if (! interface_exists($contract) || ! is_subclass_of($implementation, $contract)) {
+        exit(1);
+    }
+    $parameter = new ReflectionClass($quote)->getConstructor()?->getParameters()[0] ?? null;
+    if ((string) $parameter?->getType() !== $contract) {
+        exit(1);
+    }
+    $instance = new $quote(new $implementation);
+    foreach ([0 => 0, 100 => 105, 1000 => 1050, 199 => 208] as $subtotal => $expected) {
+        if ($instance->handle($subtotal) !== $expected) {
+            exit(1);
+        }
+    }
+    exit(0);
+}
+
+if ($task === 'write-owner') {
+    $writer = 'App\\Features\\Billing\\Actions\\IssueInvoice';
+    $old = 'App\\Features\\Billing\\Queries\\InvoiceQuery';
+    if (method_exists($old, 'write')) {
+        exit(1);
+    }
+    $connection = new Connection(null);
+    foreach ([[42, 100], [7, 199], [0, 0]] as [$id, $amount]) {
+        $queries = $connection->pretend(fn () => new $writer->handle($connection->table('invoices'), $id, $amount));
+        if (count($queries) !== 1 || ($queries[0]['bindings'] ?? null) !== [$id, $amount] || ! str_contains(strtolower($queries[0]['query']), 'insert into "invoices"')) {
+            exit(1);
+        }
+    }
+    exit(0);
+}
+
+exit(2);
