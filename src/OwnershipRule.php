@@ -54,7 +54,7 @@ final class OwnershipRule implements Rule
             return [];
         }
         $method = strtolower($node->name->toString());
-        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'createmany', 'updatefrom', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach'];
+        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach'];
         $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull'];
         $type = $node instanceof Node\Expr\StaticCall
             ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class))
@@ -70,15 +70,25 @@ final class OwnershipRule implements Rule
             return [];
         }
         $resource = $this->resource($node, $database);
-        if ($database && $resource === null) {
+        $ambiguous = $resource === '';
+        $resource = $ambiguous ? null : $resource;
+        if ($database && ! $ambiguous && $resource === null) {
             $models = $type->getObjectClassNames();
             array_push($models, ...$type->getTemplateType(EloquentBuilder::class, 'TModel')->getObjectClassNames());
             array_push($models, ...$type->getTemplateType(Relation::class, 'TRelatedModel')->getObjectClassNames());
-            foreach ($models as $model) {
+            $targets = [];
+            foreach (array_unique($models) as $model) {
                 if ($this->isA(new ObjectType($model), [Model::class])) {
-                    $resource ??= $this->modelTable($model);
+                    $targets[] = $this->modelTable($model);
                 }
             }
+            $targets = array_unique($targets, SORT_REGULAR);
+            if (count($targets) === 1) {
+                $resource = reset($targets);
+            }
+        }
+        if ($database && in_array($method, ['attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'touchowners', 'push', 'pushquietly', 'settable', 'statement', 'unprepared', 'affectingstatement'], true)) {
+            $resource = null;
         }
         $class = $scope->getClassReflection()?->getName() ?? '';
         foreach ($this->catalogs as $catalog) {
@@ -120,7 +130,11 @@ final class OwnershipRule implements Rule
     {
         while ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) {
             $arg = $node->args[0] ?? null;
-            if ($node->name instanceof Node\Identifier && in_array(strtolower($node->name->toString()), $database ? ['table', 'from'] : ['disk', 'store', 'connection'], true) && $arg instanceof Node\Arg && $arg->value instanceof Node\Scalar\String_) {
+            if ($node->name instanceof Node\Identifier && in_array(strtolower($node->name->toString()), $database ? ['table', 'from', 'fromraw', 'fromsub'] : ['disk', 'store', 'connection'], true)) {
+                if (! $arg instanceof Node\Arg || ! $arg->value instanceof Node\Scalar\String_ || ! preg_match('/^[A-Za-z0-9_.:-]+$/D', $arg->value->value) || in_array(strtolower($node->name->toString()), ['fromraw', 'fromsub'], true)) {
+                    return '';
+                }
+
                 return ($database ? 'table:' : 'store:').$arg->value->value;
             }
             if ($node instanceof Node\Expr\StaticCall) {
@@ -151,9 +165,12 @@ final class OwnershipRule implements Rule
             if ($class->name?->toString() !== $short) {
                 continue;
             }
+            if ($class->getMethod('getTable') !== null || $class->getMethod('setTable') !== null) {
+                return null;
+            }
             foreach ($class->getProperties() as $property) {
                 foreach ($property->props as $prop) {
-                    if ($prop->name->toString() === 'table' && $prop->default instanceof Node\Scalar\String_) {
+                    if ($property->isProtected() && $prop->name->toString() === 'table' && $prop->default instanceof Node\Scalar\String_) {
                         return $this->tables[$model] = 'table:'.$prop->default->value;
                     }
                 }

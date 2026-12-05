@@ -24,6 +24,24 @@ final readonly class Project
         return $value;
     }
 
+    /** @return list<string> */
+    public function developmentDependencyErrors(): array
+    {
+        $manifests = ['composer.json'];
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $path) {
+            $manifests[] = substr($path, strlen($this->root) + 1);
+        }
+        $errors = [];
+        foreach ($manifests as $path) {
+            $require = $this->manifest($path)['require'] ?? [];
+            if (is_array($require) && isset($require['aiarmada/dune'])) {
+                $errors[] = $path.' [development-only] Move aiarmada/dune from require to require-dev.';
+            }
+        }
+
+        return $errors;
+    }
+
     /** @return list<array{namespace: string, path: string, application: bool}> */
     public function sources(): array
     {

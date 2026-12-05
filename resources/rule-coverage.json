@@ -46,7 +46,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known Laravel mutation calls; unresolved resource targets now fail closed in modular features, but dynamic dispatch, raw external clients and indirect calls can evade recognition."
+      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition."
     },
     {
       "id": "action-shape",
@@ -81,7 +81,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Getter presence is recognized; correctness of a dynamic configured table is not statically proven."
+      "limitation": "Application models cannot override getTable/setTable; package getters remain permitted and require consumer-specific proof."
     },
     {
       "id": "observers-and-entrypoints",
@@ -245,10 +245,14 @@
       "id": "no-legacy",
       "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
       "requirement": "Delete legacy aliases, wrappers and leftovers rather than maintaining compatibility",
-      "status": "judgment",
-      "enforcement": [],
-      "evidence": [],
-      "limitation": "Requires reachability and intent analysis; generic class_alias detection alone does not prove legacy behavior."
+      "status": "partial",
+      "enforcement": [
+        "banned-footgun"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Explicit class_alias is rejected; semantic legacy wrappers, dead files and redundant abstractions still require reachability and intent analysis."
     },
     {
       "id": "toolchain",
@@ -345,6 +349,19 @@
       "enforcement": [],
       "evidence": [],
       "limitation": "No independent-agent blinded trials executed; context-size checks are not efficacy evidence."
+    },
+    {
+      "id": "development-only",
+      "source": "User requirement: development-only Laravel governance package",
+      "requirement": "Dune is installed in require-dev and not imported by consuming production source",
+      "status": "partial",
+      "enforcement": [
+        "development-only"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Direct root and monorepo package requirements and resolved runtime imports are checked; transitive Composer dependencies and arbitrary dynamic imports need consumer validation."
     }
   ]
 }

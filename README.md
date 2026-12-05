@@ -28,3 +28,5 @@ Generated Laravel bootstrap and framework caches are excluded from formatting an
 Run `vendor/bin/dune coverage` (or `composer dune:coverage`) for the machine-readable source audit. It distinguishes enforced, partial, judgment-only and pending requirements; it is not a claim of universal semantic enforcement. Modular writes to an unresolved database or store target fail closed: use a named provable table or store in the owning action.
 
 Run `vendor/bin/dune verify:map` to validate the source specification’s four feature-map sections. The mandatory check validates maps whenever `verify/feature-map` exists. This proves document structure, not journey completeness.
+
+Dune refuses a direct production dependency or imports of its tooling from consumer production sources. Overridden query targets, ambiguous model targets, raw statements, and pivot or multi-model writes without a provable single target are rejected by modular ownership enforcement; use an explicit owned table operation instead.

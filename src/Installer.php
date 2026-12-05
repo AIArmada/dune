@@ -56,6 +56,10 @@ final readonly class Installer
 
     public function install(): void
     {
+        $errors = $this->project->developmentDependencyErrors();
+        if ($errors !== []) {
+            throw new RuntimeException(implode(PHP_EOL, $errors));
+        }
         $manifest = $this->project->manifest();
         $scripts = $manifest['scripts'] ?? [];
         if (! is_array($scripts)) {
@@ -80,7 +84,7 @@ final readonly class Installer
     /** @return list<string> */
     public function drift(): array
     {
-        $errors = [];
+        $errors = $this->project->developmentDependencyErrors();
         $scripts = $this->project->manifest()['scripts'] ?? [];
         foreach ($this->managedScripts() as $name => $command) {
             if (! is_array($scripts) || ($scripts[$name] ?? null) !== $command) {

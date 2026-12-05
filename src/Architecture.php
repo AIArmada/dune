@@ -19,6 +19,7 @@ use RuntimeException;
 final readonly class Architecture
 {
     public const array RULES = [
+        'development-only' => 'Dune must remain a development dependency and must not be imported by consumer runtime source.',
         'strict-types' => 'Require strict scalar types in production PHP files.',
         'feature-map' => 'Validate the four required user-facing verification map sections.',
         'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
@@ -42,7 +43,7 @@ final readonly class Architecture
     /** @return list<string> */
     public function check(): array
     {
-        $errors = [];
+        $errors = $this->project->developmentDependencyErrors();
         $visited = [];
         foreach ($this->project->sources() as $source) {
             $catalog = new Catalog($this->project, $source);
@@ -149,7 +150,7 @@ final readonly class Architecture
                         } elseif ($table !== null && $feature !== null && ($catalog->owners['table:'.$table] ?? null) !== $feature) {
                             $report('model-table', $class->getStartLine(), 'Register the literal table with the owning feature.');
                         }
-                    } elseif ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature) {
+                    } elseif ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature || $class->getMethod('getTable') !== null || $class->getMethod('setTable') !== null) {
                         $report('model-table', $class->getStartLine(), 'Declare a protected literal table owned by this feature.');
                     }
                 }
@@ -172,6 +173,9 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
+            if ($source !== null && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
+                $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
+            }
             if ($source !== null && ! $source['application'] && str_starts_with($target, 'App\\')) {
                 $report('package-host', $line, 'Package cannot import '.$target);
             }
@@ -220,7 +224,7 @@ final readonly class Architecture
                 continue;
             }
             $name = strtolower($call->name->getLast());
-            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
+            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
         }
@@ -230,7 +234,7 @@ final readonly class Architecture
             }
             $class = $call->class->toString();
             $method = strtolower($call->name->toString());
-            if ($source !== null && ($method === 'unguard' || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
+            if ($source !== null && (in_array($method, ['unguard', 'unguarded'], true) || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
                 $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
             }
             if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === Date::class && $method === 'use'))) {

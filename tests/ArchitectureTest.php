@@ -139,6 +139,12 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
         $unresolved = $run('app/Features/Billing/Actions/Issue.php');
         expect($unresolved->isSuccessful())->toBeFalse()
             ->and($unresolved->getOutput())->toContain('architecture.writeOwner', 'unresolved resource');
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from("invoices")->from($table)->insert(["id" => 1]); $query->from("invoices")->fromRaw("other")->delete(); } }');
+        $overridden = $run('app/Features/Billing/Actions/Issue.php');
+        $messages = json_decode($overridden->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($overridden->isSuccessful())->toBeFalse()
+            ->and($messages['totals']['file_errors'])->toBe(2)
+            ->and($overridden->getOutput())->toContain('architecture.writeOwner', 'unresolved resource');
     });
 });
 
@@ -193,5 +199,25 @@ it('protects generated Laravel cache files in managed tooling configurations', f
         expect($files['.dune/pint.json'])->toContain('bootstrap/cache')
             ->and($files['.dune/rector.php'])->toContain('bootstrap/cache/*');
         expect($project->phpFiles('bootstrap'))->toBe([]);
+    });
+});
+
+it('rejects a production Dune dependency and runtime imports while allowing development installation', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"aiarmada/dune":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use AIArmada\\Dune\\Architecture; final readonly class Issue { public function run(Architecture $architecture): void {} }',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'require-dev')
+            ->and(implode("\n", new Architecture($project)->check()))->toContain('[development-only]', 'Consumer runtime code');
+    });
+});
+
+it('rejects application model table overrides and compatibility aliases', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; public function getTable(): string { return "other"; } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function run(): void { class_alias(self::class, "OldIssue"); } }',
+    ]), function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]', '[banned-footgun]');
     });
 });
