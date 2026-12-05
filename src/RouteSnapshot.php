@@ -33,7 +33,6 @@ final class RouteSnapshot
     /**
      * @param  list<array<string, mixed>>  $before
      * @param  list<array<string, mixed>>  $after
-     *
      * @return array{same: bool, removed: array<string, int>, added: array<string, int>}
      */
     public static function compare(array $before, array $after): array
@@ -60,7 +59,6 @@ final class RouteSnapshot
 
     /**
      * @param  list<array<string, mixed>>  $rows
-     *
      * @return array<string, int>
      */
     private static function counts(array $rows): array

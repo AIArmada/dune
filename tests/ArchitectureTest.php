@@ -117,7 +117,6 @@ it('does not allow removing the mandatory test runner or managed scripts', funct
     });
 });
 
-
 it('enforces declared durable write ownership through PHPStan', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
