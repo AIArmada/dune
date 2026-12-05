@@ -114,7 +114,7 @@ final readonly class Architecture
             }
         }
         $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
-        if ($source !== null && ! preg_match('~(^|/)Database/Migrations/~i', $relative)) {
+        if ($source !== null && ! preg_match('~^(?:Features/[^/]+/)?Database/Migrations/~', $relative)) {
             $strict = $finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Declare_ && array_any($node->declares, static fn (Node\DeclareItem $item): bool => $item->key->toString() === 'strict_types' && $item->value instanceof Node\Scalar\Int_ && $item->value->value === 1));
             if ($strict === null) {
                 $report('strict-types', 1, 'Add declare(strict_types=1) to the production file.');
@@ -207,10 +207,17 @@ final readonly class Architecture
         }
         foreach ($dependencies as [$target, $line]) {
             foreach ($sources as $other) {
-                if ($source === null || $other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\')) {
+                if ($other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\')) {
                     continue;
                 }
                 $otherLocal = substr($target, strlen($other['namespace']) + 1);
+                if ($source === null) {
+                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $file) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\')) {
+                        $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
+                    }
+
+                    continue;
+                }
                 if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $otherLocal)) {
                     $report('api-leak', $line, 'Public contracts cannot expose another source root internal type: '.$target);
                 }
@@ -258,9 +265,6 @@ final readonly class Architecture
                 if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $local)) {
                     $report('api-leak', $line, 'Public contract references an internal type: '.$target);
                 }
-            }
-            if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\')) {
-                $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
             $external = self::externalRuntime($target);
             if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && $external) {

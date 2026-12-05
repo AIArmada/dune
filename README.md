@@ -67,3 +67,5 @@ Bootstrap PHP source participates in mandatory ownership analysis without traver
 The strict test gate checks Pest's selected test list (`--list-tests-xml`) with original file metadata for its generated classes against conventional `*Test.php` files in root and discovered package tests directories before executing the suite. Missing files fail the gate; add each package test directory to the root PHPUnit configuration. Test helpers are not counted. This is file-level coverage of discovery, not proof that every individual assertion or behavior is exercised.
 
 Ownership resolves explicit named target arguments regardless of order, rejecting ambiguous argument unpacking rather than mistaking a SQL alias for the table.
+
+Only canonical `database/migrations` and source-root or feature `Database/Migrations` paths are exempt from write ownership; an Action cannot gain the exemption by nesting a similarly named directory. Package bootstrap paths also participate in discovery and analysis, excluding generated bootstrap caches, and root/package configuration, routes and bootstrap cannot wire private feature types directly.

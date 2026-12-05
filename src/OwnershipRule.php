@@ -64,8 +64,17 @@ final class OwnershipRule implements Rule
             : $scope->getType($node->var);
         $file = str_replace('\\', '/', $scope->getFile());
         $relative = substr($file, strlen($this->projectRoot) + 1);
-        if (preg_match('~(^|/)(Database/Migrations|database/migrations)/~', $relative)) {
+        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $relative)) {
             return [];
+        }
+        foreach ($this->catalogs->catalogs as $catalog) {
+            if (str_starts_with($relative, $catalog->source['path'].'/')) {
+                $local = substr($relative, strlen($catalog->source['path']) + 1);
+                if (preg_match('~^(?:Features/[^/]+/)?Database/Migrations/~', $local)) {
+                    return [];
+                }
+                break;
+            }
         }
         $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);

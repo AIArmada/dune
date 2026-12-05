@@ -152,7 +152,7 @@ final readonly class Project
 
         foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $manifest) {
             $package = substr(dirname($manifest), strlen($this->root) + 1);
-            foreach (['config', 'routes', 'database', 'tests'] as $directory) {
+            foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $directory) {
                 $path = $package.'/'.$directory;
                 if (is_dir($this->root.'/'.$path)) {
                     $paths[] = $path;
@@ -186,7 +186,7 @@ final readonly class Project
         $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
         $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file): bool {
             $relative = substr($file->getPathname(), strlen($this->root) + 1);
-            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || $relative === 'bootstrap/cache') {
+            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $relative) === 1) {
                 return false;
             }
             if ($file->isLink()) {

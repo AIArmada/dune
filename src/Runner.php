@@ -112,9 +112,17 @@ final readonly class Runner
 
     private function analyse(): int
     {
-        $paths = array_values(array_filter($this->project->paths(), static fn (string $path): bool => preg_match('~(^|/)(tests|bootstrap)$~D', $path) !== 1));
-        if (is_dir($this->project->root.'/bootstrap')) {
-            array_push($paths, ...$this->project->phpFiles('bootstrap'));
+        $paths = [];
+        foreach ($this->project->paths() as $path) {
+            if (preg_match('~(^|/)tests$~D', $path)) {
+                continue;
+            }
+            if (preg_match('~(^|/)bootstrap$~D', $path)) {
+                array_push($paths, ...$this->project->phpFiles($path));
+
+                continue;
+            }
+            $paths[] = $path;
         }
 
         return $this->tool('phpstan', ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths]);

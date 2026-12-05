@@ -539,3 +539,36 @@ it('resolves named table arguments instead of trusting an alias in the first pos
             ->and($process->getOutput())->not->toContain('of table:alias');
     });
 });
+
+it('exempts only canonical migration paths from ownership checks', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Database/Migrations/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions\\Database\\Migrations; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $query->from("invoices")->delete(); } }',
+        'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\Schema; return new class extends Migration { public function up(): void { Schema::dropIfExists("invoices"); } };',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Database/Migrations/Bad.php', 'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(1)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php')
+            ->and($process->getOutput())->not->toContain('create_invoices.php');
+    });
+});
+
+it('scans package bootstrap without generated cache and rejects private imports in package root files', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
+        'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return \\Example\\Ledger\\Features\\Ledger\\FeatureModule::class;',
+        'packages/ledger/bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\Example\\Ledger\\Features\\Ledger\\FeatureModule::class];',
+        'packages/ledger/bootstrap/cache/generated.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\Actions\\Issue::class];',
+    ]), function (Project $project): void {
+        expect($project->paths())->toContain('packages/ledger/bootstrap')
+            ->and($project->phpFiles('packages/ledger/bootstrap'))->toBe(['packages/ledger/bootstrap/providers.php']);
+        $errors = new Architecture($project)->check();
+        expect($errors)->toHaveCount(2)
+            ->and(implode("\n", $errors))->toContain('config/ledger.php:1 [feature-private]', 'bootstrap/providers.php:1 [feature-private]')
+            ->and(implode("\n", $errors))->not->toContain('generated.php');
+    });
+});
