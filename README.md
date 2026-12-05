@@ -50,3 +50,5 @@ Production Composer autoload entries cannot hide PHP code outside scanned PSR-4 
 PHPStan's result cache includes a hash of the current Dune ownership registry, so changing only a manifest invalidates cached ownership results. Known Laravel transaction boundaries are restricted to Actions and schema mutations to migrations; neither check establishes business-specific transaction correctness.
 
 Constant-string dynamic method names and statically provable table/store constants participate in ownership checking. Public boundaries reject known mutable PHP/Carbon value types and internal types from other scanned source roots. The original shallow-readonly limitation remains for arbitrary object graphs.
+
+Laravel application `dune ci` runs the full Composer test gate followed by cache verification. `cache:check` compares uncached and cached route identity automatically and cleans temporary files, rejecting route drift even when both route listings succeed. Consumer CI must supply its application boot environment (including any required services and credentials); existing platform caches are not overwritten.

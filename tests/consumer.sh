@@ -255,7 +255,7 @@ diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
-composer test
+vendor/bin/dune ci
 
 cat > tests/RuntimeSkipTest.php <<'PHP'
 <?php
@@ -280,7 +280,8 @@ grep -i 'skipped' skipped.log
 rm tests/RuntimeSkipTest.php
 
 vendor/bin/dune routes:snapshot > before.json
-vendor/bin/dune cache:check
+vendor/bin/dune cache:check > cache-comparison.json
+grep -F '"same": true' cache-comparison.json
 vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
 test ! -e bootstrap/cache/platform.php

@@ -15,6 +15,12 @@ final class RouteSnapshot
         if ($raw === false) {
             throw new RuntimeException('Cannot read route snapshot: '.$path);
         }
+        return self::decode($raw);
+    }
+
+    /** @return list<array<string, mixed>> */
+    public static function decode(string $raw): array
+    {
         $rows = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
         if (! is_array($rows) || ! array_is_list($rows)) {
             throw new RuntimeException('Expected an artisan route:list --json array.');

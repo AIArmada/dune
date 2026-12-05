@@ -67,7 +67,15 @@ final readonly class Runner
     {
         $drift = $this->installer->drift();
 
-        return $drift === [] ? $this->process(['composer', 'test']) : $this->report($drift);
+        if ($drift !== []) {
+            return $this->report($drift);
+        }
+        $result = $this->process(['composer', 'test']);
+        if ($result === 0 && is_file($this->project->root.'/artisan')) {
+            return $this->cacheCheck();
+        }
+
+        return $result;
     }
 
     private function check(): int
@@ -130,12 +138,20 @@ final readonly class Runner
         }
         $result = 0;
         try {
+            $before = $this->captureRoutes($environment);
             if ($platform) {
                 $result = $this->artisan(['platform:cache'], $environment);
             }
-            $result = max($result, $this->artisan(['route:cache'], $environment), $this->artisan(['config:cache'], $environment));
             if ($result === 0) {
-                $result = $this->artisan(['route:list', '--json'], $environment);
+                $result = $this->artisan(['config:cache'], $environment);
+            }
+            if ($result === 0) {
+                $result = $this->artisan(['route:cache'], $environment);
+            }
+            if ($result === 0) {
+                $comparison = RouteSnapshot::compare($before, $this->captureRoutes($environment));
+                $this->output($comparison);
+                $result = $comparison['same'] ? 0 : 1;
             }
         } finally {
             if ($platform) {
@@ -149,6 +165,19 @@ final readonly class Runner
         }
 
         return $result;
+    }
+
+    /**
+     * @param  array<string, string>  $environment
+     * @return list<array<string, mixed>>
+     */
+    private function captureRoutes(array $environment): array
+    {
+        if (! is_file($this->project->root.'/artisan')) {
+            throw new RuntimeException('This verification command requires a Laravel application.');
+        }
+
+        return RouteSnapshot::decode($this->executor->capture([PHP_BINARY, 'artisan', 'route:list', '--json'], $this->project->root, $environment));
     }
 
     /**

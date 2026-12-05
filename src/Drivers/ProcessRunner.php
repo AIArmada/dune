@@ -17,4 +17,12 @@ final readonly class ProcessRunner implements ProcessExecutor
             fwrite($type === Process::ERR ? STDERR : STDOUT, $buffer);
         });
     }
+
+    public function capture(array $command, string $directory, array $environment): string
+    {
+        $process = new Process($command, $directory, $environment, null, null);
+        $process->mustRun();
+
+        return $process->getOutput();
+    }
 }
