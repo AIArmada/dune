@@ -312,6 +312,15 @@ grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
 grep -F "DB_DATABASE: 'dune_consumer_test'" .github/workflows/dune.yml
+grep -F "DB_URL: ''" .github/workflows/dune.yml
+cp phpunit.xml phpunit.xml.saved
+php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</php>", "<server name=\"DB_HOST\" value=\"external.example\"/></php>", file_get_contents($file)));'
+if vendor/bin/dune install --dry-run > unsafe-database.log 2>&1; then
+    echo "Dune accepted a forced external database host" >&2
+    exit 1
+fi
+grep -F 'Forced DB_HOST conflicts' unsafe-database.log
+mv phpunit.xml.saved phpunit.xml
 grep -F 'Generate disposable application key' .github/workflows/dune.yml
 key_check="$(sed -n '/^      - name: Generate disposable application key$/{n;s/^        run: //;p;}' .github/workflows/dune.yml)"
 test -n "$key_check"

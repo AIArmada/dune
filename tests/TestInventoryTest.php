@@ -54,9 +54,23 @@ it('uses the active PHPUnit database declaration and rejects conflicting or unsa
             '<env name="DB_DATABASE" value="unsafe;name"/>' => 'safe identifier',
             '<env name="DB_CONNECTION" value="sqlite"/>' => 'requires DB_CONNECTION=pgsql',
             '<env name="DB_URL" value="pgsql://external/db"/>' => 'requires an empty DB_URL',
+            '<server name="DB_HOST" value="external.example"/>' => 'Forced DB_HOST conflicts',
+            '<env name="DB_PORT" value="5433" force="1"/>' => 'Forced DB_PORT conflicts',
+            '<env name="DB_USERNAME" value="other" force="true"/>' => 'Forced DB_USERNAME conflicts',
+            '<server name="DB_PASSWORD" value="not-the-ci-password"/>' => 'Forced DB_PASSWORD conflicts',
         ] as $php => $message) {
             file_put_contents($file, '<phpunit><php>'.$php.'</php></phpunit>');
             expect(fn () => $inventory->ciDatabase())->toThrow(RuntimeException::class, $message);
+        }
+        file_put_contents($file, '<phpunit><php><env name="DB_HOST" value="local-dev"/><env name="DB_PASSWORD" value="local-dev-password"/><server name="DB_HOST" value="localhost"/><env name="DB_PORT" value="5432" force="true"/><env name="DB_USERNAME" value="dune" force="true"/><env name="DB_PASSWORD" value="dune-test" force="true"/></php></phpunit>');
+        expect($inventory->ciDatabase())->toBe('dune');
+        file_put_contents($file, '<phpunit><php><env name="DB_PASSWORD" value="do-not-print-this-password" force="true"/></php></phpunit>');
+        try {
+            $inventory->ciDatabase();
+            throw new LogicException('Expected an invalid password override to fail.');
+        } catch (RuntimeException $exception) {
+            expect($exception->getMessage())->toContain('Forced DB_PASSWORD conflicts')
+                ->not->toContain('do-not-print-this-password');
         }
     });
 });

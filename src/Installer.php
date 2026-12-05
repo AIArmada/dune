@@ -80,6 +80,7 @@ final readonly class Installer
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       DB_CONNECTION: pgsql
+      DB_URL: ''
       DB_HOST: 127.0.0.1
       DB_PORT: 5432
       DB_DATABASE: '__DUNE_DATABASE__'

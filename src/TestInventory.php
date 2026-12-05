@@ -78,6 +78,16 @@ final readonly class TestInventory
                 if ($name === 'DB_URL' && $value !== '') {
                     throw new RuntimeException('Generated Laravel CI requires an empty DB_URL in '.$configuration['file'].'; use the disposable service connection.');
                 }
+                $serviceValues = [
+                    'DB_HOST' => ['127.0.0.1', 'localhost'],
+                    'DB_PORT' => ['5432'],
+                    'DB_USERNAME' => ['dune'],
+                    'DB_PASSWORD' => ['dune-test'],
+                ];
+                $overrides = $entry->localName === 'server' || in_array($entry->getAttribute('force'), ['true', '1'], true);
+                if ($overrides && isset($serviceValues[$name]) && ! in_array($value, $serviceValues[$name], true)) {
+                    throw new RuntimeException('Forced '.$name.' conflicts with the disposable PostgreSQL CI service in '.$configuration['file'].'. Remove the override and use the workflow environment.');
+                }
                 if ($name === 'DB_DATABASE') {
                     $databases[] = $value;
                 }
