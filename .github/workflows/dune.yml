@@ -1,0 +1,16 @@
+name: Dune
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  dune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: php bin/dune ci

@@ -1,0 +1,42 @@
+{
+    "name": "aiarmada/dune",
+    "description": "Executable Laravel Dune architecture governance and Boost guidelines",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "nikic/php-parser": "^5.0",
+        "phpstan/phpstan": "^2.1",
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.0",
+        "rector/rector": "^2.0",
+        "pestphp/pest": "^4.0",
+        "symfony/process": "^7.2 || ^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "AIArmada\\Dune\\": "src/"
+        }
+    },
+    "bin": [
+        "bin/dune"
+    ],
+    "suggest": {
+        "laravel/boost": "Distributes the Dune guidelines and skills in Laravel applications",
+        "orchestra/testbench": "Boots a Laravel application for package integration tests"
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "dune:check": "@php bin/dune check",
+        "test": [
+            "@dune:check",
+            "pest"
+        ],
+        "ci": "@php bin/dune ci"
+    }
+}

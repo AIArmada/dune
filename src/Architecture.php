@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use PhpParser\Node;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
+use RuntimeException;
+
+final readonly class Architecture
+{
+    public const RULES = [
+        'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
+        'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
+        'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
+        'package-host' => 'Packages cannot import App or mutate Laravel host globals.',
+        'api-shape' => 'Public feature APIs and shared contracts must be immutable.',
+        'api-leak' => 'Public boundaries cannot reference Laravel runtime or private feature types.',
+        'action-shape' => 'Concrete feature actions must be final readonly.',
+        'model-table' => 'Concrete feature models need a literal owned table.',
+        'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
+        'banned-footgun' => 'Reject sleep, env outside config, global unguard, and service location in actions.',
+        'no-suppression' => 'Reject inline static-analysis and test suppressions.',
+        'comment-hygiene' => 'Reject narrative comments except explicit legal, contract and external-constraint forms.',
+        'architecture.writeOwner' => 'PHPStan resolves durable write calls and verifies declared writers.',
+    ];
+
+    public function __construct(private Project $project) {}
+
+    /** @return list<string> */
+    public function check(): array
+    {
+        $errors = [];
+        $visited = [];
+        foreach ($this->project->sources() as $source) {
+            $catalog = new Catalog($this->project, $source);
+            foreach ($this->project->phpFiles($source['path']) as $file) {
+                $visited[$file] = true;
+                array_push($errors, ...$this->inspect($file, $catalog));
+            }
+        }
+        foreach (['tests', 'routes', 'config', 'database'] as $path) {
+            if (! is_dir($this->project->root.'/'.$path)) {
+                continue;
+            }
+            foreach ($this->project->phpFiles($path) as $file) {
+                if (! isset($visited[$file])) {
+                    array_push($errors, ...$this->inspect($file, null));
+                }
+            }
+        }
+
+        return array_values(array_unique($errors));
+    }
+
+    /** @return list<string> */
+    private function inspect(string $file, ?Catalog $catalog): array
+    {
+        $code = file_get_contents($this->project->root.'/'.$file);
+        if ($code === false) {
+            throw new RuntimeException('Cannot read '.$file);
+        }
+        $errors = [];
+        $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
+            $errors[] = $file.':'.$line.' ['.$rule.'] '.$detail;
+        };
+        $parser = (new ParserFactory)->createForNewestSupportedVersion();
+        $ast = $parser->parse($code) ?? [];
+        $ast = (new NodeTraverser(new NameResolver))->traverse($ast);
+        $finder = new NodeFinder;
+        $source = $catalog?->source;
+        $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
+        $namespace = $source['namespace'] ?? '';
+        $feature = $catalog?->feature($relative);
+        $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
+        $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
+        $model = $feature !== null && preg_match('~^Features/[^/]+/Models/~', $relative) === 1;
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $class) {
+            if ($class->name === null) {
+                continue;
+            }
+            $declared = $class->namespacedName->toString();
+            if ($source !== null && $declared !== $namespace.'\\'.str_replace('/', '\\', substr($relative, 0, -4))) {
+                $report('namespace-path', $class->getStartLine(), 'Declaration must match its PSR-4 path: '.$declared);
+            }
+            if ($class instanceof Node\Stmt\Class_) {
+                if ($public && (! $class->isFinal() || ! $class->isReadonly())) {
+                    $report('api-shape', $class->getStartLine(), 'Use a final readonly boundary DTO, interface or enum.');
+                }
+                if ($action && ! $class->isAbstract() && (! $class->isFinal() || ! $class->isReadonly())) {
+                    $report('action-shape', $class->getStartLine(), 'Use a concrete final readonly action.');
+                }
+                if ($model && ! $class->isAbstract()) {
+                    $table = null;
+                    foreach ($class->getProperties() as $property) {
+                        foreach ($property->props as $prop) {
+                            if ($prop->name->toString() === 'table' && $property->isProtected() && $prop->default instanceof Node\Scalar\String_) {
+                                $table = $prop->default->value;
+                            }
+                        }
+                    }
+                    if ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature) {
+                        $report('model-table', $class->getStartLine(), 'Declare a protected literal table owned by this feature.');
+                    }
+                }
+            } elseif ($public && $class instanceof Node\Stmt\Trait_) {
+                $report('api-shape', $class->getStartLine(), 'Traits are not public boundary contracts.');
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Name::class) as $name) {
+            $target = $name->toString();
+            $line = $name->getStartLine();
+            if ($source !== null && ! $source['application'] && str_starts_with($target, 'App\\')) {
+                $report('package-host', $line, 'Package cannot import '.$target);
+            }
+            if ($namespace !== '' && str_starts_with($target, $namespace.'\\')) {
+                $local = substr($target, strlen($namespace) + 1);
+                if (preg_match('/^Features\\\\([^\\\\]+)\\\\(.+)$/D', $local, $match) === 1) {
+                    if (preg_match('~^(Platform|Host|Drivers|Shared|Contracts|Data)/~', $relative) === 1) {
+                        $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
+                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\')) {
+                        $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
+                    } elseif ($public && ! str_starts_with($match[2], 'Api\\')) {
+                        $report('api-leak', $line, 'Public contracts cannot expose '.$target);
+                    }
+                }
+                if (str_starts_with($relative, 'Platform/') && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
+                    $report('layer-direction', $line, 'Platform must not depend on '.$target);
+                }
+                if ($feature !== null && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
+                    $report('layer-direction', $line, 'Depend on a shared contract, not '.$target);
+                }
+            }
+            if ($public && str_starts_with($target, 'Illuminate\\')) {
+                $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Expr\FuncCall::class) as $call) {
+            if (! $call->name instanceof Node\Name) {
+                continue;
+            }
+            $name = strtolower($call->name->getLast());
+            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump'], true)) || ($name === 'env' && ! str_starts_with($relative, 'config/')) || ($action && in_array($name, ['app', 'resolve'], true))) {
+                $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Expr\StaticCall::class) as $call) {
+            if (! $call->class instanceof Node\Name || ! $call->name instanceof Node\Identifier) {
+                continue;
+            }
+            $class = $call->class->toString();
+            $method = strtolower($call->name->toString());
+            if ($source !== null && ($method === 'unguard' || ($class === 'Illuminate\\Support\\Sleep' && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
+                $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
+            }
+            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === 'Illuminate\\Support\\Facades\\Date' && $method === 'use'))) {
+                $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
+            }
+            if ($feature !== null && in_array($class, ['Illuminate\\Support\\Facades\\Http', 'Illuminate\\Support\\Facades\\Process', 'Illuminate\\Support\\Facades\\File'], true)) {
+                $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
+            }
+        }
+        foreach (token_get_all($code) as $token) {
+            if (! is_array($token) || ! in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+            $comment = $token[1];
+            if (preg_match('/@phpstan-ignore|@psalm-suppress|phpcs:ignore|@(?:skip|incomplete)\b/i', $comment)) {
+                $report('no-suppression', $token[2], 'Fix the diagnostic instead of suppressing it.');
+            } elseif ($source !== null && ! preg_match('/@(?:license|copyright|param|return|var|template|implements|extends|property|method)\b|SPDX-License-Identifier|prettier-ignore|https:\/\/(?:github\.com|[^ ]+\/rfc)/i', $comment) && ! ($public && $token[0] === T_DOC_COMMENT)) {
+                $report('comment-hygiene', $token[2], 'Replace narrative comments with types, tests or explicit external references.');
+            }
+        }
+        if (str_starts_with($file, 'tests/')) {
+            foreach ($finder->findInstanceOf($ast, Node\Expr\MethodCall::class) as $call) {
+                if ($call->name instanceof Node\Identifier && in_array(strtolower($call->name->toString()), ['skip', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
+                    $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete.');
+                }
+            }
+        }
+
+        return $errors;
+    }
+}

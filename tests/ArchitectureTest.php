@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+use AIArmada\Dune\Architecture;
+use AIArmada\Dune\Installer;
+use AIArmada\Dune\Project;
+
+function duneFixture(array $files, Closure $test): void
+{
+    $root = sys_get_temp_dir().'/dune-'.bin2hex(random_bytes(8));
+    mkdir($root);
+    try {
+        foreach ($files as $path => $content) {
+            $file = $root.'/'.$path;
+            if (! is_dir(dirname($file))) {
+                mkdir(dirname($file), 0775, true);
+            }
+            file_put_contents($file, $content);
+        }
+        $test(new Project($root));
+    } finally {
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($iterator as $file) {
+            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+        }
+        rmdir($root);
+    }
+}
+
+function duneApp(array $extra = []): array
+{
+    return array_replace([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; }',
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
+    ], $extra);
+}
+
+it('accepts valid feature boundaries and ownership', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        expect((new Architecture($project))->check())->toBe([]);
+    });
+});
+
+it('rejects private cross-feature dependencies, mutable contracts and undeclared tables', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "other"; }',
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
+    ]), function (Project $project): void {
+        $result = implode("\n", (new Architecture($project))->check());
+        expect($result)->toContain('[feature-private]', '[api-shape]', '[api-leak]', '[model-table]', '[banned-footgun]');
+    });
+});
+
+it('rejects duplicate ownership', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{"table:invoices":["App\\\\Features\\\\Shipping\\\\Actions\\\\Ship"]}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
+    ]), function (Project $project): void {
+        expect(fn () => (new Architecture($project))->check())->toThrow(RuntimeException::class, 'duplicate resource');
+    });
+});
+
+it('installs idempotently while preserving test commands and detecting drift', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        $first = file_get_contents($project->root.'/composer.json');
+        $installer->install();
+        expect(file_get_contents($project->root.'/composer.json'))->toBe($first)
+            ->and($project->manifest()['scripts']['test'])->toBe(['@dune:check', 'pest --parallel'])
+            ->and($installer->drift())->toBe([]);
+        file_put_contents($project->root.'/.dune/phpstan.neon', "parameters:\n    level: 0\n");
+        expect(implode("\n", $installer->drift()))->toContain('.dune/phpstan.neon');
+    });
+});
+
+it('rejects package dependencies on the host application', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Thing.php' => '<?php namespace Example\\Library; use App\\Models\\User; final class Thing { public function run(User $user): void {} }',
+    ], function (Project $project): void {
+        expect(implode("\n", (new Architecture($project))->check()))->toContain('[package-host]');
+    });
+});
