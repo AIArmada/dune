@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
+mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} database/migrations app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
 
 cat > composer.json <<'JSON'
 {
@@ -151,7 +151,7 @@ abstract class FeatureModule extends ServiceProvider
     }
 }
 PHP
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{}}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
 cat > app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -204,6 +204,58 @@ Route::middleware([])->prefix('greeting')->name('greeting.')->group(function ():
     Route::get('/', GreetController::class)->name('show');
 });
 PHP
+cat > database/migrations/2026_01_01_000000_create_greetings_table.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('greetings', function (Blueprint $table): void {
+            $table->id();
+            $table->string('message');
+        });
+    }
+};
+PHP
+cat > app/Features/Greeting/Actions/RecordGreeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use Illuminate\Database\ConnectionInterface;
+use RuntimeException;
+final readonly class RecordGreeting
+{
+    public function __construct(private ConnectionInterface $db) {}
+    public function handle(string $message, bool $fail = false): void
+    {
+        $this->db->transaction(function () use ($message, $fail): void {
+            $this->db->table('greetings')->insert(['message' => $message]);
+            if ($fail) {
+                throw new RuntimeException('Deliberate rollback');
+            }
+        });
+    }
+}
+PHP
+cat > tests/GreetingPersistenceTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Features\Greeting\Actions\RecordGreeting;
+use Illuminate\Support\Facades\DB;
+uses(Tests\TestCase::class);
+it('commits owned writes and rolls back failed action transactions on PostgreSQL', function (): void {
+    expect(DB::connection()->getDriverName())->toBe('pgsql');
+    $this->artisan('migrate:fresh', ['--force' => true])->assertSuccessful();
+    $writer = $this->app->make(RecordGreeting::class);
+    $writer->handle('committed');
+    expect(fn () => $writer->handle('rolled back', true))->toThrow(RuntimeException::class, 'Deliberate rollback');
+    expect(DB::table('greetings')->pluck('message')->all())->toBe(['committed']);
+});
+PHP
 cat > tests/TestCase.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -225,7 +277,7 @@ cat > phpunit.xml <<'XML'
     <testsuites><testsuite name="Consumer"><directory>tests</directory></testsuite></testsuites>
 </phpunit>
 XML
-export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync DB_CONNECTION=pgsql DB_HOST="${DB_HOST:-127.0.0.1}" DB_PORT="${DB_PORT:-5432}" DB_DATABASE="${DB_DATABASE:-dune}" DB_USERNAME="${DB_USERNAME:-dune}" DB_PASSWORD="${DB_PASSWORD:-dune-test}"
 cat > verify/feature-map/greeting.md <<'MD'
 # Greeting
 
@@ -256,6 +308,27 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 vendor/bin/dune ci
+
+mkdir -p app/Features/Greeting/Queries
+cat > app/Features/Greeting/Queries/BadWrite.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Queries;
+use Illuminate\Database\ConnectionInterface;
+final readonly class BadWrite
+{
+    public function handle(ConnectionInterface $db): void
+    {
+        $db->table('greetings')->delete();
+    }
+}
+PHP
+if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
+    echo "Dune accepted a non-owning PostgreSQL write" >&2
+    exit 1
+fi
+grep -F 'architecture.writeOwner' unauthorized-write.log
+rm app/Features/Greeting/Queries/BadWrite.php
 
 cat > tests/RuntimeSkipTest.php <<'PHP'
 <?php

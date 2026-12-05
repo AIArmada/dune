@@ -17,12 +17,12 @@ final readonly class Project
     /** @return array<string, mixed> */
     public function manifest(string $file = 'composer.json'): array
     {
-        $value = json_decode((string) file_get_contents($this->root.'/'.$file), true, 512, JSON_THROW_ON_ERROR);
-        if (! is_array($value)) {
-            throw new RuntimeException('Expected JSON object: '.$file);
+        $contents = file_get_contents($this->root.'/'.$file);
+        if ($contents === false) {
+            throw new RuntimeException('Cannot read JSON document: '.$file);
         }
 
-        return $value;
+        return JsonDocument::decode($contents, $file);
     }
 
     /** @return list<string> */

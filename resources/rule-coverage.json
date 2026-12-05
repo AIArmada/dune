@@ -19,7 +19,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Manifest entries must resolve to concrete declared PHP classes. Real provider discovery is verified separately. An overridden application feature boot must start with an unconditional parent::boot() call."
+      "limitation": "Manifest entries must resolve to concrete declared PHP classes. Real provider discovery is verified separately. An overridden application feature boot must start with an unconditional parent::boot() call. Duplicate JSON keys, including escaped equivalents, are rejected before declarations are interpreted."
     },
     {
       "id": "feature-isolation",
@@ -71,9 +71,10 @@
         "architecture.transactionOwner"
       ],
       "evidence": [
-        "ArchitectureTest"
+        "ArchitectureTest",
+        "consumer.sh"
       ],
-      "limitation": "Recognized Laravel connection transaction/begin/commit/rollback calls are restricted to Actions. Whether a transaction is needed and whether actor/tenant authorization, rollback and idempotency are correct require feature-specific behavioral tests."
+      "limitation": "Recognized Laravel connection transaction/begin/commit/rollback calls are restricted to Actions. Whether a transaction is needed and whether actor/tenant authorization, rollback and idempotency are correct require feature-specific behavioral tests. The PostgreSQL consumer exercises commit and rollback of a declared writer; this does not prove arbitrary consumer business transactions."
     },
     {
       "id": "models",

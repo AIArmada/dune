@@ -490,3 +490,18 @@ it('rejects conditional parent boot and disabled application model mass assignme
         expect(implode("\n", new Architecture($project)->check()))->toContain('begin with parent::boot()', 'mass-assignment protection');
     });
 });
+
+it('rejects duplicate JSON keys including escaped equivalents without confusing nested objects', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"table:\\u0069nvoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate JSON key table:invoices');
+    });
+    duneFixture(duneApp([
+        'composer.lock' => '{"packages":[{"name":"first","extra":{"name":"nested"}},{"name":"second"}],"packages-dev":[]}',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/composer.json', '{"name":"example/app","autoload":{},"autoload":{"psr-4":{"App\\\\":"app/"}}}');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate JSON key autoload');
+    });
+});

@@ -5,6 +5,20 @@ permissions:
 jobs:
   laravel:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: dune
+          POSTGRES_USER: dune
+          POSTGRES_PASSWORD: dune-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dune -d dune"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -19,6 +33,7 @@ jobs:
         with:
           php-version: '8.4'
           tools: composer:v2
+          extensions: pdo_pgsql
           coverage: none
       - name: Install and verify real Laravel consumer
         run: bash tests/consumer.sh
