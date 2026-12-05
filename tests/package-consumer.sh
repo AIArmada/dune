@@ -27,7 +27,7 @@ cat > composer.json <<'JSON'
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
-    "scripts": {"test": "pest"}
+    "scripts": {"test": "pest", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
@@ -212,7 +212,9 @@ vendor/bin/dune format
 vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
-vendor/bin/dune ci
+vendor/bin/dune doctor
+composer ci
+test "$(cat ci-marker)" = done
 
 mkdir -p packages/ledger/tests
 cat > packages/ledger/tests/FeeTest.php <<'PHP'
@@ -237,7 +239,10 @@ vendor/bin/dune format
 vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
-vendor/bin/dune ci
+vendor/bin/dune doctor
+rm ci-marker
+composer ci
+test "$(cat ci-marker)" = done
 
 vendor/bin/dune inventory > inventory.json
 php -r '

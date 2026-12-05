@@ -24,4 +24,5 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: composer install --no-interaction --prefer-dist
-      - run: php bin/dune ci
+      - run: php bin/dune doctor
+      - run: composer ci

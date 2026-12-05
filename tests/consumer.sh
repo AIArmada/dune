@@ -321,7 +321,7 @@ diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
-vendor/bin/dune ci
+composer ci
 
 mkdir -p app/Features/Greeting/Queries
 cat > app/Features/Greeting/Queries/BadWrite.php <<'PHP'
