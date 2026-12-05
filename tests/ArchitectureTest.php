@@ -642,10 +642,11 @@ it('requires Actions to inject concrete dependencies rather than the Laravel or 
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Contracts\\Container\\Container; final readonly class Issue { public function __construct(private Container $container) {} }',
         'app/Features/Billing/Actions/Other.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Psr\\Container\\ContainerInterface; final readonly class Other { public function __construct(private ContainerInterface $container) {} }',
+        'app/Features/Billing/Actions/FindService.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Foundation\\Application; final readonly class FindService { public function __construct(private Application $app) {} }',
         'app/Features/Billing/Actions/Valid.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Api\\InvoiceId; final readonly class Valid { public function __construct(private InvoiceId $id) {} }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Issue.php:1 [banned-footgun]', 'Other.php:1 [banned-footgun]', 'not a service container')
+        expect($errors)->toContain('Issue.php:1 [banned-footgun]', 'Other.php:1 [banned-footgun]', 'FindService.php:1 [banned-footgun]', 'not a service container')
             ->and($errors)->not->toContain('Valid.php');
     });
 });
