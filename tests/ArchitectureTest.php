@@ -426,3 +426,30 @@ it('enforces action-owned transaction boundaries and migration-only schema mutat
             ->and($process->getOutput())->toContain('architecture.transactionOwner', 'architecture.schemaMutation');
     });
 });
+
+it('resolves constant dynamic mutation calls and explicit constant targets without allowing unknown retargeting', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { private const string TABLE = "invoices"; public function run(Builder $query): void { $method = "insert"; $query->from(self::TABLE)->{$method}(["id" => 1]); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $method = "delete"; $query->from("invoices")->{$method}(); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(1)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php')
+            ->and($process->getOutput())->not->toContain('Issue.php');
+    });
+});
+
+it('rejects mutable boundary objects but permits immutable date values', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public \\DateTimeImmutable $date, public \\Carbon\\CarbonImmutable $carbon) {} }',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Features/Billing/Api/InvoiceId.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public \\DateTimeInterface $date, public \\Carbon\\Carbon $carbon, public \\ArrayObject $metadata) {} }');
+        $errors = new Architecture($project)->check();
+        expect($errors)->toHaveCount(3)
+            ->and(implode("\n", $errors))->toContain('[api-leak]', 'immutable boundary value');
+    });
+});

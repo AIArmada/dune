@@ -48,3 +48,5 @@ Production lockfile dependencies, including transitive Dune installation, are re
 Production Composer autoload entries cannot hide PHP code outside scanned PSR-4 roots. Explicit helper files and classmap entries remain permitted inside those roots; PSR-0, unsafe paths and unscanned entries are rejected. This is a deliberate strict-source-layout policy, not a general Composer restriction.
 
 PHPStan's result cache includes a hash of the current Dune ownership registry, so changing only a manifest invalidates cached ownership results. Known Laravel transaction boundaries are restricted to Actions and schema mutations to migrations; neither check establishes business-specific transaction correctness.
+
+Constant-string dynamic method names and statically provable table/store constants participate in ownership checking. Public boundaries reject known mutable PHP/Carbon value types and internal types from other scanned source roots. The original shallow-readonly limitation remains for arbitrary object graphs.

@@ -46,7 +46,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected. Declared logical resource identifiers are unique across all source roots in a project; known foreign resources cannot be written even from focused package Actions. Separately installed vendor packages are outside discovery. PHPStan result-cache metadata includes current manifest-derived ownership and writers to invalidate stale approvals."
+      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected. Declared logical resource identifiers are unique across all source roots in a project; known foreign resources cannot be written even from focused package Actions. Separately installed vendor packages are outside discovery. PHPStan result-cache metadata includes current manifest-derived ownership and writers to invalidate stale approvals. Single constant-string method and target expressions inferred by PHPStan are recognized; arbitrary runtime dispatch remains outside proof."
     },
     {
       "id": "action-shape",
@@ -139,7 +139,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known framework, HTTP, SDK and internal types checked, including fully qualified PHPDoc references. Readonly is shallow; arbitrary third-party DTO purity cannot be proven."
+      "limitation": "Known mutable PHP and Carbon runtime values, framework/HTTP/SDK types, internal project types across source roots, and fully qualified PHPDoc references are checked. Arbitrary mutable third-party types and object graphs within readonly properties remain outside proof."
     },
     {
       "id": "platform",

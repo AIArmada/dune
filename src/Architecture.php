@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use ArrayObject;
+use Carbon\Carbon;
+use DateTime;
+use DateTimeInterface;
 use Illuminate\Container\Container;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
@@ -17,6 +21,9 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use RuntimeException;
+use SplObjectStorage;
+use stdClass;
+use WeakMap;
 
 final readonly class Architecture
 {
@@ -195,10 +202,13 @@ final readonly class Architecture
         }
         foreach ($dependencies as [$target, $line]) {
             foreach ($sources as $other) {
-                if ($source === null || $other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\Features\\')) {
+                if ($source === null || $other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\')) {
                     continue;
                 }
                 $otherLocal = substr($target, strlen($other['namespace']) + 1);
+                if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $otherLocal)) {
+                    $report('api-leak', $line, 'Public contracts cannot expose another source root internal type: '.$target);
+                }
                 if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1) {
                     if (preg_match('~^(Platform|Host|Drivers|Shared)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on another package feature: '.$target);
@@ -250,6 +260,9 @@ final readonly class Architecture
             $external = self::externalRuntime($target);
             if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && $external) {
                 $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
+            }
+            if ($public && in_array($target, [DateTime::class, DateTimeInterface::class, Carbon::class, ArrayObject::class, SplObjectStorage::class, stdClass::class, WeakMap::class], true)) {
+                $report('api-leak', $line, 'Use an immutable boundary value instead of '.$target);
             }
             if ($public && ($external || str_starts_with($target, 'Illuminate\\') || str_starts_with($target, 'Psr\\Http\\Message\\') || str_starts_with($target, 'Symfony\\Component\\HttpFoundation\\'))) {
                 $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);

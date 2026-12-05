@@ -25,6 +25,7 @@ use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
 
@@ -48,10 +49,13 @@ final class OwnershipRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
-        if ((! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) || ! $node->name instanceof Node\Identifier) {
+        if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
             return [];
         }
-        $method = strtolower($node->name->toString());
+        $method = $this->methodName($node, $scope);
+        if ($method === null) {
+            return [];
+        }
         $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach'];
         $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull'];
         $type = $node instanceof Node\Expr\StaticCall
@@ -91,7 +95,7 @@ final class OwnershipRule implements Rule
         if (! $database && ! $store) {
             return [];
         }
-        $resource = $this->resource($node, $database);
+        $resource = $this->resource($node, $database, $scope);
         $ambiguous = $resource === '';
         $resource = $ambiguous ? null : $resource;
         if ($database && ! $ambiguous && $resource === null) {
@@ -156,16 +160,34 @@ final class OwnershipRule implements Rule
         return false;
     }
 
-    private function resource(Node\Expr $node, bool $database): ?string
+    private function methodName(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?string
+    {
+        if ($node->name instanceof Node\Identifier) {
+            return strtolower($node->name->toString());
+        }
+        $name = $scope->getType($node->name);
+
+        return $name instanceof ConstantStringType ? strtolower($name->getValue()) : null;
+    }
+
+    private function resource(Node\Expr $node, bool $database, Scope $scope): ?string
     {
         while ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) {
             $arg = $node->args[0] ?? null;
-            if ($node->name instanceof Node\Identifier && in_array(strtolower($node->name->toString()), $database ? ['table', 'from', 'fromraw', 'fromsub'] : ['disk', 'store', 'connection'], true)) {
-                if (! $arg instanceof Node\Arg || ! $arg->value instanceof Node\Scalar\String_ || ! preg_match('/^[A-Za-z0-9_.:-]+$/D', $arg->value->value) || in_array(strtolower($node->name->toString()), ['fromraw', 'fromsub'], true)) {
+            $method = $this->methodName($node, $scope);
+            if ($method === null) {
+                return '';
+            }
+            if (in_array($method, $database ? ['table', 'from', 'fromraw', 'fromsub'] : ['disk', 'store', 'connection'], true)) {
+                if (! $arg instanceof Node\Arg || in_array($method, ['fromraw', 'fromsub'], true)) {
+                    return '';
+                }
+                $target = $scope->getType($arg->value);
+                if (! $target instanceof ConstantStringType || ! preg_match('/^[A-Za-z0-9_.:-]+$/D', $target->getValue())) {
                     return '';
                 }
 
-                return ($database ? 'table:' : 'store:').$arg->value->value;
+                return ($database ? 'table:' : 'store:').$target->getValue();
             }
             if ($node instanceof Node\Expr\StaticCall) {
                 break;
