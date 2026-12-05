@@ -13,6 +13,10 @@ it('maps every registered architecture rule to the source audit without claiming
         expect($row['source'])->not->toBeEmpty()
             ->and($row['status'])->toBeIn(['enforced', 'partial', 'judgment', 'pending'])
             ->and($row['limitation'])->not->toBeEmpty();
+        foreach ($row['evidence'] as $evidence) {
+            expect($evidence)->toStartWith('tests/')
+                ->and(is_file(dirname(__DIR__).'/'.$evidence))->toBeTrue();
+        }
         if (in_array($row['status'], ['enforced', 'partial'], true)) {
             expect($row['enforcement'])->not->toBeEmpty()
                 ->and($row['evidence'])->not->toBeEmpty();
