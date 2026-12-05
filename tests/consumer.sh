@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map
+mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
 
 cat > composer.json <<'JSON'
 {
@@ -41,9 +41,102 @@ PHP
 cat > bootstrap/providers.php <<'PHP'
 <?php
 declare(strict_types=1);
-return [App\Features\Greeting\FeatureServiceProvider::class];
+return [App\Platform\PlatformServiceProvider::class];
 PHP
 printf '<?php\n\ndeclare(strict_types=1);\n' > routes/web.php
+cat > app/Platform/FeatureCatalog.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Platform;
+use RuntimeException;
+final class FeatureCatalog
+{
+    /** @var array<string, list<class-string<FeatureModule>>> */
+    private static array $memo = [];
+
+    public static function cachePath(string $root): string
+    {
+        return $root.'/bootstrap/cache/platform.php';
+    }
+
+    /** @return list<class-string<FeatureModule>> */
+    public static function load(string $root): array
+    {
+        if (isset(self::$memo[$root])) {
+            return self::$memo[$root];
+        }
+        $file = self::cachePath($root);
+        if (! is_file($file)) {
+            return self::$memo[$root] = self::scan($root);
+        }
+        $data = require $file;
+        if (! is_array($data) || ! array_is_list($data)) {
+            throw new RuntimeException('Invalid platform cache.');
+        }
+        $providers = [];
+        foreach ($data as $provider) {
+            if (! is_string($provider) || ! is_subclass_of($provider, FeatureModule::class)) {
+                throw new RuntimeException('Invalid cached feature provider.');
+            }
+            $providers[] = $provider;
+        }
+        return self::$memo[$root] = $providers;
+    }
+
+    /** @return list<class-string<FeatureModule>> */
+    public static function scan(string $root): array
+    {
+        $providers = [];
+        foreach (glob($root.'/app/Features/*', GLOB_ONLYDIR) ?: [] as $directory) {
+            $manifest = $directory.'/feature.json';
+            if (! is_file($manifest)) {
+                throw new RuntimeException('Missing feature manifest.');
+            }
+            $data = json_decode((string) file_get_contents($manifest), true, 512, JSON_THROW_ON_ERROR);
+            $name = basename($directory);
+            if (! is_array($data) || ($data['name'] ?? null) !== $name) {
+                throw new RuntimeException('Invalid feature manifest.');
+            }
+            $provider = 'App\\Features\\'.$name.'\\FeatureServiceProvider';
+            if (! is_subclass_of($provider, FeatureModule::class)) {
+                throw new RuntimeException('Invalid feature provider.');
+            }
+            $providers[] = $provider;
+        }
+        return $providers;
+    }
+}
+PHP
+cat > app/Platform/PlatformServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Platform;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\ServiceProvider;
+final class PlatformServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        foreach (FeatureCatalog::load($this->app->basePath()) as $provider) {
+            $this->app->register($provider);
+        }
+    }
+
+    public function boot(): void
+    {
+        Artisan::command('platform:cache', function (): int {
+            $root = base_path();
+            $data = FeatureCatalog::scan($root);
+            return file_put_contents(FeatureCatalog::cachePath($root), '<?php return '.var_export($data, true).';') === false ? 1 : 0;
+        });
+        Artisan::command('platform:clear', function (): int {
+            $path = FeatureCatalog::cachePath(base_path());
+            return is_file($path) && ! unlink($path) ? 1 : 0;
+        });
+        $this->optimizes(optimize: 'platform:cache', clear: 'platform:clear', key: 'platform');
+    }
+}
+PHP
 cat > app/Platform/FeatureModule.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -168,6 +261,19 @@ vendor/bin/dune routes:snapshot > before.json
 vendor/bin/dune cache:check
 vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
+test ! -e bootstrap/cache/platform.php
+php artisan platform:cache
+mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
+php artisan route:list --json > platform-cached.json
+mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
+vendor/bin/dune routes:compare before.json platform-cached.json
+php artisan platform:clear
+php artisan optimize
+test -f bootstrap/cache/platform.php
+php artisan route:list --json > optimized.json
+vendor/bin/dune routes:compare before.json optimized.json
+php artisan optimize:clear
+test ! -e bootstrap/cache/platform.php
 
 printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
 APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction

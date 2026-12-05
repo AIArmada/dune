@@ -161,7 +161,7 @@
       "evidence": [
         "consumer.sh"
       ],
-      "limitation": "Route/config cache generation and cached boot are exercised; platform memoization and platform:cache require a consuming platform fixture."
+      "limitation": "Consumer fixture exercises manifest discovery, cached boot without the manifest, platform cache cleanup and Laravel optimize/clear; arbitrary consumer memoization behavior is not statically proven."
     },
     {
       "id": "host-adapters",
