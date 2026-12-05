@@ -590,3 +590,18 @@ it('requires static raw SQL templates with bound values and rejects obvious muta
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
+
+it('rejects durable method callable captures and resolves dynamic class-string receivers', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Read { public function run(Builder $query): void { ($query->from("invoices")->get(...))(); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; use Illuminate\\Support\\Facades\\DB; final readonly class Bad { public function run(Builder $query): void { ($query->from("invoices")->delete(...))(); $db = DB::class; $db::delete("delete from invoices"); ($db::delete(...))("delete from invoices"); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(3)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'first-class callables', 'Unregistered durable mutation')
+            ->and($process->getOutput())->not->toContain('Read.php');
+    });
+});

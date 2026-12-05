@@ -24,6 +24,8 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
+use PHPStan\Node\MethodCallableNode;
+use PHPStan\Node\StaticMethodCallableNode;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
@@ -50,6 +52,9 @@ final class OwnershipRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
+        if ($node instanceof MethodCallableNode || $node instanceof StaticMethodCallableNode) {
+            $node = $node->getOriginalNode();
+        }
         if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
             return [];
         }
@@ -63,7 +68,7 @@ final class OwnershipRule implements Rule
             return [];
         }
         $type = $node instanceof Node\Expr\StaticCall
-            ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class))
+            ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class)->getObjectTypeOrClassStringObjectType())
             : $scope->getType($node->var);
         $file = str_replace('\\', '/', $scope->getFile());
         $relative = substr($file, strlen($this->projectRoot) + 1);
@@ -101,6 +106,9 @@ final class OwnershipRule implements Rule
             return [];
         }
         $connection = $this->isA($type, [ConnectionInterface::class, DB::class]);
+        if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, $dbMethods, true) || isset($sqlFragments[$method]) || ($connection && (in_array($method, $sqlReads, true) || in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true))))) || $storeReceiver && in_array($method, $storeMethods, true) || $schemaReceiver)) {
+            return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+        }
         if ($inRuntime && $dbReceiver) {
             $read = $connection && in_array($method, $sqlReads, true);
             $parameter = $connection && ($read || in_array($method, $sqlWrites, true)) ? 'query' : ($sqlFragments[$method] ?? null);
