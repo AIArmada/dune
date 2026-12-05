@@ -63,11 +63,27 @@ final readonly class Project
             $manifests[] = substr($file, strlen($this->root) + 1);
         }
         $sources = [];
+        $entries = [];
         foreach ($manifests as $file) {
             $manifest = $this->manifest($file);
             $prefix = $file === 'composer.json' ? '' : dirname($file).'/';
             $autoload = $manifest['autoload'] ?? [];
-            $mappings = is_array($autoload) ? ($autoload['psr-4'] ?? []) : [];
+            if (! is_array($autoload) || ! empty($autoload['psr-0'])) {
+                throw new RuntimeException('Production autoload must use PSR-4: '.$file);
+            }
+            foreach (['files', 'classmap'] as $kind) {
+                $values = $autoload[$kind] ?? [];
+                if (! is_array($values) || ! array_is_list($values)) {
+                    throw new RuntimeException('Invalid production autoload '.$kind.': '.$file);
+                }
+                foreach ($values as $value) {
+                    if (! is_string($value) || $value === '' || str_starts_with($value, '/') || str_contains($value, '\\') || str_contains($value, '..') || preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)|[*?]~', $value) === 1) {
+                        throw new RuntimeException('Unsafe production autoload '.$kind.': '.$file);
+                    }
+                    $entries[] = ['kind' => $kind, 'path' => trim($prefix.$value, '/')];
+                }
+            }
+            $mappings = $autoload['psr-4'] ?? [];
             if (! is_array($mappings)) {
                 throw new RuntimeException('Invalid PSR-4 mappings: '.$file);
             }
@@ -111,6 +127,13 @@ final readonly class Project
         }
         if (is_file($this->root.'/artisan') && ($namespaces['app'] ?? null) !== 'App') {
             throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
+        }
+        foreach ($entries as $entry) {
+            $path = $entry['path'];
+            $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
+            if (! $covered || $this->hasSymlink($path) || str_ends_with($path, '.blade.php') || ($entry['kind'] === 'files' && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php'))) || ($entry['kind'] === 'classmap' && ! is_dir($this->root.'/'.$path) && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php')))) {
+                throw new RuntimeException('Production autoload '.$entry['kind'].' entry must be inside a scanned PSR-4 source root: '.$path);
+            }
         }
         usort($sources, static fn (array $left, array $right): int => strlen($right['path']) <=> strlen($left['path']));
 

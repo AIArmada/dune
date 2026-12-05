@@ -367,3 +367,23 @@ it('rejects PSR-4 source mappings into excluded directories', function (): void 
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Excluded or noncanonical PSR-4 source path');
     });
 });
+
+it('requires production autoload files and classmaps to be covered by scanned source roots', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"},"files":["app/Support/helpers.php"],"classmap":["app/Support/"]}}',
+        'app/Support/helpers.php' => '<?php declare(strict_types=1); function example_helper(): int { return 1; }',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        $manifest = $project->manifest();
+        $manifest['autoload']['files'][] = 'hidden.php';
+        file_put_contents($project->root.'/hidden.php', '<?php declare(strict_types=1);');
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'inside a scanned PSR-4 source root');
+    });
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"},"classmap":["hidden/"]}}',
+        'hidden/Old.php' => '<?php class Old {}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Production autoload classmap');
+    });
+});

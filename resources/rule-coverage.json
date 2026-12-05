@@ -268,7 +268,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Managed files and aliases require a direct unfiltered Pest gate with failures on skipped, incomplete, risky and empty suites; custom test steps follow. Repository rulesets, test completeness and CI permissions remain external controls."
+      "limitation": "Managed files and aliases require a direct unfiltered Pest gate with failures on skipped, incomplete, risky and empty suites; custom test steps follow. Repository rulesets, test completeness and CI permissions remain external controls. Production autoload files/classmaps must reside within scanned PSR-4 roots; PSR-0 and unsafe paths are rejected. Arbitrary manual include expressions are not proven."
     },
     {
       "id": "conversion-routes",
