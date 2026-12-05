@@ -12,9 +12,11 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Schema\Builder as SchemaBuilder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
@@ -55,14 +57,38 @@ final class OwnershipRule implements Rule
         $type = $node instanceof Node\Expr\StaticCall
             ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class))
             : $scope->getType($node->var);
-        $database = in_array($method, $dbMethods, true) && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
-        $store = in_array($method, $storeMethods, true) && $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
-        if (! $database && ! $store) {
-            return [];
-        }
         $file = str_replace('\\', '/', $scope->getFile());
         $relative = substr($file, strlen($this->projectRoot) + 1);
         if (preg_match('~(^|/)(Database/Migrations|database/migrations)/~', $relative)) {
+            return [];
+        }
+        $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $this->isA($type, [ConnectionInterface::class, DB::class]);
+        $schema = in_array($method, ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true) && $this->isA($type, [SchemaBuilder::class, Schema::class]);
+        if ($transaction || $schema) {
+            foreach ($this->catalogs->catalogs as $catalog) {
+                $path = $catalog->source['path'].'/';
+                if (! str_starts_with($relative, $path)) {
+                    continue;
+                }
+                $local = substr($relative, strlen($path));
+                if ($schema) {
+                    return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
+                }
+                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local)) {
+                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions.')->identifier('architecture.transactionOwner')->build()];
+                }
+
+                return [];
+            }
+            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1) {
+                return [RuleErrorBuilder::message('Transaction and schema operations must not run in route or configuration files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
+            }
+
+            return [];
+        }
+        $database = in_array($method, $dbMethods, true) && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
+        $store = in_array($method, $storeMethods, true) && $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
+        if (! $database && ! $store) {
             return [];
         }
         $resource = $this->resource($node, $database);

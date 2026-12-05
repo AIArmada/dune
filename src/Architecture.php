@@ -37,6 +37,8 @@ final readonly class Architecture
         'banned-footgun' => 'Reject sleep, env outside config, global unguard, and service location in actions.',
         'no-suppression' => 'Reject inline static-analysis and test suppressions.',
         'comment-hygiene' => 'Reject narrative comments except explicit legal, contract and external-constraint forms.',
+        'architecture.transactionOwner' => 'Database transaction boundaries belong in Actions.',
+        'architecture.schemaMutation' => 'Schema mutations belong in migrations.',
         'architecture.writeOwner' => 'PHPStan resolves durable write calls and verifies declared writers.',
     ];
 

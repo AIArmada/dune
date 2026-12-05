@@ -13,3 +13,9 @@ services:
             projectRoot: %currentWorkingDirectory%
         tags:
             - phpstan.rules.rule
+    -
+        class: AIArmada\Dune\OwnershipCacheMeta
+        arguments:
+            projectRoot: %currentWorkingDirectory%
+        tags:
+            - phpstan.resultCacheMetaExtension

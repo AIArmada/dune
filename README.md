@@ -46,3 +46,5 @@ Manifest module, writer and extension files must declare their exact concrete cl
 Production lockfile dependencies, including transitive Dune installation, are rejected. The static checks also cover direct native process/cURL calls in feature or package source, static container service location in Actions, and core/adapter dependencies on features across discovered source roots.
 
 Production Composer autoload entries cannot hide PHP code outside scanned PSR-4 roots. Explicit helper files and classmap entries remain permitted inside those roots; PSR-0, unsafe paths and unscanned entries are rejected. This is a deliberate strict-source-layout policy, not a general Composer restriction.
+
+PHPStan's result cache includes a hash of the current Dune ownership registry, so changing only a manifest invalidates cached ownership results. Known Laravel transaction boundaries are restricted to Actions and schema mutations to migrations; neither check establishes business-specific transaction correctness.

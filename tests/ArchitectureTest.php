@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use AIArmada\Dune\Architecture;
 use AIArmada\Dune\Installer;
+use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\Project;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
@@ -385,5 +386,43 @@ it('requires production autoload files and classmaps to be covered by scanned so
         'hidden/Old.php' => '<?php class Old {}',
     ]), function (Project $project): void {
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Production autoload classmap');
+    });
+});
+
+it('invalidates PHPStan ownership metadata when only the manifest changes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $meta = new OwnershipCacheMeta($project->root);
+        $original = $meta->getHash();
+        $run = static function () use ($project): Process {
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php'], $project->root);
+            $process->run();
+
+            return $process;
+        };
+        expect($run()->isSuccessful())->toBeTrue();
+        $file = $project->root.'/app/Features/Billing/feature.json';
+        file_put_contents($file, '{"schema":1,"name":"Billing","owns":{}}');
+        expect($meta->getHash())->not->toBe($original);
+        $invalid = $run();
+        expect($invalid->isSuccessful())->toBeFalse()
+            ->and($invalid->getOutput())->toContain('architecture.writeOwner');
+    });
+});
+
+it('enforces action-owned transaction boundaries and migration-only schema mutations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Issue { public function run(ConnectionInterface $db): void { $db->transaction(static fn (): int => 1); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\Builder; final readonly class Bad { public function run(ConnectionInterface $db, Builder $schema): void { $db->transaction(static fn (): int => 1); $schema->drop("invoices"); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($report['totals']['file_errors'])->toBe(2)
+            ->and($process->getOutput())->toContain('architecture.transactionOwner', 'architecture.schemaMutation');
     });
 });

@@ -46,7 +46,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected. Declared logical resource identifiers are unique across all source roots in a project; known foreign resources cannot be written even from focused package Actions. Separately installed vendor packages are outside discovery."
+      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected. Declared logical resource identifiers are unique across all source roots in a project; known foreign resources cannot be written even from focused package Actions. Separately installed vendor packages are outside discovery. PHPStan result-cache metadata includes current manifest-derived ownership and writers to invalidate stale approvals."
     },
     {
       "id": "action-shape",
@@ -65,10 +65,14 @@
       "id": "action-transactions",
       "source": ".ai/rules/features.md § Concrete Actions by Default",
       "requirement": "Action-owned transactions, authorization and idempotency",
-      "status": "judgment",
-      "enforcement": [],
-      "evidence": [],
-      "limitation": "Requires feature-specific observable integration tests, including rollback, tenant isolation and retries."
+      "status": "partial",
+      "enforcement": [
+        "architecture.transactionOwner"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Recognized Laravel connection transaction/begin/commit/rollback calls are restricted to Actions. Whether a transaction is needed and whether actor/tenant authorization, rollback and idempotency are correct require feature-specific behavioral tests."
     },
     {
       "id": "models",
@@ -367,6 +371,19 @@
         "ArchitectureTest"
       ],
       "limitation": "Direct requirements and resolved production lockfile packages, including transitive Dune dependencies, plus runtime imports in scanned production source and root configuration/routes/bootstrap/database are checked. Dynamic imports remain outside static proof."
+    },
+    {
+      "id": "schema-mutation",
+      "source": "Dune single-writer and migration separation; strict runtime schema integrity",
+      "requirement": "Recognized Laravel schema mutations run only in migrations",
+      "status": "partial",
+      "enforcement": [
+        "architecture.schemaMutation"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Known Schema facade and schema builder methods in scanned runtime source and configuration/routes are covered; raw SQL and arbitrary external database adapters are not."
     }
   ]
 }
