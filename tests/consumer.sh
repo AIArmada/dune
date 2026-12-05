@@ -251,9 +251,16 @@ it('commits owned writes and rolls back failed action transactions on PostgreSQL
     expect(DB::connection()->getDriverName())->toBe('pgsql');
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
     $writer = $this->app->make(RecordGreeting::class);
-    $writer->handle('committed');
-    expect(fn () => $writer->handle('rolled back', true))->toThrow(RuntimeException::class, 'Deliberate rollback');
-    expect(DB::table('greetings')->pluck('message')->all())->toBe(['committed']);
+    $nonce = bin2hex(random_bytes(8));
+    $committed = 'committed-'.$nonce;
+    $rolledBack = 'rolled-back-'.$nonce;
+    try {
+        $writer->handle($committed);
+        expect(fn () => $writer->handle($rolledBack, true))->toThrow(RuntimeException::class, 'Deliberate rollback');
+        expect(DB::table('greetings')->whereIn('message', [$committed, $rolledBack])->pluck('message')->all())->toBe([$committed]);
+    } finally {
+        DB::table('greetings')->whereIn('message', [$committed, $rolledBack])->delete();
+    }
 });
 PHP
 cat > tests/TestCase.php <<'PHP'
@@ -363,6 +370,10 @@ if vendor/bin/dune tests > skipped.log 2>&1; then
     exit 1
 fi
 grep -i 'skipped' skipped.log
+if grep -E '[1-9][0-9]* failed' skipped.log; then
+    echo "Unexpected failure in the skip-only negative control" >&2
+    exit 1
+fi
 rm tests/RuntimeSkipTest.php
 
 vendor/bin/dune routes:snapshot > before.json
