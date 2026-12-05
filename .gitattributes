@@ -1,0 +1,4 @@
+/tests export-ignore
+/tools/evaluation export-ignore
+/.github export-ignore
+/.dune export-ignore

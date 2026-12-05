@@ -19,7 +19,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Syntactic declarations only; real provider discovery verified separately."
+      "limitation": "Manifest entries must resolve to concrete declared PHP classes. Real provider discovery is verified separately."
     },
     {
       "id": "feature-isolation",
@@ -148,7 +148,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Static names only; legitimate generic platform mechanics are not auto-reviewed."
+      "limitation": "Static dependency checks also reject manual feature provider/module wiring in root bootstrap/config and package service providers. Dynamic runtime registration and performance still need integration evidence."
     },
     {
       "id": "platform-cache",
@@ -350,7 +350,8 @@
         "tools/evaluation/run.php"
       ],
       "evidence": [
-        "EvaluationTest"
+        "EvaluationTest",
+        "evaluation-smoke.sh"
       ],
       "limitation": "A randomized four-arm model-matrix harness and independent executable acceptance checks are implemented. No independent agent trials or cross-model subjective judge have been executed; fixture tests are not efficacy evidence."
     },

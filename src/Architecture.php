@@ -213,7 +213,7 @@ final readonly class Architecture
                     }
                     if (preg_match('~^(Platform|Host|Drivers|Shared|Contracts|Data)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
-                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\') && ! ($source !== null && ! $source['application'] && str_ends_with($relative, 'ServiceProvider.php') && $match[2] === 'FeatureModule')) {
+                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\')) {
                         $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
                     } elseif ($public && ! str_starts_with($match[2], 'Api\\')) {
                         $report('api-leak', $line, 'Public contracts cannot expose '.$target);
@@ -235,7 +235,7 @@ final readonly class Architecture
                     $report('api-leak', $line, 'Public contract references an internal type: '.$target);
                 }
             }
-            if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\') && ! (in_array($file, ['bootstrap/providers.php', 'config/app.php'], true) && $match[1] === 'FeatureServiceProvider')) {
+            if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\')) {
                 $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
             $external = self::externalRuntime($target);

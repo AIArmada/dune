@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use PhpParser\Node;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
 use RuntimeException;
 
 final readonly class Catalog
@@ -23,6 +28,7 @@ final readonly class Catalog
         $owners = [];
         $writers = [];
         $features = [];
+        $validated = [];
         foreach (glob($project->root.'/'.$source['path'].'/Features/*', GLOB_ONLYDIR) ?: [] as $directory) {
             $name = basename($directory);
             $features[] = $name;
@@ -36,6 +42,7 @@ final readonly class Catalog
             if ($realFolder === false || ! str_starts_with($realFolder, $project->root.'/') || is_link($directory) || is_link($project->root.'/'.$manifest) || is_link($directory.'/'.$module)) {
                 throw new RuntimeException('Feature files must reside inside the project: '.$manifest);
             }
+            self::assertClass($directory.'/'.$module, $prefix.substr($module, 0, -4));
             $data = $project->manifest($manifest);
             $owns = $data['owns'] ?? null;
             if (($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($owns)) {
@@ -54,6 +61,10 @@ final readonly class Catalog
                     $writerFile = realpath($directory.'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php');
                     if ($writerFile === false || ! str_starts_with($writerFile, $realFolder.'/')) {
                         throw new RuntimeException('Writer escapes the owning feature: '.$class);
+                    }
+                    if (! isset($validated[$class])) {
+                        self::assertClass($writerFile, $class);
+                        $validated[$class] = true;
                     }
                     $seen[$class] = true;
                     $writers[$class][] = $resource;
@@ -76,6 +87,10 @@ final readonly class Catalog
                     if ($extensionFile === false || ! str_starts_with($extensionFile, $realFolder.'/')) {
                         throw new RuntimeException('Extension escapes the owning feature: '.$class);
                     }
+                    if (! isset($validated[$class])) {
+                        self::assertClass($extensionFile, $class);
+                        $validated[$class] = true;
+                    }
                     $seen[$class] = true;
                 }
             }
@@ -83,6 +98,16 @@ final readonly class Catalog
         $this->owners = $owners;
         $this->writers = $writers;
         $this->features = $features;
+    }
+
+    private static function assertClass(string $file, string $expected): void
+    {
+        $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
+        $ast = new NodeTraverser(new NameResolver)->traverse($ast);
+        $classes = new NodeFinder->findInstanceOf($ast, Node\Stmt\Class_::class);
+        if (! array_any($classes, static fn (Node\Stmt\Class_ $class): bool => $class->name !== null && isset($class->namespacedName) && $class->namespacedName->toString() === $expected && ! $class->isAbstract())) {
+            throw new RuntimeException('Manifest class is missing or abstract: '.$expected.' in '.$file);
+        }
     }
 
     public function feature(string $relative): ?string

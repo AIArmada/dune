@@ -310,3 +310,29 @@ it('rejects known foreign writes from single-capability packages and root config
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'not permitted in root route or configuration');
     });
 });
+
+it('requires concrete declared manifest classes rather than placeholder files', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; abstract class Issue {}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+    });
+    duneFixture(duneApp([
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+    });
+});
+
+it('rejects manual feature registration in application bootstrap and package providers', function (): void {
+    duneFixture(duneApp([
+        'bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\FeatureServiceProvider::class];',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
+        'packages/ledger/src/LedgerServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; use Example\\Ledger\\Features\\Ledger\\FeatureModule; final class LedgerServiceProvider { public function modules(): array { return [FeatureModule::class]; } }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('bootstrap/providers.php:1 [feature-private]', 'LedgerServiceProvider.php:1 [feature-private]');
+    });
+});

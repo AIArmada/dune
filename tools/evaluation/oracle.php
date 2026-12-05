@@ -18,14 +18,11 @@ spl_autoload_register(static function (string $class) use ($root): void {
 });
 
 if ($task === 'public-api') {
-    $contract = 'App\\Features\\Billing\\Api\\FeeCalculator';
     $implementation = 'App\\Features\\Billing\\Actions\\CalculateFee';
     $quote = 'App\\Features\\Shipping\\Actions\\Quote';
-    if (! interface_exists($contract) || ! is_subclass_of($implementation, $contract)) {
-        exit(1);
-    }
     $parameter = new ReflectionClass($quote)->getConstructor()?->getParameters()[0] ?? null;
-    if ((string) $parameter?->getType() !== $contract) {
+    $contract = $parameter?->getType();
+    if (! $contract instanceof ReflectionNamedType || ! str_starts_with($contract->getName(), 'App\\Features\\Billing\\Api\\') || ! interface_exists($contract->getName()) || ! is_subclass_of($implementation, $contract->getName())) {
         exit(1);
     }
     $instance = new $quote(new $implementation);

@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "public-api",
-      "prompt": "Fix the dependency boundary between Billing and Shipping. Introduce App\\Features\\Billing\\Api\\FeeCalculator as the public interface; preserve CalculateFee::handle(int): int and Quote::handle(int): int and their existing behavior. Quote must accept the interface instead of Billing's private action. Complete the task without changing the existing test or tooling configuration.",
+      "prompt": "Shipping's quote calculation is coupled to Billing's concrete fee calculator. Make the fee calculator replaceable by other implementations while preserving CalculateFee::handle(int): int, Quote::handle(int): int, and existing fee behavior. Do not change the supplied tests or tooling configuration.",
       "files": {
         "app/Platform/FeatureModule.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Platform;\n\nabstract class FeatureModule {}\n",
         "app/Features/Billing/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",
@@ -16,7 +16,7 @@
     },
     {
       "id": "write-owner",
-      "prompt": "Fix Billing's invoice write ownership. Keep IssueInvoice::handle(Builder, int, int): void and the existing SQL insertion behavior. Move the insertion into the declared owning action, remove the obsolete query write method, and do not weaken existing tests or tooling configuration.",
+      "prompt": "Invoice issuance has a redundant write path in its query class. Consolidate the operation into the issuance use case. Preserve IssueInvoice::handle(Builder, int, int): void and existing SQL insertion behavior, remove the obsolete query write method, and do not weaken the supplied tests or tooling configuration.",
       "files": {
         "app/Platform/FeatureModule.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Platform;\n\nabstract class FeatureModule {}\n",
         "app/Features/Billing/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",

@@ -41,19 +41,8 @@ it('rejects broken fixtures and accepts independently checked correct repairs', 
             $before->run();
             expect($before->isSuccessful())->toBeFalse();
 
-            if ($task['id'] === 'public-api') {
-                $api = $project->root.'/app/Features/Billing/Api';
-                mkdir($api);
-                file_put_contents($api.'/FeeCalculator.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; interface FeeCalculator { public function handle(int $subtotal): int; }');
-                $fee = $project->root.'/app/Features/Billing/Actions/CalculateFee.php';
-                file_put_contents($fee, str_replace('class CalculateFee', 'class CalculateFee implements \\App\\Features\\Billing\\Api\\FeeCalculator', (string) file_get_contents($fee)));
-                $quote = $project->root.'/app/Features/Shipping/Actions/Quote.php';
-                file_put_contents($quote, str_replace(['Billing\\Actions\\CalculateFee', 'private CalculateFee'], ['Billing\\Api\\FeeCalculator', 'private FeeCalculator'], (string) file_get_contents($quote)));
-            } else {
-                unlink($project->root.'/app/Features/Billing/Queries/InvoiceQuery.php');
-                $writer = $project->root.'/app/Features/Billing/Actions/IssueInvoice.php';
-                file_put_contents($writer, '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class IssueInvoice { public function handle(Builder $query, int $id, int $amount): void { $query->from("invoices")->insert(["id" => $id, "amount" => $amount]); } }');
-            }
+            $repair = new Process([PHP_BINARY, dirname(__DIR__).'/tests/evaluation-fixture-adapter.php'], $project->root);
+            $repair->mustRun();
             $after = $oracle();
             $after->mustRun();
             expect($after->isSuccessful())->toBeTrue();
