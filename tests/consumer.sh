@@ -313,6 +313,13 @@ grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
 grep -F "DB_DATABASE: 'dune_consumer_test'" .github/workflows/dune.yml
 grep -F 'Generate disposable application key' .github/workflows/dune.yml
+key_check="$(sed -n '/^      - name: Generate disposable application key$/{n;s/^        run: //;p;}' .github/workflows/dune.yml)"
+test -n "$key_check"
+key_file="$(mktemp)"
+GITHUB_ENV="$key_file" bash -e -c "$key_check"
+php -r '$key = trim(file_get_contents($argv[1])); if (!str_starts_with($key, "APP_KEY=base64:") || strlen((string) base64_decode(substr($key, 15), true)) !== 32) { exit(1); }' "$key_file"
+export APP_KEY="$(sed 's/^APP_KEY=//' "$key_file")"
+rm "$key_file"
 version_check="$(sed -n '/^      - name: Verify PostgreSQL major version$/{n;n;s/^          //;p;}' .github/workflows/dune.yml)"
 test -n "$version_check"
 bash -e -c "$version_check" | grep -E '^PostgreSQL 19[0-9]{4}$'

@@ -114,7 +114,7 @@ YAML;
       - name: Generate disposable application key
         run: php -r 'echo "APP_KEY=base64:".base64_encode(random_bytes(32)).PHP_EOL;' >> "$GITHUB_ENV"
 YAML;
-                $workflow = str_replace("      - run: composer install", $key."\n      - run: composer install", $workflow);
+                $workflow = str_replace('      - run: composer install', $key."\n      - run: composer install", $workflow);
             }
         }
 
