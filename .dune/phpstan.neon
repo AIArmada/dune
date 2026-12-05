@@ -19,3 +19,11 @@ services:
             projectRoot: %currentWorkingDirectory%
         tags:
             - phpstan.resultCacheMetaExtension
+    -
+        class: AIArmada\Dune\MethodCallableOwnershipRule
+        tags:
+            - phpstan.rules.rule
+    -
+        class: AIArmada\Dune\StaticCallableOwnershipRule
+        tags:
+            - phpstan.rules.rule

@@ -24,8 +24,6 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
-use PHPStan\Node\MethodCallableNode;
-use PHPStan\Node\StaticMethodCallableNode;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
@@ -52,9 +50,6 @@ final class OwnershipRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
-        if ($node instanceof MethodCallableNode || $node instanceof StaticMethodCallableNode) {
-            $node = $node->getOriginalNode();
-        }
         if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
             return [];
         }
