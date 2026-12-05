@@ -108,7 +108,7 @@ final class OwnershipRule implements Rule
                 $argument = $this->targetArgument($node, $parameter);
                 $sql = $argument === null ? null : $this->constantString($scope->getType($argument->value));
                 if ($sql === null) {
-                    return [RuleErrorBuilder::message('Raw SQL must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
+                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
                 }
                 if ($read && preg_match('~^\s*(?:(?:--[^\r\n]*(?:\R|$)|/\*.*?\*/)\s*)*(?:insert|update|delete|merge|truncate|alter|drop|create|call|do|copy|grant|revoke)\b~is', $sql)) {
                     return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];

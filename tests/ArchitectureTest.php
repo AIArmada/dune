@@ -579,14 +579,14 @@ it('scans package bootstrap without generated cache and rejects private imports 
 it('requires static raw SQL templates with bound values and rejects obvious mutations through read APIs', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Read { public function run(ConnectionInterface $db, Builder $query, int $id): void { $db->select("select * from invoices where id = ?", [$id]); $query->from("invoices")->whereRaw("id = ?", [$id])->get(); } }',
-        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(ConnectionInterface $db, Builder $query, string $input): void { $db->select("select * from invoices where id = ".$input); $query->whereRaw($input)->get(); $db->select("/* read? */ DELETE FROM invoices RETURNING id"); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { /** @param literal-string $fragment */ public function run(ConnectionInterface $db, Builder $query, string $input, string $fragment): void { $db->select("select * from invoices where id = ".$input); $query->whereRaw($fragment)->get(); $db->select("/* read? */ DELETE FROM invoices RETURNING id"); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(3)
-            ->and($process->getOutput())->toContain('architecture.rawSql', 'architecture.writeOwner', 'Do not disguise a SQL mutation')
+            ->and($process->getOutput())->toContain('architecture.rawSql', 'architecture.writeOwner', 'Raw SQL select()', 'Raw SQL whereraw()', 'Do not disguise a SQL mutation')
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
