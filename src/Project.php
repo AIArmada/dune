@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use RecursiveCallbackFilterIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -72,7 +73,7 @@ final readonly class Project
                     $relative = trim($prefix.$path, '/');
                     if (is_dir($this->root.'/'.$relative)) {
                         $real = realpath($this->root.'/'.$relative);
-                        if ($real === false || ! str_starts_with($real, $this->root.'/')) {
+                        if ($this->hasSymlink($relative) || $real === false || ! str_starts_with($real, $this->root.'/')) {
                             throw new RuntimeException('Source path escapes project: '.$relative);
                         }
                         $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];
@@ -84,7 +85,21 @@ final readonly class Project
             throw new RuntimeException('No PSR-4 production source directories found.');
         }
 
-        return array_values(array_unique($sources, SORT_REGULAR));
+        $sources = array_values(array_unique($sources, SORT_REGULAR));
+        $namespaces = [];
+        foreach ($sources as $source) {
+            $path = $source['path'];
+            if (isset($namespaces[$path]) && $namespaces[$path] !== $source['namespace']) {
+                throw new RuntimeException('Conflicting PSR-4 namespaces for source path: '.$path);
+            }
+            $namespaces[$path] = $source['namespace'];
+        }
+        if (is_file($this->root.'/artisan') && ($namespaces['app'] ?? null) !== 'App') {
+            throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
+        }
+        usort($sources, static fn (array $left, array $right): int => strlen($right['path']) <=> strlen($left['path']));
+
+        return $sources;
     }
 
     /** @return list<string> */
@@ -110,17 +125,42 @@ final readonly class Project
         return array_values(array_unique($paths));
     }
 
+    public function hasSymlink(string $path): bool
+    {
+        $current = $this->root;
+        foreach (explode('/', $path) as $segment) {
+            $current .= '/'.$segment;
+            if (is_link($current)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return list<string> */
     public function phpFiles(string $path): array
     {
+        if ($this->hasSymlink($path)) {
+            throw new RuntimeException('Symlinked source directory: '.$path);
+        }
         $files = [];
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS));
+        $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file): bool {
+            $relative = substr($file->getPathname(), strlen($this->root) + 1);
+            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || $relative === 'bootstrap/cache') {
+                return false;
+            }
+            if ($file->isLink()) {
+                throw new RuntimeException('Symlinked source entry: '.$relative);
+            }
+
+            return true;
+        });
+        $iterator = new RecursiveIteratorIterator($filter);
         foreach ($iterator as $file) {
-            if ($file instanceof SplFileInfo && $file->isFile() && ! $file->isLink() && $file->getExtension() === 'php' && ! str_ends_with($file->getFilename(), '.blade.php')) {
-                $relative = substr($file->getPathname(), strlen($this->root) + 1);
-                if (! preg_match('~/(vendor|node_modules)/~', '/'.$relative) && ! str_starts_with($relative, 'bootstrap/cache/')) {
-                    $files[] = $relative;
-                }
+            if ($file instanceof SplFileInfo && $file->isFile() && $file->getExtension() === 'php' && ! str_ends_with($file->getFilename(), '.blade.php')) {
+                $files[] = substr($file->getPathname(), strlen($this->root) + 1);
             }
         }
         sort($files);

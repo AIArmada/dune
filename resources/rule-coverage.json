@@ -32,7 +32,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Static resolved class names and imports; dynamic names and PHPDoc-only fully qualified references not fully covered."
+      "limitation": "Resolved class names, imports, literal fully qualified class strings and fully qualified PHPDoc references checked; computed class strings and PHPDoc relative aliases not completely resolved."
     },
     {
       "id": "single-writer",
@@ -135,7 +135,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Readonly is shallow; complete purity and all vendor DTO or PHPDoc types are not proven."
+      "limitation": "Known framework, HTTP, SDK and internal types checked, including fully qualified PHPDoc references. Readonly is shallow; arbitrary third-party DTO purity cannot be proven."
     },
     {
       "id": "platform",
@@ -176,7 +176,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known SDK/facade dependencies only; arbitrary vendor integrations need classification."
+      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review."
     },
     {
       "id": "host-parsing",
@@ -268,7 +268,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Managed configs and aliases are verified; repository rulesets, test coverage and CI permissions are external controls."
+      "limitation": "Managed files, aliases, symlinks and application PSR-4 roots are checked; repository rulesets, test coverage and CI permissions are external controls."
     },
     {
       "id": "conversion-routes",

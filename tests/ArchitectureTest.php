@@ -23,7 +23,7 @@ function duneFixture(array $files, Closure $test): void
     } finally {
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
         foreach ($iterator as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            $file->isDir() && ! $file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($root);
     }
@@ -219,5 +219,32 @@ it('rejects application model table overrides and compatibility aliases', functi
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function run(): void { class_alias(self::class, "OldIssue"); } }',
     ]), function (Project $project): void {
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]', '[banned-footgun]');
+    });
+});
+
+it('checks literal class references, fully qualified PHPDoc types and injected SDK clients', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use Illuminate\\Http\\Client\\Factory; final readonly class Ship { public function run(Factory $http): bool { return class_exists("App\\\\Features\\\\Billing\\\\Models\\\\Invoice"); } }',
+        'app/Features/Shipping/Api/Result.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Result { /** @param list<\\App\\Features\\Billing\\Models\\Invoice> $items */ public function __construct(public array $items) {} }',
+        'app/Features/Shipping/Api/Response.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Response { public function __construct(public \\Psr\\Http\\Message\\ResponseInterface $response) {} }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Ship.php:', 'Result.php:', 'Response.php:', '[feature-private]', '[layer-direction]', '[api-leak]', 'Psr\\Http\\Message\\ResponseInterface');
+    });
+});
+
+it('refuses symlinked source entries and managed configuration before modifying the manifest', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $file = $project->root.'/app/Features/Billing/Actions/Issue.php';
+        symlink($file, $project->root.'/app/Features/Billing/Actions/Alias.php');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Symlinked source entry');
+        unlink($project->root.'/app/Features/Billing/Actions/Alias.php');
+        mkdir($project->root.'/.dune');
+        $original = file_get_contents($project->root.'/composer.json');
+        symlink($file, $project->root.'/.dune/phpstan.neon');
+        expect(fn () => new Installer($project)->install())->toThrow(RuntimeException::class, 'symlinked managed file')
+            ->and(file_get_contents($project->root.'/composer.json'))->toBe($original);
     });
 });

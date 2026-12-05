@@ -75,8 +75,14 @@ final readonly class Installer
         $scripts['test'] = ['@dune:check', ...$steps];
         $scripts['ci'] ??= '@dune:ci';
         $manifest['scripts'] = $scripts;
+        $files = $this->managedFiles();
+        foreach (['composer.json', ...array_keys($files)] as $path) {
+            if ($this->project->hasSymlink($path)) {
+                throw new RuntimeException('Refusing to modify symlinked managed file: '.$path);
+            }
+        }
         $this->write('composer.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
-        foreach ($this->managedFiles() as $path => $content) {
+        foreach ($files as $path => $content) {
             $this->write($path, $content);
         }
     }
@@ -85,6 +91,9 @@ final readonly class Installer
     public function drift(): array
     {
         $errors = $this->project->developmentDependencyErrors();
+        if ($this->project->hasSymlink('composer.json')) {
+            $errors[] = 'composer.json: symlinked managed file.';
+        }
         $scripts = $this->project->manifest()['scripts'] ?? [];
         foreach ($this->managedScripts() as $name => $command) {
             if (! is_array($scripts) || ($scripts[$name] ?? null) !== $command) {
@@ -96,7 +105,7 @@ final readonly class Installer
             $errors[] = 'composer.json: test must begin with @dune:check and run the full Pest suite.';
         }
         foreach ($this->managedFiles() as $path => $content) {
-            if (! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
+            if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
             }
         }

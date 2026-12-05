@@ -172,6 +172,18 @@ final readonly class Architecture
                 $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine()];
             }
         }
+        foreach ($finder->findInstanceOf($ast, Node\Scalar\String_::class) as $literal) {
+            if (preg_match('~^\\\\?(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*$~D', $literal->value) === 1) {
+                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine()];
+            }
+        }
+        foreach (token_get_all($code) as $token) {
+            if (is_array($token) && $token[0] === T_DOC_COMMENT && preg_match_all('~\\\\(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*~', $token[1], $matches, PREG_OFFSET_CAPTURE)) {
+                foreach ($matches[0] as [$target, $offset]) {
+                    $dependencies[] = [ltrim($target, '\\'), $token[2] + substr_count(substr($token[1], 0, $offset), "\n")];
+                }
+            }
+        }
         foreach ($dependencies as [$target, $line]) {
             if ($source !== null && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
@@ -212,10 +224,11 @@ final readonly class Architecture
             if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\') && ! (in_array($file, ['bootstrap/providers.php', 'config/app.php'], true) && $match[1] === 'FeatureServiceProvider')) {
                 $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
-            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && (str_starts_with($target, 'GuzzleHttp\\') || str_starts_with($target, 'Stripe\\') || str_starts_with($target, 'Symfony\\Component\\Process\\'))) {
+            $external = self::externalRuntime($target);
+            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && $external) {
                 $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
             }
-            if ($public && str_starts_with($target, 'Illuminate\\')) {
+            if ($public && ($external || str_starts_with($target, 'Illuminate\\') || str_starts_with($target, 'Psr\\Http\\Message\\') || str_starts_with($target, 'Symfony\\Component\\HttpFoundation\\'))) {
                 $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);
             }
         }
@@ -264,5 +277,20 @@ final readonly class Architecture
         }
 
         return $errors;
+    }
+
+    private static function externalRuntime(string $target): bool
+    {
+        return array_any([
+            'GuzzleHttp\\',
+            'Stripe\\',
+            'Psr\\Http\\Client\\',
+            'Illuminate\\Http\\Client\\',
+            'Symfony\\Component\\Process\\',
+            'Symfony\\Component\\HttpClient\\',
+            'Symfony\\Contracts\\HttpClient\\',
+            'Symfony\\Component\\Filesystem\\',
+            'Symfony\\Component\\Mailer\\',
+        ], static fn (string $prefix): bool => str_starts_with($target, $prefix));
     }
 }

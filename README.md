@@ -30,3 +30,5 @@ Run `vendor/bin/dune coverage` (or `composer dune:coverage`) for the machine-rea
 Run `vendor/bin/dune verify:map` to validate the source specification’s four feature-map sections. The mandatory check validates maps whenever `verify/feature-map` exists. This proves document structure, not journey completeness.
 
 Dune refuses a direct production dependency or imports of its tooling from consumer production sources. Overridden query targets, ambiguous model targets, raw statements, and pivot or multi-model writes without a provable single target are rejected by modular ownership enforcement; use an explicit owned table operation instead.
+
+The scanner recognizes literal fully qualified class names and fully qualified PHPDoc references, not just imports. Known injected HTTP/SDK/process/filesystem runtime types are isolated from features. Symlinked source entries and managed configuration are rejected, and Laravel application source discovery requires `App` mapped to `app/`.
