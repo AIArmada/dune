@@ -212,6 +212,31 @@ vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune ci
 
+mkdir -p packages/ledger/tests
+cat > packages/ledger/tests/FeeTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Example\Ledger\Features\Billing\Actions\CalculateFee;
+it('executes the modular package fee test', function (): void {
+    expect(new CalculateFee()->calculate(1000))->toBe(50);
+});
+PHP
+if vendor/bin/dune tests > omitted-test.log 2>&1; then
+    echo "Dune accepted a suite that omitted package tests" >&2
+    exit 1
+fi
+grep -F 'packages/ledger/tests/FeeTest.php: [test-discovery]' omitted-test.log
+php -r '
+$file = "phpunit.xml";
+$content = str_replace("</testsuites>", "<testsuite name=\"Ledger\"><directory>packages/ledger/tests</directory></testsuite></testsuites>", file_get_contents($file));
+file_put_contents($file, $content);
+'
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune ci
+
 vendor/bin/dune inventory > inventory.json
 php -r '
 $rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);

@@ -44,7 +44,7 @@ final readonly class Runner
             'analyse' => $this->analyse(),
             'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
             'check' => $this->check(),
-            'tests' => $this->tool('pest', ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite']),
+            'tests' => $this->tests(),
             'test', 'ci' => $this->ci(),
             'routes:snapshot' => $this->artisan(['route:list', '--json'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
             'cache:check' => $this->cacheCheck(),
@@ -107,6 +107,21 @@ final readonly class Runner
         }
 
         return $this->tool('phpstan', ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths]);
+    }
+
+    private function tests(): int
+    {
+        $binary = $this->project->root.'/vendor/bin/pest';
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: pest. Run composer install.');
+        }
+        $discovery = $this->executor->capture([PHP_BINARY, $binary, '--list-test-files', '--colors=never'], $this->project->root, []);
+        $missing = new TestInventory($this->project)->missing($discovery);
+        if ($missing !== []) {
+            return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
+        }
+
+        return $this->tool('pest', ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite']);
     }
 
     /** @param list<string> $args */
