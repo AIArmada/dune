@@ -81,3 +81,5 @@ External I/O checks apply throughout application source, including legacy root s
 Package factory/seeder namespace mappings under canonical `database/factories` and `database/seeders` paths must have a matching local capability source; they remain included in database-file checks, not treated as independent packages. Move test-directory PSR-4 entries into `autoload-dev`, where nested test namespaces are supported. This avoids publishing test code in production autoload and misclassifying it as a capability.
 
 Managed Composer test and CI entrypoints disable Composer's process timeout before the mandatory Dune checks, avoiding premature termination of long monorepo suites. Other Composer commands retain their configured timeout; configure a bounded job-level timeout in CI if required.
+
+Bootstrap cache exclusions do not depend on generated cache directory existence. For Laravel, Dune loads Larastan explicitly unless the PHPStan extension-installer metadata actually registers it; an empty stub or unrelated installed extension does not disable analysis.

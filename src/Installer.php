@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use PhpParser\Node;
+use PhpParser\NodeFinder;
+use PhpParser\ParserFactory;
 use RuntimeException;
 
 final readonly class Installer
@@ -44,7 +47,7 @@ final readonly class Installer
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
         $laravel = is_file($root.'/artisan') || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
-        $stan = $laravel && ! is_file($root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php')
+        $stan = $laravel && ! $this->larastanAutomaticallyIncluded()
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
         $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
@@ -52,11 +55,12 @@ final readonly class Installer
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $this->project->paths());
+        $projectPaths = $this->project->paths();
+        $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $projectPaths);
         $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
         $cachePaths = [];
-        foreach ($this->project->paths() as $path) {
-            if (preg_match('~(^|/)bootstrap$~D', $path) && is_dir($root.'/'.$path.'/cache')) {
+        foreach ($projectPaths as $path) {
+            if (preg_match('~(^|/)bootstrap$~D', $path)) {
                 $cachePaths[] = $path.'/cache';
             }
         }
@@ -103,6 +107,33 @@ YAML;
         }
 
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
+    }
+
+    private function larastanAutomaticallyIncluded(): bool
+    {
+        $file = $this->project->root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php';
+        if (! is_file($file)) {
+            return false;
+        }
+        $contents = file_get_contents($file);
+        if ($contents === false) {
+            throw new RuntimeException('Cannot read PHPStan extension-installer metadata.');
+        }
+        $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse($contents) ?? [];
+        foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\ClassConst::class) as $declaration) {
+            foreach ($declaration->consts as $constant) {
+                if ($constant->name->toString() !== 'EXTENSIONS' || ! $constant->value instanceof Node\Expr\Array_) {
+                    continue;
+                }
+                foreach ($constant->value->items as $item) {
+                    if ($item->key instanceof Node\Scalar\String_ && $item->key->value === 'larastan/larastan') {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, string> */

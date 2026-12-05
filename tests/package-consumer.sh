@@ -6,7 +6,8 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p src/Actions src/Data tests packages/ledger/src/{Platform,Features/Billing/{Actions,Api}}
+mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/{Platform,Features/Billing/{Actions,Api}}
+printf '%s\n' '<?php declare(strict_types=1); return [];' > bootstrap/providers.php
 
 cat > composer.json <<'JSON'
 {
@@ -228,7 +229,12 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
+mkdir bootstrap/cache
+printf '%s\n' '<?php return array();' > bootstrap/cache/generated.php
+vendor/bin/dune doctor
+before_cache="$(sha256sum bootstrap/cache/generated.php)"
 composer ci
+test "$(sha256sum bootstrap/cache/generated.php)" = "$before_cache"
 test "$(cat ci-marker)" = done
 
 mkdir -p packages/ledger/tests

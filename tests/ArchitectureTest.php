@@ -739,3 +739,21 @@ it('removes redundant full Pest aliases without dropping filtered runs or custom
             ->and($installer->changes())->toBe([]);
     });
 });
+
+it('keeps cache exclusions stable and does not mistake a PHPStan extension stub for Larastan registration', function (): void {
+    duneFixture(duneApp([
+        'artisan' => '<?php declare(strict_types=1);',
+        'bootstrap/providers.php' => '<?php declare(strict_types=1); return [];',
+        'vendor/phpstan/extension-installer/src/GeneratedConfig.php' => '<?php declare(strict_types=1); namespace PHPStan\\ExtensionInstaller; final class GeneratedConfig { public const EXTENSIONS = []; public const NOT_INSTALLED = ["larastan/larastan" => "3.0"]; }',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $before = $installer->managedFiles();
+        expect($before['.dune/phpstan.neon'])->toContain('../vendor/larastan/larastan/extension.neon')
+            ->and($before['.dune/rector.php'])->toContain('bootstrap/cache/*');
+        mkdir($project->root.'/bootstrap/cache');
+        file_put_contents($project->root.'/bootstrap/cache/generated.php', '<?php return [];');
+        expect($installer->managedFiles())->toBe($before);
+        file_put_contents($project->root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php', '<?php declare(strict_types=1); namespace PHPStan\\ExtensionInstaller; final class GeneratedConfig { public const EXTENSIONS = ["larastan/larastan" => ["extra" => ["includes" => ["extension.neon"]]]]; }');
+        expect($installer->managedFiles()['.dune/phpstan.neon'])->not->toContain('../vendor/larastan/larastan/extension.neon');
+    });
+});
