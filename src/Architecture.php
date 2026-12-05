@@ -340,13 +340,39 @@ final readonly class Architecture
         }
         if (preg_match('~(^|/)tests/~', $file)) {
             foreach ($finder->find($ast, static fn (Node $node): bool => $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\FuncCall) as $call) {
-                if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && in_array(strtolower($call->name->toString()), ['skip', 'skipif', 'skipunless', 'todo', 'marktestskipped', 'marktestincomplete', 'only', 'skiponphp', 'skiponwindows', 'skiponmac', 'skiponlinux', 'skiponci', 'skiplocally', 'onlyonwindows', 'onlyonmac', 'onlyonlinux'], true)) {
+                if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && self::suppressedTest($call)) {
                     $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped, incomplete or selectively focused: '.$call->name->toString().'().');
                 }
             }
         }
 
         return $errors;
+    }
+
+    private static function suppressedTest(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall|Node\Expr\FuncCall $call): bool
+    {
+        if (! $call->name instanceof Node\Identifier && ! $call->name instanceof Node\Name) {
+            return false;
+        }
+        $name = strtolower($call->name->toString());
+        if (in_array($name, ['marktestskipped', 'marktestincomplete'], true)) {
+            return true;
+        }
+        if ($call instanceof Node\Expr\FuncCall) {
+            return $name === 'todo';
+        }
+        if (! $call instanceof Node\Expr\MethodCall && ! $call instanceof Node\Expr\NullsafeMethodCall) {
+            return false;
+        }
+        if (! in_array($name, ['skip', 'skipif', 'skipunless', 'todo', 'only', 'skiponphp', 'skiponwindows', 'skiponmac', 'skiponlinux', 'skiponci', 'skiplocally', 'onlyonwindows', 'onlyonmac', 'onlyonlinux'], true)) {
+            return false;
+        }
+        $receiver = $call->var;
+        while ($receiver instanceof Node\Expr\MethodCall || $receiver instanceof Node\Expr\NullsafeMethodCall) {
+            $receiver = $receiver->var;
+        }
+
+        return $receiver instanceof Node\Expr\FuncCall && $receiver->name instanceof Node\Name && in_array(strtolower($receiver->name->toString()), ['it', 'test', 'describe', 'pest'], true);
     }
 
     private static function externalRuntime(string $target): bool

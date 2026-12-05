@@ -762,7 +762,7 @@ it('keeps cache exclusions stable and does not mistake a PHPStan extension stub 
 it('rejects focused and platform-conditional Pest tests', function (): void {
     duneFixture(duneApp([
         'tests/FocusedTest.php' => '<?php declare(strict_types=1); it("focused", function (): void {})->only(); it("conditional", function (): void {})->skipOnCI(); it("platform", function (): void {})->onlyOnLinux();',
-        'tests/GroupedTest.php' => '<?php declare(strict_types=1); it("grouped", function (): void {})->group("unit");',
+        'tests/GroupedTest.php' => '<?php declare(strict_types=1); it("grouped", function (): void { expect(collect(["a" => 1])->only(["a"])->skip(0)->all())->toBe(["a" => 1]); })->group("unit");',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->toContain('only()', 'skipOnCI()', 'onlyOnLinux()')
