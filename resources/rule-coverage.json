@@ -74,7 +74,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Recognized Laravel connection transaction/begin/commit/rollback calls are restricted to Actions. Whether a transaction is needed and whether actor/tenant authorization, rollback and idempotency are correct require feature-specific behavioral tests. The PostgreSQL consumer exercises commit and rollback of a declared writer; this does not prove arbitrary consumer business transactions."
+      "limitation": "Recognized Laravel connection transaction/begin/commit/rollback calls are restricted to Actions. Whether a transaction is needed and whether actor/tenant authorization, rollback and idempotency are correct require feature-specific behavioral tests. The PostgreSQL 19 consumer asserts the actual server major version and exercises commit and rollback of a declared writer; this does not prove arbitrary consumer business transactions."
     },
     {
       "id": "models",

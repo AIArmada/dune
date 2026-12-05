@@ -247,8 +247,10 @@ declare(strict_types=1);
 use App\Features\Greeting\Actions\RecordGreeting;
 use Illuminate\Support\Facades\DB;
 uses(Tests\TestCase::class);
-it('commits owned writes and rolls back failed action transactions on PostgreSQL', function (): void {
+it('commits owned writes and rolls back failed action transactions on PostgreSQL 19', function (): void {
     expect(DB::connection()->getDriverName())->toBe('pgsql');
+    $version = (int) DB::scalar("select current_setting('server_version_num')");
+    expect(intdiv($version, 10000))->toBe(19);
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
     $writer = $this->app->make(RecordGreeting::class);
     $nonce = bin2hex(random_bytes(8));
