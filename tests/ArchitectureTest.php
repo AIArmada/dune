@@ -308,7 +308,7 @@ it('rejects known foreign writes from single-capability packages and root config
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'config/bad.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'not permitted in root route or configuration');
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'not permitted in root route, configuration or bootstrap');
     });
 });
 

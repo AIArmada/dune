@@ -249,7 +249,7 @@ use Illuminate\Support\Facades\DB;
 uses(Tests\TestCase::class);
 it('commits owned writes and rolls back failed action transactions on PostgreSQL', function (): void {
     expect(DB::connection()->getDriverName())->toBe('pgsql');
-    $this->artisan('migrate:fresh', ['--force' => true])->assertSuccessful();
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
     $writer = $this->app->make(RecordGreeting::class);
     $writer->handle('committed');
     expect(fn () => $writer->handle('rolled back', true))->toThrow(RuntimeException::class, 'Deliberate rollback');
@@ -277,7 +277,7 @@ cat > phpunit.xml <<'XML'
     <testsuites><testsuite name="Consumer"><directory>tests</directory></testsuite></testsuites>
 </phpunit>
 XML
-export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync DB_CONNECTION=pgsql DB_HOST="${DB_HOST:-127.0.0.1}" DB_PORT="${DB_PORT:-5432}" DB_DATABASE="${DB_DATABASE:-dune}" DB_USERNAME="${DB_USERNAME:-dune}" DB_PASSWORD="${DB_PASSWORD:-dune-test}"
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5432 DB_DATABASE=dune DB_USERNAME=dune DB_PASSWORD=dune-test
 cat > verify/feature-map/greeting.md <<'MD'
 # Greeting
 
@@ -329,6 +329,19 @@ if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
 fi
 grep -F 'architecture.writeOwner' unauthorized-write.log
 rm app/Features/Greeting/Queries/BadWrite.php
+
+cat > bootstrap/bad.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Support\Facades\DB;
+DB::table('greetings')->delete();
+PHP
+if vendor/bin/dune analyse > bootstrap-write.log 2>&1; then
+    echo "Dune accepted a bootstrap database write" >&2
+    exit 1
+fi
+grep -F 'architecture.writeOwner' bootstrap-write.log
+rm bootstrap/bad.php
 
 cat > tests/RuntimeSkipTest.php <<'PHP'
 <?php

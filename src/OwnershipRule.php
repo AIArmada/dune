@@ -71,7 +71,7 @@ final class OwnershipRule implements Rule
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
-        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1;
+        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1;
         foreach ($this->catalogs->catalogs as $catalog) {
             if (str_starts_with($relative, $catalog->source['path'].'/')) {
                 $inRuntime = true;
@@ -106,8 +106,8 @@ final class OwnershipRule implements Rule
 
                 return [];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1) {
-                return [RuleErrorBuilder::message('Transaction and schema operations must not run in route or configuration files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
+            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+                return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
             }
 
             return [];
@@ -164,8 +164,8 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
-        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1) {
-            return [RuleErrorBuilder::message('Durable mutations are not permitted in root route or configuration files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
+        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+            return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
         }
 
         return [];
