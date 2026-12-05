@@ -336,3 +336,34 @@ it('rejects manual feature registration in application bootstrap and package pro
         expect($errors)->toContain('bootstrap/providers.php:1 [feature-private]', 'LedgerServiceProvider.php:1 [feature-private]');
     });
 });
+
+it('detects transitive production Dune installation and runtime references in root configuration', function (): void {
+    duneFixture(duneApp([
+        'composer.lock' => '{"packages":[{"name":"aiarmada/dune"}],"packages-dev":[]}',
+        'config/dune.php' => '<?php declare(strict_types=1); return \\AIArmada\\Dune\\Architecture::class;',
+    ]), function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('composer.lock [development-only]', 'config/dune.php:1 [development-only]');
+    });
+
+    duneFixture(duneApp(['composer.lock' => '{"packages":[],"packages-dev":[{"name":"aiarmada/dune"}]}']), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+    });
+});
+
+it('rejects native process execution and static container service location in actions', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\App; final readonly class Issue { public function run(): void { App::make("service"); ("sleep")(1); shell_exec("example"); } }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Inject action dependencies', 'Replace sleep()', '[layer-direction]');
+    });
+});
+
+it('rejects PSR-4 source mappings into excluded directories', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Hidden\\\\":"app/vendor/"}}}',
+        'app/vendor/Hidden.php' => '<?php declare(strict_types=1); namespace Hidden; final class Hidden {}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Excluded or noncanonical PSR-4 source path');
+    });
+});

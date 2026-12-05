@@ -148,7 +148,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Static dependency checks also reject manual feature provider/module wiring in root bootstrap/config and package service providers. Dynamic runtime registration and performance still need integration evidence."
+      "limitation": "Static dependency checks also reject manual feature provider/module wiring in root bootstrap/config and package service providers. Dynamic runtime registration and performance still need integration evidence. Core/Host/Drivers/Shared cannot access another discovered package's feature API."
     },
     {
       "id": "platform-cache",
@@ -176,7 +176,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review."
+      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review. Native process and cURL execution calls are also rejected outside adapters in features and package source."
     },
     {
       "id": "host-parsing",
@@ -225,7 +225,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Recognized functions and methods; indirect calls and arbitrary aliases remain limitations."
+      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations."
     },
     {
       "id": "comments",
@@ -366,7 +366,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Direct root and monorepo package requirements and resolved runtime imports are checked; transitive Composer dependencies and arbitrary dynamic imports need consumer validation."
+      "limitation": "Direct requirements and resolved production lockfile packages, including transitive Dune dependencies, plus runtime imports in scanned production source and root configuration/routes/bootstrap/database are checked. Dynamic imports remain outside static proof."
     }
   ]
 }

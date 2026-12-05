@@ -40,6 +40,18 @@ final readonly class Project
             }
         }
 
+        $lock = $this->root.'/composer.lock';
+        if (is_file($lock)) {
+            $packages = $this->manifest('composer.lock')['packages'] ?? [];
+            if (is_array($packages)) {
+                foreach ($packages as $package) {
+                    if (is_array($package) && ($package['name'] ?? null) === 'aiarmada/dune') {
+                        $errors[] = 'composer.lock [development-only] Dune appears in the resolved production dependency graph.';
+                    }
+                }
+            }
+        }
+
         return $errors;
     }
 
@@ -71,6 +83,9 @@ final readonly class Project
                         throw new RuntimeException('Unsafe PSR-4 source path: '.$file);
                     }
                     $relative = trim($prefix.$path, '/');
+                    if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
+                        throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
+                    }
                     if (is_dir($this->root.'/'.$relative)) {
                         $real = realpath($this->root.'/'.$relative);
                         if ($this->hasSymlink($relative) || $real === false || ! str_starts_with($real, $this->root.'/')) {

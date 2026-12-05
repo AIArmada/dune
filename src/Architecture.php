@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use Illuminate\Container\Container;
+use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -195,11 +197,16 @@ final readonly class Architecture
                     continue;
                 }
                 $otherLocal = substr($target, strlen($other['namespace']) + 1);
-                if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1 && ! str_starts_with($match[1], 'Api\\')) {
-                    $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
+                if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1) {
+                    if (preg_match('~^(Platform|Host|Drivers|Shared)/~', $relative) === 1) {
+                        $report('layer-direction', $line, 'Core or external boundary cannot depend on another package feature: '.$target);
+                    } elseif (! str_starts_with($match[1], 'Api\\')) {
+                        $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
+                    }
                 }
             }
-            if ($source !== null && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
+            $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
+            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             if ($source !== null && ! $source['application'] && str_starts_with($target, 'App\\')) {
@@ -247,10 +254,16 @@ final readonly class Architecture
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Expr\FuncCall::class) as $call) {
-            if (! $call->name instanceof Node\Name) {
+            if ($call->name instanceof Node\Name) {
+                $name = strtolower($call->name->getLast());
+            } elseif ($call->name instanceof Node\Scalar\String_) {
+                $name = strtolower(ltrim($call->name->value, '\\'));
+            } else {
                 continue;
             }
-            $name = strtolower($call->name->getLast());
+            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && in_array($name, ['exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'curl_exec', 'curl_multi_exec'], true)) {
+                $report('layer-direction', $call->getStartLine(), 'Move native process or network execution into Host or Drivers.');
+            }
             if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
@@ -261,6 +274,9 @@ final readonly class Architecture
             }
             $class = $call->class->toString();
             $method = strtolower($call->name->toString());
+            if ($action && in_array($class, [App::class, Container::class], true) && in_array($method, ['make', 'makewith', 'resolve', 'get', 'getinstance', 'call'], true)) {
+                $report('banned-footgun', $call->getStartLine(), 'Inject action dependencies rather than resolving them from the container.');
+            }
             if ($source !== null && (in_array($method, ['unguard', 'unguarded'], true) || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
                 $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
             }
