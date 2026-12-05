@@ -81,7 +81,7 @@ final readonly class Runner
 
     private function lint(): int
     {
-        return max($this->tool('pint', ['--test', '--config=.dune/pint.json']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
+        return max($this->tool('pint', ['--test', '-v', '--config=.dune/pint.json']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
     }
 
     private function analyse(): int
@@ -143,8 +143,8 @@ final readonly class Runner
     }
 
     /**
-     * @param list<string> $args
-     * @param array<string, string> $environment
+     * @param  list<string>  $args
+     * @param  array<string, string>  $environment
      */
     private function artisan(array $args, array $environment): int
     {
@@ -156,8 +156,8 @@ final readonly class Runner
     }
 
     /**
-     * @param list<string> $command
-     * @param array<string, string> $environment
+     * @param  list<string>  $command
+     * @param  array<string, string>  $environment
      */
     private function process(array $command, array $environment = []): int
     {

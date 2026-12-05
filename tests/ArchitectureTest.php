@@ -5,6 +5,7 @@ declare(strict_types=1);
 use AIArmada\Dune\Architecture;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
+use Symfony\Component\Process\Process;
 
 function duneFixture(array $files, Closure $test): void
 {
@@ -113,5 +114,27 @@ it('does not allow removing the mandatory test runner or managed scripts', funct
         unset($manifest['scripts']['dune:analyse']);
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         expect(implode("\n", $installer->drift()))->toContain('dune:analyse', 'full Pest suite');
+    });
+});
+
+
+it('enforces declared durable write ownership through PHPStan', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $run = static function (string $file) use ($project): Process {
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', $file], $project->root);
+            $process->run();
+
+            return $process;
+        };
+        $valid = $run('app/Features/Billing/Actions/Issue.php');
+        expect($valid->getOutput().$valid->getErrorOutput())->not->toContain('architecture.writeOwner');
+        expect($valid->isSuccessful())->toBeTrue();
+        $invalid = $run('app/Features/Billing/Queries/Bad.php');
+        expect($invalid->isSuccessful())->toBeFalse()
+            ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
     });
 });
