@@ -205,13 +205,16 @@ final class OwnershipRule implements Rule
     private function resource(Node\Expr $node, bool $database, Scope $scope): ?string
     {
         while ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) {
-            $arg = $node->args[0] ?? null;
             $method = $this->methodName($node, $scope);
             if ($method === null) {
                 return '';
             }
             if (in_array($method, $database ? ['table', 'from', 'fromraw', 'fromsub'] : ['disk', 'store', 'connection'], true)) {
-                if (! $arg instanceof Node\Arg || in_array($method, ['fromraw', 'fromsub'], true)) {
+                if (in_array($method, ['fromraw', 'fromsub'], true)) {
+                    return '';
+                }
+                $arg = $this->targetArgument($node, $database ? 'table' : 'name');
+                if ($arg === null) {
                     return '';
                 }
                 $target = $this->constantString($scope->getType($arg->value));
@@ -228,6 +231,24 @@ final class OwnershipRule implements Rule
         }
 
         return null;
+    }
+
+    private function targetArgument(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, string $parameter): ?Node\Arg
+    {
+        $target = null;
+        foreach ($node->args as $index => $arg) {
+            if (! $arg instanceof Node\Arg || $arg->unpack) {
+                return null;
+            }
+            if ($arg->name?->toString() === $parameter || ($index === 0 && $arg->name === null)) {
+                if ($target !== null) {
+                    return null;
+                }
+                $target = $arg;
+            }
+        }
+
+        return $target;
     }
 
     private function modelTable(string $model): ?string

@@ -525,3 +525,17 @@ it('previews installer changes without writing and preserves custom CI steps aft
         expect(implode("\n", $installer->drift()))->toContain('ci must begin with @dune:ci');
     });
 });
+
+it('resolves named table arguments instead of trusting an alias in the first position', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from(as: "alias", table: "invoices")->delete(); $query->from(as: "invoices", table: "foreign")->delete(); $query->from("invoices", "alias")->delete(); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(1)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'of table:foreign')
+            ->and($process->getOutput())->not->toContain('of table:alias');
+    });
+});
