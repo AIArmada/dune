@@ -104,7 +104,7 @@ final readonly class Catalog
     {
         $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
         $ast = new NodeTraverser(new NameResolver)->traverse($ast);
-        $classes = new NodeFinder->findInstanceOf($ast, Node\Stmt\Class_::class);
+        $classes = new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class);
         if (! array_any($classes, static fn (Node\Stmt\Class_ $class): bool => $class->name !== null && isset($class->namespacedName) && $class->namespacedName->toString() === $expected && ! $class->isAbstract())) {
             throw new RuntimeException('Manifest class is missing or abstract: '.$expected.' in '.$file);
         }

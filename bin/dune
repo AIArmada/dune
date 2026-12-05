@@ -10,6 +10,9 @@ use AIArmada\Dune\Runner;
 
 try {
     exit((new Runner(getcwd() ?: throw new RuntimeException('Cannot determine working directory.'), new ProcessRunner))->run(array_slice($argv, 1)));
+} catch (ParseError $exception) {
+    fwrite(STDERR, $exception->getFile().':'.$exception->getLine().' '.$exception->getMessage().PHP_EOL);
+    exit(2);
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);
     exit(2);
