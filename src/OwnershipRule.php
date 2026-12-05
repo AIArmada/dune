@@ -25,7 +25,6 @@ use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
-use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
 
@@ -165,9 +164,16 @@ final class OwnershipRule implements Rule
         if ($node->name instanceof Node\Identifier) {
             return strtolower($node->name->toString());
         }
-        $name = $scope->getType($node->name);
+        $name = $this->constantString($scope->getType($node->name));
 
-        return $name instanceof ConstantStringType ? strtolower($name->getValue()) : null;
+        return $name === null ? null : strtolower($name);
+    }
+
+    private function constantString(Type $type): ?string
+    {
+        $strings = $type->getConstantStrings();
+
+        return count($strings) === 1 && $strings[0]->isSuperTypeOf($type)->yes() ? $strings[0]->getValue() : null;
     }
 
     private function resource(Node\Expr $node, bool $database, Scope $scope): ?string
@@ -182,12 +188,12 @@ final class OwnershipRule implements Rule
                 if (! $arg instanceof Node\Arg || in_array($method, ['fromraw', 'fromsub'], true)) {
                     return '';
                 }
-                $target = $scope->getType($arg->value);
-                if (! $target instanceof ConstantStringType || ! preg_match('/^[A-Za-z0-9_.:-]+$/D', $target->getValue())) {
+                $target = $this->constantString($scope->getType($arg->value));
+                if ($target === null || ! preg_match('/^[A-Za-z0-9_.:-]+$/D', $target)) {
                     return '';
                 }
 
-                return ($database ? 'table:' : 'store:').$target->getValue();
+                return ($database ? 'table:' : 'store:').$target;
             }
             if ($node instanceof Node\Expr\StaticCall) {
                 break;
