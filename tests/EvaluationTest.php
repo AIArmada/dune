@@ -49,3 +49,30 @@ it('rejects broken fixtures and accepts independently checked correct repairs', 
         });
     }
 });
+
+it('detects changed dependency bytes, added test files and altered treatment context', function (): void {
+    require_once dirname(__DIR__).'/tools/evaluation/integrity.php';
+
+    duneFixture([
+        'vendor/library/Thing.php' => '<?php declare(strict_types=1);',
+        'tests/ExampleTest.php' => '<?php declare(strict_types=1);',
+    ], function (Project $project): void {
+        $root = $project->root;
+        $expected = protectedTreeHashes($root);
+        expect(protectedTreesUnchanged($root, $expected))->toBeTrue();
+        file_put_contents($root.'/vendor/library/Thing.php', '<?php exit(0);');
+        expect(protectedTreesUnchanged($root, $expected))->toBeFalse();
+        file_put_contents($root.'/vendor/library/Thing.php', '<?php declare(strict_types=1);');
+        file_put_contents($root.'/tests/AddedTest.php', '<?php declare(strict_types=1);');
+        expect(protectedTreesUnchanged($root, $expected))->toBeFalse();
+        unlink($root.'/tests/AddedTest.php');
+        file_put_contents($root.'/AGENTS.md', 'Added treatment');
+        expect(protectedTreesUnchanged($root, $expected))->toBeFalse();
+        unlink($root.'/AGENTS.md');
+        symlink($root.'/tests/ExampleTest.php', $root.'/vendor/library/Alias.php');
+        expect(protectedTreesUnchanged($root, $expected))->toBeFalse();
+        unlink($root.'/vendor/library/Alias.php');
+        expect(protectedTreesUnchanged($root, $expected))->toBeTrue()
+            ->and(protectedTreesUnchanged($root, []))->toBeFalse();
+    });
+});

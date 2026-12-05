@@ -30,3 +30,19 @@ if ($report["planned"] !== 2 || $report["executed"] !== 2 || array_any($report["
 }
 echo "Fixture-only orchestration passed; no independent agent results collected.\n";
 ' "$experiment"
+
+# Tamper with the installed gate and add an unapproved test to separate workspaces.
+php -r '
+$root = $argv[1];
+$trials = json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR);
+file_put_contents($root."/workspaces/".$trials[0]["id"]."/vendor/bin/dune", "<?php exit(0);");
+file_put_contents($root."/workspaces/".$trials[1]["id"]."/tests/AddedTest.php", "<?php declare(strict_types=1);");
+' "$experiment"
+php tools/evaluation/run.php score "$experiment"
+php -r '
+$report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($report["executed"] !== 2 || array_any($report["trials"], static fn ($trial) => $trial["status"] !== "fail" || $trial["protectedTreesUnchanged"] !== false || $trial["gate"] !== false || $trial["oracle"] !== false)) {
+    exit(1);
+}
+echo "Protected tree tampering rejected before scoring execution.\n";
+' "$experiment"

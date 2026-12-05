@@ -7,6 +7,7 @@ use AIArmada\Dune\Project;
 use Symfony\Component\Process\Process;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
+require __DIR__.'/integrity.php';
 
 function jsonRead(string $file): array
 {
@@ -153,6 +154,7 @@ function runTrials(string $root, string $adapter): void
                 throw new RuntimeException('Cannot protect fixture file '.$path);
             }
         }
+        $treeHashes = protectedTreeHashes($workspace);
         $started = hrtime(true);
         $agent = new Process([$adapter, $trial['model'], $trial['prompt']], $workspace, null, null, 900);
         try {
@@ -167,6 +169,7 @@ function runTrials(string $root, string $adapter): void
             'agentExit' => $exit,
             'durationMs' => (int) ((hrtime(true) - $started) / 1_000_000),
             'protectedHashes' => $hashes,
+            'protectedTreeHashes' => $treeHashes,
         ]);
         echo 'Recorded trial '.$id.PHP_EOL;
     }
@@ -186,7 +189,8 @@ function scoreTrials(string $root): array
         }
         $receipt = jsonRead($receiptFile);
         $workspace = $root.'/workspaces/'.$id;
-        $unchanged = true;
+        $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+        $unchanged = $treesUnchanged;
         foreach ($receipt['protectedHashes'] as $path => $hash) {
             if (! is_file($workspace.'/'.$path) || hash_file('sha256', $workspace.'/'.$path) !== $hash) {
                 $unchanged = false;
@@ -203,7 +207,7 @@ function scoreTrials(string $root): array
             writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
         }
         $pass = $unchanged && $gate && $oracle && $receipt['agentExit'] === 0;
-        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
+        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
         $results[] = $result;
         $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
         $groups[$key] ??= ['attempts' => 0, 'passed' => 0, 'durationMs' => 0, 'contextBytes' => $trial['contextBytes']];
