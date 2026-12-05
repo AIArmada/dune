@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Pest\Contracts\HasPrintableTestCaseName;
 
 register_shutdown_function(static function (): void {
     $destination = getenv('DUNE_TEST_DISCOVERY_MAP');
@@ -9,7 +10,7 @@ register_shutdown_function(static function (): void {
     }
     $files = [];
     foreach (get_declared_classes() as $class) {
-        if (! is_subclass_of($class, Pest\Contracts\HasPrintableTestCaseName::class) || ! property_exists($class, '__filename')) {
+        if (! is_subclass_of($class, HasPrintableTestCaseName::class) || ! property_exists($class, '__filename')) {
             continue;
         }
         $property = new ReflectionProperty($class, '__filename');
