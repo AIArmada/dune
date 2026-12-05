@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Sleep;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -197,13 +202,13 @@ final readonly class Architecture
             }
             $class = $call->class->toString();
             $method = strtolower($call->name->toString());
-            if ($source !== null && ($method === 'unguard' || ($class === \Illuminate\Support\Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
+            if ($source !== null && ($method === 'unguard' || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
                 $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
             }
-            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === \Illuminate\Support\Facades\Date::class && $method === 'use'))) {
+            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === Date::class && $method === 'use'))) {
                 $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
             }
-            if ($feature !== null && in_array($class, [\Illuminate\Support\Facades\Http::class, \Illuminate\Support\Facades\Process::class, \Illuminate\Support\Facades\File::class], true)) {
+            if ($feature !== null && in_array($class, [Http::class, Process::class, File::class], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
             }
         }
