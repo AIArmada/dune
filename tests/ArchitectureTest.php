@@ -453,3 +453,18 @@ it('rejects mutable boundary objects but permits immutable date values', functio
             ->and(implode("\n", $errors))->toContain('[api-leak]', 'immutable boundary value');
     });
 });
+
+it('fails closed on unknown durable resource dispatch and direct PDO execution while permitting reads', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; use Illuminate\\Contracts\\Cache\\Repository; use PDO; final readonly class Bad { public function run(Builder $query, Repository $cache, PDO $pdo, string $method): void { $query->from("invoices")->{$method}(); $cache->{$method}(); $pdo->exec("DELETE FROM invoices"); } }',
+        'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; use Illuminate\\Contracts\\Cache\\Repository; final readonly class Read { public function run(Builder $query, Repository $cache): void { $query->from("invoices")->get(); $cache->get("key"); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Queries/Read.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(3)
+            ->and($process->getOutput())->toContain('Unresolved dynamic method', 'Direct PDO execution')
+            ->and($process->getOutput())->not->toContain('Read.php');
+    });
+});

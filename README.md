@@ -52,3 +52,5 @@ PHPStan's result cache includes a hash of the current Dune ownership registry, s
 Constant-string dynamic method names and statically provable table/store constants participate in ownership checking. Public boundaries reject known mutable PHP/Carbon value types and internal types from other scanned source roots. The original shallow-readonly limitation remains for arbitrary object graphs.
 
 Laravel application `dune ci` runs the full Composer test gate followed by cache verification. `cache:check` compares uncached and cached route identity automatically and cleans temporary files, rejecting route drift even when both route listings succeed. Consumer CI must supply its application boot environment (including any required services and credentials); existing platform caches are not overwritten.
+
+Unknown dynamic method names on typed Laravel durable-resource receivers and direct PDO query/execute paths fail closed in scanned runtime source. Ordinary explicit reads remain permitted. Additional Laravel and Redis mutation methods participate in ownership checks; opaque Redis scripts/commands cannot prove a single resource in modular code.

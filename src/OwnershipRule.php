@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use PDO;
+use PDOStatement;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
@@ -52,11 +54,8 @@ final class OwnershipRule implements Rule
             return [];
         }
         $method = $this->methodName($node, $scope);
-        if ($method === null) {
-            return [];
-        }
-        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach'];
-        $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull'];
+        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'insertorignoreusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach', 'updateorfail', 'deleteorfail'];
+        $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull', 'putmany', 'setmultiple', 'deletemultiple', 'clear', 'persist', 'expire', 'expireat', 'pexpire', 'pexpireat', 'unlink', 'getdel', 'getset', 'hincrby', 'incr', 'decr', 'incrby', 'decrby', 'flushdb', 'flushall', 'rename', 'renamenx', 'restore', 'eval', 'evalsha', 'command', 'pipeline', 'transaction'];
         $type = $node instanceof Node\Expr\StaticCall
             ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class))
             : $scope->getType($node->var);
@@ -65,8 +64,29 @@ final class OwnershipRule implements Rule
         if (preg_match('~(^|/)(Database/Migrations|database/migrations)/~', $relative)) {
             return [];
         }
+        $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
+        $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
+        $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
+        $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
+        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1;
+        foreach ($this->catalogs->catalogs as $catalog) {
+            if (str_starts_with($relative, $catalog->source['path'].'/')) {
+                $inRuntime = true;
+                break;
+            }
+        }
+        if ($inRuntime && $nativeReceiver && ($method === null || in_array($method, ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback'], true))) {
+            return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Use an owned Laravel query/action instead.')->identifier('architecture.writeOwner')->build()];
+        }
+        if ($method === null) {
+            if ($inRuntime && ($dbReceiver || $storeReceiver || $schemaReceiver)) {
+                return [RuleErrorBuilder::message('Unresolved dynamic method on a durable resource receiver. Use an explicit method so ownership can be verified.')->identifier('architecture.writeOwner')->build()];
+            }
+
+            return [];
+        }
         $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $this->isA($type, [ConnectionInterface::class, DB::class]);
-        $schema = in_array($method, ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true) && $this->isA($type, [SchemaBuilder::class, Schema::class]);
+        $schema = in_array($method, ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true) && $schemaReceiver;
         if ($transaction || $schema) {
             foreach ($this->catalogs->catalogs as $catalog) {
                 $path = $catalog->source['path'].'/';
@@ -89,8 +109,8 @@ final class OwnershipRule implements Rule
 
             return [];
         }
-        $database = in_array($method, $dbMethods, true) && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
-        $store = in_array($method, $storeMethods, true) && $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
+        $database = in_array($method, $dbMethods, true) && $dbReceiver;
+        $store = in_array($method, $storeMethods, true) && $storeReceiver;
         if (! $database && ! $store) {
             return [];
         }
@@ -111,6 +131,9 @@ final class OwnershipRule implements Rule
             if (count($targets) === 1) {
                 $resource = reset($targets);
             }
+        }
+        if ($store && in_array($method, ['eval', 'evalsha', 'command', 'pipeline', 'transaction'], true)) {
+            $resource = null;
         }
         if ($database && in_array($method, ['attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'touchowners', 'push', 'pushquietly', 'settable', 'statement', 'unprepared', 'affectingstatement'], true)) {
             $resource = null;
