@@ -114,7 +114,7 @@ YAML;
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
         $scripts = array_replace($scripts, $this->managedScripts());
-        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, ['@dune:check', '@dune:tests'], true) && ! self::isFullTestRunner($script)));
+        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, ['@dune:check', '@dune:tests'], true) && ! self::isFullTestRunner($script, $scripts)));
         $scripts['test'] = ['@dune:check', '@dune:tests', ...$steps];
         $ci = $scripts['ci'] ?? [];
         $ci = is_array($ci) ? $ci : [$ci];
@@ -190,9 +190,27 @@ YAML;
         return $errors;
     }
 
-    private static function isFullTestRunner(mixed $step): bool
+    /**
+     * @param  array<string, mixed>  $scripts
+     * @param  list<string>  $seen
+     */
+    private static function isFullTestRunner(mixed $step, array $scripts, array $seen = []): bool
     {
-        return is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step) === 1;
+        if (! is_string($step)) {
+            return false;
+        }
+        if (preg_match('~^(?:@php )?(?:(?:vendor/bin/|\./)?pest|artisan test)(?: --(?:parallel|compact))*$~D', $step) === 1) {
+            return true;
+        }
+        if (preg_match('~^@([A-Za-z0-9:_-]+)$~D', $step, $match) !== 1 || in_array($match[1], $seen, true)) {
+            return false;
+        }
+        $target = $scripts[$match[1]] ?? null;
+        if (is_array($target)) {
+            $target = count($target) === 1 ? reset($target) : null;
+        }
+
+        return self::isFullTestRunner($target, $scripts, [...$seen, $match[1]]);
     }
 
     private function write(string $path, string $content): void

@@ -27,7 +27,7 @@ cat > composer.json <<'JSON'
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
-    "scripts": {"test": "pest", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
+    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
@@ -220,6 +220,7 @@ XML
 
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
+php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 vendor/bin/dune format
