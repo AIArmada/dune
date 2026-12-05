@@ -566,9 +566,27 @@ it('scans package bootstrap without generated cache and rejects private imports 
     ]), function (Project $project): void {
         expect($project->paths())->toContain('packages/ledger/bootstrap')
             ->and($project->phpFiles('packages/ledger/bootstrap'))->toBe(['packages/ledger/bootstrap/providers.php']);
+        $managed = new Installer($project)->managedFiles();
+        expect($managed['.dune/rector.php'])->toContain('packages/ledger/bootstrap/cache/*')
+            ->and($managed['.dune/pint.json'])->toContain('packages/ledger/bootstrap/cache');
         $errors = new Architecture($project)->check();
         expect($errors)->toHaveCount(2)
             ->and(implode("\n", $errors))->toContain('config/ledger.php:1 [feature-private]', 'bootstrap/providers.php:1 [feature-private]')
             ->and(implode("\n", $errors))->not->toContain('generated.php');
+    });
+});
+
+it('requires static raw SQL templates with bound values and rejects obvious mutations through read APIs', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Read { public function run(ConnectionInterface $db, Builder $query, int $id): void { $db->select("select * from invoices where id = ?", [$id]); $query->from("invoices")->whereRaw("id = ?", [$id])->get(); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(ConnectionInterface $db, Builder $query, string $input): void { $db->select("select * from invoices where id = ".$input); $query->whereRaw($input)->get(); $db->select("/* read? */ DELETE FROM invoices RETURNING id"); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(3)
+            ->and($process->getOutput())->toContain('architecture.rawSql', 'architecture.writeOwner', 'Do not disguise a SQL mutation')
+            ->and($process->getOutput())->not->toContain('Read.php');
     });
 });

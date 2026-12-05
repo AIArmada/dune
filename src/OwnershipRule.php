@@ -56,7 +56,10 @@ final class OwnershipRule implements Rule
         $method = $this->methodName($node, $scope);
         $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'insertorignoreusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach', 'updateorfail', 'deleteorfail'];
         $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull', 'putmany', 'setmultiple', 'deletemultiple', 'clear', 'persist', 'expire', 'expireat', 'pexpire', 'pexpireat', 'unlink', 'getdel', 'getset', 'hincrby', 'incr', 'decr', 'incrby', 'decrby', 'flushdb', 'flushall', 'rename', 'renamenx', 'restore', 'eval', 'evalsha', 'command', 'pipeline', 'transaction'];
-        if ($method !== null && ! in_array($method, $dbMethods, true) && ! in_array($method, $storeMethods, true) && ! in_array($method, ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true)) {
+        $sqlReads = ['select', 'selectone', 'selectfromwriteconnection', 'selectresultsets', 'scalar', 'cursor'];
+        $sqlWrites = ['insert', 'update', 'delete', 'statement', 'unprepared', 'affectingstatement'];
+        $sqlFragments = ['raw' => 'value', 'selectraw' => 'expression', 'fromraw' => 'expression', 'whereraw' => 'sql', 'orwhereraw' => 'sql', 'havingraw' => 'sql', 'orhavingraw' => 'sql', 'orderbyraw' => 'sql', 'groupbyraw' => 'sql'];
+        if ($method !== null && ! in_array($method, $sqlReads, true) && ! isset($sqlFragments[$method]) && ! in_array($method, $dbMethods, true) && ! in_array($method, $storeMethods, true) && ! in_array($method, ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true)) {
             return [];
         }
         $type = $node instanceof Node\Expr\StaticCall
@@ -97,7 +100,22 @@ final class OwnershipRule implements Rule
 
             return [];
         }
-        $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $this->isA($type, [ConnectionInterface::class, DB::class]);
+        $connection = $this->isA($type, [ConnectionInterface::class, DB::class]);
+        if ($inRuntime && $dbReceiver) {
+            $read = $connection && in_array($method, $sqlReads, true);
+            $parameter = $connection && ($read || in_array($method, $sqlWrites, true)) ? 'query' : ($sqlFragments[$method] ?? null);
+            if ($parameter !== null) {
+                $argument = $this->targetArgument($node, $parameter);
+                $sql = $argument === null ? null : $this->constantString($scope->getType($argument->value));
+                if ($sql === null) {
+                    return [RuleErrorBuilder::message('Raw SQL must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
+                }
+                if ($read && preg_match('~^\s*(?:(?:--[^\r\n]*(?:\R|$)|/\*.*?\*/)\s*)*(?:insert|update|delete|merge|truncate|alter|drop|create|call|do|copy|grant|revoke)\b~is', $sql)) {
+                    return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];
+                }
+            }
+        }
+        $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $connection;
         $schema = in_array($method, ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'], true) && $schemaReceiver;
         if ($transaction || $schema) {
             foreach ($this->catalogs->catalogs as $catalog) {

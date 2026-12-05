@@ -168,7 +168,7 @@
         "consumer.sh",
         "CacheCheckTest"
       ],
-      "limitation": "CI runs isolated route/config/platform cache verification after successful tests in Laravel applications, compares cached and uncached route identity, and clears generated caches. Consumer fixture verifies discovery and optimize lifecycle; production memoization and arbitrary runtime behavior still require project-specific evidence."
+      "limitation": "CI runs isolated route/config/platform cache verification after successful tests in Laravel applications, compares cached and uncached route identity, and clears generated caches. Consumer fixture verifies discovery and optimize lifecycle; production memoization and arbitrary runtime behavior still require project-specific evidence. Generated package bootstrap caches are excluded from Pint and Rector as well as static source discovery."
     },
     {
       "id": "host-adapters",
@@ -227,13 +227,14 @@
       "requirement": "Sleep, debug helpers, env outside config, unguard and service locator restrictions",
       "status": "partial",
       "enforcement": [
-        "banned-footgun"
+        "banned-footgun",
+        "architecture.rawSql"
       ],
       "evidence": [
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations. Empty guarded arrays on application feature models are rejected."
+      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations. Empty guarded arrays on application feature models are rejected. Recognized Laravel connection raw SQL and query fragments require constant templates; bound dynamic values remain allowed. Obvious leading SQL mutation commands passed to read APIs are rejected, but complex CTEs, stored functions and opaque raw expressions do not receive a general SQL safety proof."
     },
     {
       "id": "comments",

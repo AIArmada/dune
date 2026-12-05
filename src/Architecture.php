@@ -46,6 +46,7 @@ final readonly class Architecture
         'comment-hygiene' => 'Reject narrative comments except explicit legal, contract and external-constraint forms.',
         'architecture.transactionOwner' => 'Database transaction boundaries belong in Actions.',
         'architecture.schemaMutation' => 'Schema mutations belong in migrations.',
+        'architecture.rawSql' => 'Raw SQL templates must be statically known; bind dynamic values.',
         'architecture.writeOwner' => 'PHPStan resolves durable write calls and verifies declared writers.',
     ];
 

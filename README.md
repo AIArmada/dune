@@ -69,3 +69,5 @@ The strict test gate checks Pest's selected test list (`--list-tests-xml`) with 
 Ownership resolves explicit named target arguments regardless of order, rejecting ambiguous argument unpacking rather than mistaking a SQL alias for the table.
 
 Only canonical `database/migrations` and source-root or feature `Database/Migrations` paths are exempt from write ownership; an Action cannot gain the exemption by nesting a similarly named directory. Package bootstrap paths also participate in discovery and analysis, excluding generated bootstrap caches, and root/package configuration, routes and bootstrap cannot wire private feature types directly.
+
+Recognized Laravel connection SQL calls and raw query fragments require a PHPStan-provable constant SQL template; bind dynamic values separately. Obvious leading SQL mutations disguised as read operations fail. This is not a full PostgreSQL parser or proof of read-only CTEs, functions, multi-statement queries or vendor extensions. Generated package bootstrap cache files are excluded from formatting and refactoring.

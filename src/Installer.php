@@ -46,13 +46,21 @@ final readonly class Installer
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
         $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $this->project->paths());
         $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
-        if (is_dir($root.'/bootstrap/cache')) {
-            $rector = str_replace('    ->withPhpSets();', "    ->withSkip([__DIR__.'/../bootstrap/cache/*'])\n    ->withPhpSets();", $rector);
+        $cachePaths = [];
+        foreach ($this->project->paths() as $path) {
+            if (preg_match('~(^|/)bootstrap$~D', $path) && is_dir($root.'/'.$path.'/cache')) {
+                $cachePaths[] = $path.'/cache';
+            }
         }
+        if ($cachePaths !== []) {
+            $skip = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path.'/*', true), $cachePaths);
+            $rector = str_replace('    ->withPhpSets();', '    ->withSkip(['.implode(', ', $skip)."])\n    ->withPhpSets();", $rector);
+        }
+        $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
         $binary = $this->binary();
         $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          fetch-depth: 0\n          persist-credentials: false\n      - name: Verify checkout\n        env:\n          EXPECTED_SHA: \${{ github.event.pull_request.head.sha || github.sha }}\n        run: |\n          git checkout --detach \"\$EXPECTED_SHA\"\n          test \"\$(git rev-parse HEAD)\" = \"\$EXPECTED_SHA\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.4'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - run: php ".$binary." ci\n";
 
-        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => "{\"preset\":\"laravel\",\"exclude\":[\"bootstrap/cache\",\"storage/framework\"]}\n", '.github/workflows/dune.yml' => $workflow];
+        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
     }
 
     /** @return array<string, string> */
