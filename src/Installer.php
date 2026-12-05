@@ -55,7 +55,8 @@ final readonly class Installer
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => "{\"preset\":\"laravel\",\"exclude\":[\"bootstrap/cache\",\"storage/framework\"]}\n", '.github/workflows/dune.yml' => $workflow];
     }
 
-    public function install(): void
+    /** @return array<string, string> */
+    private function plannedFiles(): array
     {
         $errors = $this->project->developmentDependencyErrors();
         if ($errors !== []) {
@@ -71,17 +72,47 @@ final readonly class Installer
         $scripts = array_replace($scripts, $this->managedScripts());
         $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, ['@dune:check', '@dune:tests'], true) && ! self::isFullTestRunner($script)));
         $scripts['test'] = ['@dune:check', '@dune:tests', ...$steps];
-        $scripts['ci'] ??= '@dune:ci';
+        $ci = $scripts['ci'] ?? [];
+        $ci = is_array($ci) ? $ci : [$ci];
+        $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, ['@dune:ci', '@php '.$this->binary().' ci'], true)));
+        $scripts['ci'] = ['@dune:ci', ...$ci];
         $manifest['scripts'] = $scripts;
-        $files = $this->managedFiles();
-        foreach (['composer.json', ...array_keys($files)] as $path) {
+        $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles()];
+        foreach (array_keys($files) as $path) {
             if ($this->project->hasSymlink($path)) {
                 throw new RuntimeException('Refusing to modify symlinked managed file: '.$path);
             }
+            if (file_exists($this->project->root.'/'.$path) && ! is_file($this->project->root.'/'.$path)) {
+                throw new RuntimeException('Managed path is not a regular file: '.$path);
+            }
         }
-        $this->write('composer.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
-        foreach ($files as $path => $content) {
-            $this->write($path, $content);
+
+        return $files;
+    }
+
+    /** @return array<string, string> */
+    public function changes(): array
+    {
+        $changes = [];
+        foreach ($this->plannedFiles() as $path => $content) {
+            $file = $this->project->root.'/'.$path;
+            if (! is_file($file)) {
+                $changes[$path] = 'create';
+            } elseif (file_get_contents($file) !== $content) {
+                $changes[$path] = 'update';
+            }
+        }
+
+        return $changes;
+    }
+
+    public function install(): void
+    {
+        foreach ($this->plannedFiles() as $path => $content) {
+            $file = $this->project->root.'/'.$path;
+            if (! is_file($file) || file_get_contents($file) !== $content) {
+                $this->write($path, $content);
+            }
         }
     }
 
@@ -101,6 +132,10 @@ final readonly class Installer
         $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
         if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ($test[1] ?? null) !== '@dune:tests') {
             $errors[] = 'composer.json: test must begin with @dune:check and @dune:tests (full Pest suite).';
+        }
+        $ci = is_array($scripts) ? ($scripts['ci'] ?? null) : null;
+        if (! is_array($ci) || ($ci[0] ?? null) !== '@dune:ci') {
+            $errors[] = 'composer.json: ci must begin with @dune:ci.';
         }
         foreach ($this->managedFiles() as $path => $content) {
             if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {

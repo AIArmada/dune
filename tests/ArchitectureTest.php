@@ -505,3 +505,23 @@ it('rejects duplicate JSON keys including escaped equivalents without confusing 
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate JSON key autoload');
     });
 });
+
+it('previews installer changes without writing and preserves custom CI steps after the gate', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"ci":["@custom"],"custom":"php verify.php"}}',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $original = file_get_contents($project->root.'/composer.json');
+        expect($installer->changes())->toMatchArray(['composer.json' => 'update', '.dune/phpstan.neon' => 'create'])
+            ->and(file_get_contents($project->root.'/composer.json'))->toBe($original)
+            ->and(is_dir($project->root.'/.dune'))->toBeFalse();
+        $installer->install();
+        expect($installer->changes())->toBe([])
+            ->and($installer->drift())->toBe([])
+            ->and($project->manifest()['scripts']['ci'])->toBe(['@dune:ci', '@custom']);
+        $manifest = $project->manifest();
+        $manifest['scripts']['ci'] = ['@custom'];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(implode("\n", $installer->drift()))->toContain('ci must begin with @dune:ci');
+    });
+});

@@ -22,6 +22,12 @@ final readonly class Runner
     /** @param list<string> $args */
     public function run(array $args): int
     {
+        if ($args === [] || $args === ['--help'] || $args === ['help'] || $args === ['-h']) {
+            return $this->usage(0);
+        }
+        if (count($args) === 2 && in_array($args[0], ['install', 'sync'], true) && $args[1] === '--dry-run') {
+            return $this->output($this->installer->changes());
+        }
         if (count($args) === 3 && $args[0] === 'routes:compare') {
             $comparison = RouteSnapshot::compare(RouteSnapshot::read($args[1]), RouteSnapshot::read($args[2]));
             $this->output($comparison);
@@ -29,9 +35,7 @@ final readonly class Runner
             return $comparison['same'] ? 0 : 1;
         }
         if (count($args) !== 1) {
-            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|routes:compare <before> <after>|cache:check\n");
-
-            return 2;
+            return $this->usage(2);
         }
 
         return match ($args[0]) {
@@ -53,6 +57,13 @@ final readonly class Runner
             'coverage' => $this->output(json_decode((string) file_get_contents(dirname(__DIR__).'/resources/rule-coverage.json'), true, 512, JSON_THROW_ON_ERROR)),
             default => throw new RuntimeException('Unknown Dune command: '.$args[0]),
         };
+    }
+
+    private function usage(int $code): int
+    {
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n");
+
+        return $code;
     }
 
     private function install(): int

@@ -37,7 +37,9 @@
             "@dune:check",
             "@dune:tests"
         ],
-        "ci": "@php bin/dune ci",
+        "ci": [
+            "@dune:ci"
+        ],
         "dune:ci": "@php bin/dune ci",
         "dune:architecture": "@php bin/dune architecture",
         "dune:analyse": "@php bin/dune analyse",

@@ -3,13 +3,14 @@
 Development-only Laravel Dune enforcement and Laravel Boost resources.
 
 ```sh
-composer require aiarmada/dune --dev
+composer config repositories.dune vcs https://github.com/AIArmada/dune
+composer require aiarmada/dune:dev-feat/executable-dune --dev
 vendor/bin/dune install
 php artisan boost:install # Laravel applications with Boost installed
 composer test
 ```
 
-The installer preserves existing test steps and prepends the mandatory gate. Commit its `.dune` configuration and workflow; configure the `dune` job as a required check in GitHub. `dune sync` regenerates managed files; do not customize them directly. Existing project-specific PHPStan/Rector configurations are not loaded by the mandatory gate; keep additional checks separately. The runner discovers root PSR-4 mappings and `packages/*/composer.json`. It assumes the standard root `vendor` directory. Use `dune rules`, `dune inventory`, `dune architecture`, `dune doctor`, `dune check`, `dune format`, and `dune refactor`. `composer test` runs the gate and existing tests. `dune ci` invokes it.
+While the package is unpublished, the example uses the current development branch directly. The installer preserves existing test and CI steps after their mandatory gates. Run `vendor/bin/dune install --dry-run` or `vendor/bin/dune sync --dry-run` for a JSON preview of changed managed paths without writing. Commit its `.dune` configuration and workflow; configure the `dune` job as a required check in GitHub. `dune sync` regenerates managed files; do not customize them directly. Existing project-specific PHPStan/Rector configurations are not loaded by the mandatory gate; keep additional checks separately. The runner discovers root PSR-4 mappings and `packages/*/composer.json`. It assumes the standard root `vendor` directory. Use `dune rules`, `dune inventory`, `dune architecture`, `dune doctor`, `dune check`, `dune format`, and `dune refactor`. `composer test` runs the gate and existing tests. `dune ci` invokes it.
 
 Ownership and feature boundary checks are static approximations, not proofs of business correctness. Dynamic dispatch, raw SQL, cache-key composition and external contracts require explicit design and integration coverage. This package has no runtime service provider or application scaffolding dependency. Boost discovers the shipped resources using its third-party package convention.
 
