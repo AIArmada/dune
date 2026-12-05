@@ -5,6 +5,7 @@ declare(strict_types=1);
 use AIArmada\Dune\Architecture;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
+use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
 function duneFixture(array $files, Closure $test): void
@@ -231,7 +232,13 @@ it('checks literal class references, fully qualified PHPDoc types and injected S
         'app/Features/Shipping/Api/Response.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Response { public function __construct(public \\Psr\\Http\\Message\\ResponseInterface $response) {} }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Ship.php:', 'Result.php:', 'Response.php:', '[feature-private]', '[layer-direction]', '[api-leak]', 'Psr\\Http\\Message\\ResponseInterface');
+        expect($errors)->toContain(
+            'Ship.php:1 [feature-private]',
+            'Ship.php:1 [layer-direction]',
+            'Result.php:1 [feature-private]',
+            'Response.php:1 [api-leak]',
+            ResponseInterface::class,
+        );
     });
 });
 
