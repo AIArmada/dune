@@ -79,3 +79,5 @@ Production PSR-4 roots must not overlap or repeat a namespace across different d
 External I/O checks apply throughout application source, including legacy root service/provider directories. Application adapters belong in Host; packages may use Drivers or Host. Only canonical configuration files permit env(), and application models cannot disable mass assignment through an empty guarded array, including abstract model bases.
 
 Package factory/seeder namespace mappings under canonical `database/factories` and `database/seeders` paths must have a matching local capability source; they remain included in database-file checks, not treated as independent packages. Move test-directory PSR-4 entries into `autoload-dev`, where nested test namespaces are supported. This avoids publishing test code in production autoload and misclassifying it as a capability.
+
+Managed Composer test and CI entrypoints disable Composer's process timeout before the mandatory Dune checks, avoiding premature termination of long monorepo suites. Other Composer commands retain their configured timeout; configure a bounded job-level timeout in CI if required.

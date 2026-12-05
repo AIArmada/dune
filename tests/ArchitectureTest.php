@@ -79,7 +79,7 @@ it('installs idempotently while preserving test commands and detecting drift', f
         $first = file_get_contents($project->root.'/composer.json');
         $installer->install();
         expect(file_get_contents($project->root.'/composer.json'))->toBe($first)
-            ->and($project->manifest()['scripts']['test'])->toBe(['@dune:check', '@dune:tests'])
+            ->and($project->manifest()['scripts']['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests'])
             ->and($installer->drift())->toBe([]);
         file_put_contents($project->root.'/.dune/phpstan.neon', "parameters:\n    level: 0\n");
         expect(implode("\n", $installer->drift()))->toContain('.dune/phpstan.neon');
@@ -263,7 +263,7 @@ it('preserves custom test steps after the mandatory strict Pest gate', function 
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();
-        expect($project->manifest()['scripts']['test'])->toBe(['@dune:check', '@dune:tests', '@integration'])
+        expect($project->manifest()['scripts']['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@integration'])
             ->and($installer->drift())->toBe([]);
         $manifest = $project->manifest();
         $manifest['scripts']['test'] = ['@dune:check', 'pest', '@dune:tests'];
@@ -518,11 +518,11 @@ it('previews installer changes without writing and preserves custom CI steps aft
         $installer->install();
         expect($installer->changes())->toBe([])
             ->and($installer->drift())->toBe([])
-            ->and($project->manifest()['scripts']['ci'])->toBe(['@dune:ci', '@custom']);
+            ->and($project->manifest()['scripts']['ci'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:ci', '@custom']);
         $manifest = $project->manifest();
         $manifest['scripts']['ci'] = ['@custom'];
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(implode("\n", $installer->drift()))->toContain('ci must begin with @dune:ci');
+        expect(implode("\n", $installer->drift()))->toContain('ci must begin with the process-timeout hook and @dune:ci');
     });
 });
 
@@ -733,7 +733,7 @@ it('removes redundant full Pest aliases without dropping filtered runs or custom
         $installer = new Installer($project);
         $installer->install();
         $scripts = $project->manifest()['scripts'];
-        expect($scripts['test'])->toBe(['@dune:check', '@dune:tests', '@filtered', '@wrapper', '@custom', '@cycle-a'])
+        expect($scripts['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@filtered', '@wrapper', '@custom', '@cycle-a'])
             ->and($scripts['test:pest'])->toBe('pest --parallel')
             ->and($scripts['custom'])->toBe(['pest', 'php verify.php'])
             ->and($installer->changes())->toBe([]);

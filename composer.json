@@ -34,10 +34,12 @@
     "scripts": {
         "dune:check": "@php bin/dune check",
         "test": [
+            "Composer\\Config::disableProcessTimeout",
             "@dune:check",
             "@dune:tests"
         ],
         "ci": [
+            "Composer\\Config::disableProcessTimeout",
             "@dune:ci"
         ],
         "dune:ci": "@php bin/dune ci",

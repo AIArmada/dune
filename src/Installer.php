@@ -8,6 +8,12 @@ use RuntimeException;
 
 final readonly class Installer
 {
+    private const string TIMEOUT = 'Composer\\Config::disableProcessTimeout';
+
+    private const array TEST_GATE = [self::TIMEOUT, '@dune:check', '@dune:tests'];
+
+    private const array CI_GATE = [self::TIMEOUT, '@dune:ci'];
+
     public function __construct(private Project $project) {}
 
     private function binary(): string
@@ -114,12 +120,12 @@ YAML;
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
         $scripts = array_replace($scripts, $this->managedScripts());
-        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, ['@dune:check', '@dune:tests'], true) && ! self::isFullTestRunner($script, $scripts)));
-        $scripts['test'] = ['@dune:check', '@dune:tests', ...$steps];
+        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, self::TEST_GATE, true) && ! self::isFullTestRunner($script, $scripts)));
+        $scripts['test'] = [...self::TEST_GATE, ...$steps];
         $ci = $scripts['ci'] ?? [];
         $ci = is_array($ci) ? $ci : [$ci];
-        $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, ['@dune:ci', '@php '.$this->binary().' ci'], true)));
-        $scripts['ci'] = ['@dune:ci', ...$ci];
+        $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, [...self::CI_GATE, '@php '.$this->binary().' ci'], true)));
+        $scripts['ci'] = [...self::CI_GATE, ...$ci];
         $manifest['scripts'] = $scripts;
         $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles()];
         foreach (array_keys($files) as $path) {
@@ -174,12 +180,12 @@ YAML;
             }
         }
         $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
-        if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ($test[1] ?? null) !== '@dune:tests') {
-            $errors[] = 'composer.json: test must begin with @dune:check and @dune:tests (full Pest suite).';
+        if (! is_array($test) || array_slice($test, 0, count(self::TEST_GATE)) !== self::TEST_GATE) {
+            $errors[] = 'composer.json: test must begin with the process-timeout hook, @dune:check and @dune:tests (full Pest suite).';
         }
         $ci = is_array($scripts) ? ($scripts['ci'] ?? null) : null;
-        if (! is_array($ci) || ($ci[0] ?? null) !== '@dune:ci') {
-            $errors[] = 'composer.json: ci must begin with @dune:ci.';
+        if (! is_array($ci) || array_slice($ci, 0, count(self::CI_GATE)) !== self::CI_GATE) {
+            $errors[] = 'composer.json: ci must begin with the process-timeout hook and @dune:ci.';
         }
         foreach ($this->managedFiles() as $path => $content) {
             if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
