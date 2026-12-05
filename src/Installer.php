@@ -85,13 +85,7 @@ final readonly class Installer
     /** @param array<mixed> $steps */
     private function hasTestRunner(array $steps): bool
     {
-        foreach ($steps as $step) {
-            if (is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($steps, static fn (mixed $step): bool => is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step) === 1);
     }
 
     private function write(string $path, string $content): void

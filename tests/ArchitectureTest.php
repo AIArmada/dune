@@ -42,7 +42,7 @@ function duneApp(array $extra = []): array
 
 it('accepts valid feature boundaries and ownership', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
-        expect((new Architecture($project))->check())->toBe([]);
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -54,7 +54,7 @@ it('rejects private cross-feature dependencies, mutable contracts and undeclared
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
-        $result = implode("\n", (new Architecture($project))->check());
+        $result = implode("\n", new Architecture($project)->check());
         expect($result)->toContain('[feature-private]', '[api-shape]', '[api-leak]', '[model-table]', '[banned-footgun]');
     });
 });
@@ -65,7 +65,7 @@ it('rejects duplicate ownership', function (): void {
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
     ]), function (Project $project): void {
-        expect(fn () => (new Architecture($project))->check())->toThrow(RuntimeException::class, 'duplicate resource');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'duplicate resource');
     });
 });
 
@@ -88,6 +88,6 @@ it('rejects package dependencies on the host application', function (): void {
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Thing.php' => '<?php namespace Example\\Library; use App\\Models\\User; final class Thing { public function run(User $user): void {} }',
     ], function (Project $project): void {
-        expect(implode("\n", (new Architecture($project))->check()))->toContain('[package-host]');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[package-host]');
     });
 });

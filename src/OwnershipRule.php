@@ -47,8 +47,8 @@ final class OwnershipRule implements Rule
         $type = $node instanceof Node\Expr\StaticCall
             ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class))
             : $scope->getType($node->var);
-        $database = in_array($method, $dbMethods, true) && $this->isA($type, ['Illuminate\Database\Eloquent\Model', 'Illuminate\Database\Eloquent\Builder', 'Illuminate\Database\Eloquent\Relations\Relation', 'Illuminate\Database\Query\Builder', 'Illuminate\Database\ConnectionInterface', 'Illuminate\Support\Facades\DB']);
-        $store = in_array($method, $storeMethods, true) && $this->isA($type, ['Illuminate\Contracts\Cache\Repository', 'Illuminate\Contracts\Cache\Store', 'Illuminate\Contracts\Filesystem\Filesystem', 'Illuminate\Redis\Connections\Connection', 'Illuminate\Support\Facades\Cache', 'Illuminate\Support\Facades\Storage', 'Illuminate\Support\Facades\Redis']);
+        $database = in_array($method, $dbMethods, true) && $this->isA($type, [\Illuminate\Database\Eloquent\Model::class, \Illuminate\Database\Eloquent\Builder::class, \Illuminate\Database\Eloquent\Relations\Relation::class, \Illuminate\Database\Query\Builder::class, \Illuminate\Database\ConnectionInterface::class, \Illuminate\Support\Facades\DB::class]);
+        $store = in_array($method, $storeMethods, true) && $this->isA($type, [\Illuminate\Contracts\Cache\Repository::class, \Illuminate\Contracts\Cache\Store::class, \Illuminate\Contracts\Filesystem\Filesystem::class, 'Illuminate\Redis\Connections\Connection', \Illuminate\Support\Facades\Cache::class, \Illuminate\Support\Facades\Storage::class, \Illuminate\Support\Facades\Redis::class]);
         if (! $database && ! $store) {
             return [];
         }
@@ -60,11 +60,10 @@ final class OwnershipRule implements Rule
         $resource = $this->resource($node, $database);
         if ($database && $resource === null) {
             $models = $type->getObjectClassNames();
-            foreach (['Illuminate\Database\Eloquent\Builder' => 'TModel', 'Illuminate\Database\Eloquent\Relations\Relation' => 'TRelatedModel'] as $base => $parameter) {
-                array_push($models, ...$type->getTemplateType($base, $parameter)->getObjectClassNames());
-            }
+            array_push($models, ...$type->getTemplateType(\Illuminate\Database\Eloquent\Builder::class, 'TModel')->getObjectClassNames());
+            array_push($models, ...$type->getTemplateType(\Illuminate\Database\Eloquent\Relations\Relation::class, 'TRelatedModel')->getObjectClassNames());
             foreach ($models as $model) {
-                if ($this->isA(new ObjectType($model), ['Illuminate\Database\Eloquent\Model'])) {
+                if ($this->isA(new ObjectType($model), [\Illuminate\Database\Eloquent\Model::class])) {
                     $resource ??= $this->modelTable($model);
                 }
             }
@@ -99,7 +98,7 @@ final class OwnershipRule implements Rule
     {
         foreach ($type->getObjectClassNames() as $class) {
             foreach ($bases as $base) {
-                if ((new ObjectType($base))->isSuperTypeOf(new ObjectType($class))->yes()) {
+                if (new ObjectType($base)->isSuperTypeOf(new ObjectType($class))->yes()) {
                     return true;
                 }
             }

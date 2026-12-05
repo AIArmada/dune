@@ -13,7 +13,7 @@ use RuntimeException;
 
 final readonly class Architecture
 {
-    public const RULES = [
+    public const array RULES = [
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
@@ -74,7 +74,7 @@ final readonly class Architecture
         };
         $parser = (new ParserFactory)->createForNewestSupportedVersion();
         $ast = $parser->parse($code) ?? [];
-        $ast = (new NodeTraverser(new NameResolver))->traverse($ast);
+        $ast = new NodeTraverser(new NameResolver)->traverse($ast);
         $finder = new NodeFinder;
         $source = $catalog?->source;
         $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
@@ -187,7 +187,7 @@ final readonly class Architecture
                 continue;
             }
             $name = strtolower($call->name->getLast());
-            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump'], true)) || ($name === 'env' && ! str_starts_with($relative, 'config/')) || ($action && in_array($name, ['app', 'resolve'], true))) {
+            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
         }
@@ -197,13 +197,13 @@ final readonly class Architecture
             }
             $class = $call->class->toString();
             $method = strtolower($call->name->toString());
-            if ($source !== null && ($method === 'unguard' || ($class === 'Illuminate\\Support\\Sleep' && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
+            if ($source !== null && ($method === 'unguard' || ($class === \Illuminate\Support\Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
                 $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
             }
-            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === 'Illuminate\\Support\\Facades\\Date' && $method === 'use'))) {
+            if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === \Illuminate\Support\Facades\Date::class && $method === 'use'))) {
                 $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
             }
-            if ($feature !== null && in_array($class, ['Illuminate\\Support\\Facades\\Http', 'Illuminate\\Support\\Facades\\Process', 'Illuminate\\Support\\Facades\\File'], true)) {
+            if ($feature !== null && in_array($class, [\Illuminate\Support\Facades\Http::class, \Illuminate\Support\Facades\Process::class, \Illuminate\Support\Facades\File::class], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
             }
         }
@@ -218,7 +218,7 @@ final readonly class Architecture
                 $report('comment-hygiene', $token[2], 'Replace narrative comments with types, tests or explicit external references.');
             }
         }
-        if (str_starts_with($file, 'tests/')) {
+        if (preg_match('~(^|/)tests/~', $file)) {
             foreach ($finder->findInstanceOf($ast, Node\Expr\MethodCall::class) as $call) {
                 if ($call->name instanceof Node\Identifier && in_array(strtolower($call->name->toString()), ['skip', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
                     $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete.');

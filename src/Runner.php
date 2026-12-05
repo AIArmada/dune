@@ -31,7 +31,7 @@ final readonly class Runner
         return match ($args[0]) {
             'install', 'sync' => $this->install(),
             'doctor' => $this->report($this->installer->drift()),
-            'architecture' => $this->report((new Architecture($this->project))->check()),
+            'architecture' => $this->report(new Architecture($this->project)->check()),
             'lint' => $this->lint(),
             'format' => $this->tool('pint', []),
             'analyse' => $this->analyse(),
@@ -66,7 +66,7 @@ final readonly class Runner
             return $this->report($drift);
         }
 
-        $results = [$this->report((new Architecture($this->project))->check()), $this->lint(), $this->analyse()];
+        $results = [$this->report(new Architecture($this->project)->check()), $this->lint(), $this->analyse()];
 
         return max($results);
     }
