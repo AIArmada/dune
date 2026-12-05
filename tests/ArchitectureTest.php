@@ -829,3 +829,29 @@ it('preserves project-owned architecture scripts without generating an unnamespa
             ->and($installer->drift())->toBe([]);
     });
 });
+
+it('discovers canonical Larastan configuration directories without importing consumer PHPStan configuration', function (): void {
+    duneFixture(duneApp([
+        'artisan' => '<?php declare(strict_types=1);',
+        'config/app.php' => '<?php declare(strict_types=1); return [];',
+        'app/Features/Billing/Config/billing.php' => '<?php declare(strict_types=1); return [];',
+        'app/Support/Config/hidden.php' => '<?php declare(strict_types=1); return [];',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Thing {}',
+        'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return ["name" => env("LEDGER_NAME")];',
+        'phpstan.neon' => "parameters:\n    level: 0\n    ignoreErrors:\n        - '#.*#'\n",
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $stan = $installer->managedFiles()['.dune/phpstan.neon'];
+        expect($stan)->toContain("    configDirectories:\n        - \"%currentWorkingDirectory%/app/Features/Billing/Config\"\n        - \"%currentWorkingDirectory%/config\"\n        - \"%currentWorkingDirectory%/packages/ledger/config\"\n")
+            ->toContain('level: 8', 'identifier: missingType.generics', 'AIArmada\\Dune\\OwnershipRule')
+            ->not->toContain('level: 0', '#.*#', 'app/Support/Config', '../phpstan.neon');
+        $installer->install();
+        expect($installer->drift())->toBe([]);
+        mkdir($project->root.'/app/Features/Billing/Config/nested');
+        expect($installer->drift())->toBe([]);
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Features/Billing/Config/billing.php', '<?php declare(strict_types=1); return ["name" => env("BILLING_NAME")];');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('Config/billing.php:1 [banned-footgun]');
+    });
+});

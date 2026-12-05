@@ -40,7 +40,12 @@ cat > packages/ledger/composer.json <<'JSON'
     "extra":{"laravel":{"providers":["Example\\Ledger\\LedgerServiceProvider"]}}
 }
 JSON
-mkdir -p packages/ledger/database/factories
+mkdir -p packages/ledger/database/factories packages/ledger/config
+cat > packages/ledger/config/ledger.php <<'PHP'
+<?php
+declare(strict_types=1);
+return ['currency' => env('DUNE_LEDGER_CURRENCY', 'MYR')];
+PHP
 cat > packages/ledger/database/factories/FeeFactory.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -223,6 +228,7 @@ composer install --no-interaction --prefer-dist
 vendor/bin/dune install
 php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 grep -F 'image: postgres:19' .github/workflows/dune.yml
+grep -F '%currentWorkingDirectory%/packages/ledger/config' .dune/phpstan.neon
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 vendor/bin/dune format
 vendor/bin/dune refactor

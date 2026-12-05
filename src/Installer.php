@@ -49,11 +49,20 @@ final readonly class Installer
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
         $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
+        $projectPaths = $this->project->paths();
+        if ($laravel) {
+            $configDirectories = $this->configurationDirectories($projectPaths);
+            if ($configDirectories !== []) {
+                $stan .= "    configDirectories:\n";
+                foreach ($configDirectories as $path) {
+                    $stan .= '        - '.json_encode('%currentWorkingDirectory%/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+                }
+            }
+        }
         $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $projectPaths = $this->project->paths();
         $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $projectPaths);
         $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
         $cachePaths = [];
@@ -118,6 +127,32 @@ YAML;
         }
 
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
+    }
+
+    /**
+     * @param  list<string>  $projectPaths
+     * @return list<string>
+     */
+    private function configurationDirectories(array $projectPaths): array
+    {
+        $directories = array_values(array_filter($projectPaths, static fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $path) === 1));
+        foreach ($this->project->sources() as $source) {
+            foreach (glob($this->project->root.'/'.$source['path'].'/Features/*/Config', GLOB_ONLYDIR) ?: [] as $directory) {
+                if (preg_match('/^[A-Z][A-Za-z0-9]*$/D', basename(dirname($directory))) !== 1 || ! is_file(dirname($directory).'/feature.json')) {
+                    continue;
+                }
+                $directories[] = substr($directory, strlen($this->project->root) + 1);
+            }
+        }
+        $directories = array_values(array_unique($directories));
+        sort($directories, SORT_STRING);
+        foreach ($directories as $directory) {
+            if ($this->project->hasSymlink($directory) || preg_match('~^[A-Za-z0-9_./-]+$~D', $directory) !== 1) {
+                throw new RuntimeException('Unsafe Larastan configuration directory: '.$directory);
+            }
+        }
+
+        return $directories;
     }
 
     private function larastanAutomaticallyIncluded(): bool
