@@ -1,6 +1,6 @@
 # Dune
 
-Development-only Laravel Dune enforcement and Laravel Boost resources.
+Development-only Laravel Dune enforcement and Laravel Boost resources. Requires PHP 8.5, Pest 5 and PHPStan 2.3; generated CI uses PHP 8.5 and Laravel consumers use PostgreSQL 19.
 
 ```sh
 composer config repositories.dune vcs https://github.com/AIArmada/dune

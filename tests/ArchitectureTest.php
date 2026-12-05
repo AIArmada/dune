@@ -657,7 +657,7 @@ it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', functio
         expect($installer->managedFiles()['.github/workflows/dune.yml'])->not->toContain('postgres:19');
         file_put_contents($project->root.'/artisan', '<?php declare(strict_types=1);');
         $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain('image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19', 'php vendor/bin/dune doctor', 'run: composer ci')
+        expect($workflow)->toContain('image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19', "php-version: '8.5'", 'php vendor/bin/dune doctor', 'run: composer ci')
             ->and($workflow)->not->toContain('postgres:18');
     });
     duneFixture(duneApp([

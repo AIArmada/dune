@@ -12,7 +12,7 @@ cat > composer.json <<'JSON'
 {
     "name": "example/quotes",
     "require": {
-        "php": "^8.4",
+        "php": "^8.5",
         "spatie/laravel-package-tools": "^1.0",
         "example/ledger": "dev-main"
     },
@@ -34,7 +34,7 @@ composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"opt
 cat > packages/ledger/composer.json <<'JSON'
 {
     "name": "example/ledger",
-    "require": {"php":"^8.4","spatie/laravel-package-tools":"^1.0"},
+    "require": {"php":"^8.5","spatie/laravel-package-tools":"^1.0"},
     "autoload": {"psr-4":{"Example\\Ledger\\":"src/"}},
     "extra":{"laravel":{"providers":["Example\\Ledger\\LedgerServiceProvider"]}}
 }

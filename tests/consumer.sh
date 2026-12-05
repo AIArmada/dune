@@ -11,7 +11,7 @@ mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} database/mi
 cat > composer.json <<'JSON'
 {
     "name": "dune/consumer",
-    "require": {"php": "^8.4", "laravel/framework": "^13.0"},
+    "require": {"php": "^8.5", "laravel/framework": "^13.0"},
     "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*"},
     "autoload": {"psr-4": {"App\\": "app/"}},
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
