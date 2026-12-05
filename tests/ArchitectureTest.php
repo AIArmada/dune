@@ -666,3 +666,29 @@ it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', functio
         expect(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('image: postgres:19', 'Verify PostgreSQL major version');
     });
 });
+
+it('keeps external execution inside Host even in root application code', function (): void {
+    duneFixture(duneApp([
+        'app/Services/Send.php' => '<?php declare(strict_types=1); namespace App\\Services; use Illuminate\\Support\\Facades\\Http; final class Send { public function run(): void { Http::get("https://example.com"); shell_exec("example"); } }',
+        'app/Providers/Provider.php' => '<?php declare(strict_types=1); namespace App\\Providers; use GuzzleHttp\\Client; final class Provider { public function client(): Client { return new Client; } }',
+        'app/Drivers/Legacy.php' => '<?php declare(strict_types=1); namespace App\\Drivers; use Illuminate\\Support\\Facades\\Http; final class Legacy { public function run(): void { Http::get("https://example.com"); } }',
+        'app/Host/Remote/Client.php' => '<?php declare(strict_types=1); namespace App\\Host\\Remote; use Illuminate\\Support\\Facades\\Http; final class Client { public function run(): void { Http::get("https://example.com"); } }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Services/Send.php:1 [layer-direction]', 'Providers/Provider.php:1 [layer-direction]', 'Drivers/Legacy.php:1 [layer-direction]', 'native process or network execution')
+            ->and($errors)->not->toContain('Host/Remote/Client.php');
+    });
+});
+
+it('limits env access to canonical configuration and rejects unguarded root or abstract models', function (): void {
+    duneFixture(duneApp([
+        'config/app.php' => '<?php declare(strict_types=1); return ["name" => env("APP_NAME")];',
+        'app/Support/config/Values.php' => '<?php declare(strict_types=1); namespace App\\Support\\config; final class Values { public function get(): mixed { return env("APP_NAME"); } }',
+        'app/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Models; use Illuminate\\Database\\Eloquent\\Model; abstract class Base extends Model { protected $guarded = []; }',
+        'app/Features/Billing/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class Base { protected $guarded = []; }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Support/config/Values.php:1 [banned-footgun]', 'app/Models/Base.php:1 [banned-footgun]', 'Billing/Models/Base.php:1 [banned-footgun]')
+            ->and($errors)->not->toContain('config/app.php');
+    });
+});

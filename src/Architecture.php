@@ -11,6 +11,7 @@ use DateTimeInterface;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Container\Container as ContainerContract;
 use Illuminate\Contracts\Foundation\Application as ApplicationContract;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\File;
@@ -111,6 +112,8 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
+        $configuration = $source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1;
+        $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         if ($feature !== null) {
             $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
             foreach (RouteGroupCheck::violations($ast, $insideRoutes) as $line) {
@@ -157,15 +160,21 @@ final readonly class Architecture
                 if ($action && ! $class->isAbstract() && (! $class->isFinal() || ! $class->isReadonly())) {
                     $report('action-shape', $class->getStartLine(), 'Use a concrete final readonly action.');
                 }
+                if ($source !== null && $source['application'] && ($model || preg_match('~^Models/~', $relative) || $class->extends?->toString() === Model::class)) {
+                    foreach ($class->getProperties() as $property) {
+                        foreach ($property->props as $prop) {
+                            if ($prop->name->toString() === 'guarded' && $prop->default instanceof Node\Expr\Array_ && $prop->default->items === []) {
+                                $report('banned-footgun', $prop->getStartLine(), 'Do not disable application model mass-assignment protection with an empty guarded array.');
+                            }
+                        }
+                    }
+                }
                 if ($model && ! $class->isAbstract()) {
                     $table = null;
                     foreach ($class->getProperties() as $property) {
                         foreach ($property->props as $prop) {
                             if ($prop->name->toString() === 'table' && $property->isProtected() && $prop->default instanceof Node\Scalar\String_) {
                                 $table = $prop->default->value;
-                            }
-                            if ($source !== null && $source['application'] && $prop->name->toString() === 'guarded' && $prop->default instanceof Node\Expr\Array_ && $prop->default->items === []) {
-                                $report('banned-footgun', $prop->getStartLine(), 'Do not disable application model mass-assignment protection with an empty guarded array.');
                             }
                         }
                     }
@@ -274,7 +283,7 @@ final readonly class Architecture
                 }
             }
             $external = self::externalRuntime($target);
-            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && $external) {
+            if ($source !== null && ! $externalBoundary && $external) {
                 $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
             }
             if ($public && in_array($target, [DateTime::class, DateTimeInterface::class, Carbon::class, ArrayObject::class, SplObjectStorage::class, stdClass::class, WeakMap::class], true)) {
@@ -292,10 +301,10 @@ final readonly class Architecture
             } else {
                 continue;
             }
-            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && in_array($name, ['exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'curl_exec', 'curl_multi_exec'], true)) {
+            if ($source !== null && ! $externalBoundary && in_array($name, ['exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'curl_exec', 'curl_multi_exec'], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move native process or network execution into Host or Drivers.');
             }
-            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
+            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! $configuration) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
         }
@@ -314,7 +323,7 @@ final readonly class Architecture
             if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === Date::class && $method === 'use'))) {
                 $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
             }
-            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && in_array($class, [Http::class, Process::class, File::class], true)) {
+            if ($source !== null && ! $externalBoundary && in_array($class, [Http::class, Process::class, File::class], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
             }
         }

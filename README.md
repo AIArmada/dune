@@ -75,3 +75,5 @@ Recognized Laravel connection SQL calls and raw query fragments require a PHPSta
 Typed class-string receivers participate in ownership analysis. First-class callable captures of recognized durable mutations and raw SQL APIs are rejected in production source, since later invocation can escape the owning class or replace arguments. Ordinary explicit reads remain permitted.
 
 Production PSR-4 roots must not overlap or repeat a namespace across different directories. Identical duplicate declarations are deduplicated; standard Laravel database factory/seeder mappings retain their canonical paths. Symlinked JSON documents are rejected before reading. This strict source-layout convention prevents reclassifying nested feature code as a separate package.
+
+External I/O checks apply throughout application source, including legacy root service/provider directories. Application adapters belong in Host; packages may use Drivers or Host. Only canonical configuration files permit env(), and application models cannot disable mass assignment through an empty guarded array, including abstract model bases.

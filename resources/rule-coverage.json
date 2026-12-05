@@ -183,7 +183,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review. Native process and cURL execution calls are also rejected outside adapters in features and package source."
+      "limitation": "Known SDK, HTTP client, process and filesystem namespaces checked even on injected types; arbitrary vendor integrations and semantic interface completeness still need review. Native process and cURL execution calls are also rejected outside adapters in features and package source. Recognized external dependencies and execution are checked throughout application source, not only feature directories. Applications use Host; packages use Drivers or Host."
     },
     {
       "id": "host-parsing",
@@ -234,7 +234,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations. Empty guarded arrays on application feature models are rejected. Recognized Laravel connection raw SQL and query fragments require constant templates; bound dynamic values remain allowed. Obvious leading SQL mutation commands passed to read APIs are rejected, but complex CTEs, stored functions and opaque raw expressions do not receive a general SQL safety proof. Laravel/PSR container dependencies inside Actions are rejected, including injected containers."
+      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations. Empty guarded arrays on application feature models are rejected. Recognized Laravel connection raw SQL and query fragments require constant templates; bound dynamic values remain allowed. Obvious leading SQL mutation commands passed to read APIs are rejected, but complex CTEs, stored functions and opaque raw expressions do not receive a general SQL safety proof. Laravel/PSR container dependencies inside Actions are rejected, including injected containers. env() is allowed only in canonical root/package configuration files, not nested source folders named config. Empty guarded arrays are also rejected on root application models and abstract feature models."
     },
     {
       "id": "comments",
