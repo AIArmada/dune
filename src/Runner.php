@@ -29,7 +29,7 @@ final readonly class Runner
             return $comparison['same'] ? 0 : 1;
         }
         if (count($args) !== 1) {
-            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|routes:snapshot|routes:compare <before> <after>|cache:check\n");
+            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|coverage|routes:snapshot|routes:compare <before> <after>|cache:check\n");
 
             return 2;
         }
@@ -48,6 +48,7 @@ final readonly class Runner
             'cache:check' => $this->cacheCheck(),
             'inventory' => $this->output($this->inventory()),
             'rules' => $this->output(Architecture::RULES),
+            'coverage' => $this->output(json_decode((string) file_get_contents(dirname(__DIR__).'/resources/rule-coverage.json'), true, 512, JSON_THROW_ON_ERROR)),
             default => throw new RuntimeException('Unknown Dune command: '.$args[0]),
         };
     }

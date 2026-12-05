@@ -95,9 +95,6 @@ final class OwnershipRule implements Rule
             if ($resource !== null && in_array($resource, $declared, true)) {
                 return [];
             }
-            if ($resource === null && ! $database && count(array_filter($declared, static fn (string $value): bool => str_starts_with($value, 'store:'))) === 1) {
-                return [];
-            }
 
             return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }

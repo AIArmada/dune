@@ -17,7 +17,7 @@ final class RouteGroupCheck
     private const array GROUP_KEYS = ['middleware' => 1, 'prefix' => 2, 'name' => 4, 'as' => 4];
 
     /**
-     * @param  list<Node\Stmt>  $ast
+     * @param  array<Node>  $ast
      * @return list<int>
      */
     public static function violations(array $ast): array

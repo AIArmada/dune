@@ -152,7 +152,7 @@ vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
 
 printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
-php artisan boost:install --guidelines --skills --no-interaction
+APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
 grep -F 'vendor/bin/dune rules' AGENTS.md
 test -f .agents/skills/dune-development/SKILL.md
 

@@ -1,0 +1,344 @@
+{
+  "source": "Laravel Dune archive 2026-11-22 and DUNE UNIVERSAL v1.2",
+  "statusDefinitions": {
+    "enforced": "The specified narrow mechanical property has a check and regression coverage.",
+    "partial": "A check implements part of the requirement; read its limitation.",
+    "judgment": "Project-specific verification or human judgment is required.",
+    "pending": "Executable work or empirical evidence still required."
+  },
+  "rules": [
+    {
+      "id": "feature-manifest",
+      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest",
+      "requirement": "Feature identity, local manifests, module class, valid resource writers and extension declarations",
+      "status": "enforced",
+      "enforcement": [
+        "manifest",
+        "namespace-path"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Syntactic declarations only; real provider discovery verified separately."
+    },
+    {
+      "id": "feature-isolation",
+      "source": ".ai/rules/features.md § Models Stay Private & Explicit",
+      "requirement": "Feature-to-feature access restricted to owning Api",
+      "status": "partial",
+      "enforcement": [
+        "feature-private"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Static resolved class names and imports; dynamic names and PHPDoc-only fully qualified references not fully covered."
+    },
+    {
+      "id": "single-writer",
+      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest; DUNE-UNIVERSAL-SPEC.md § 2",
+      "requirement": "Unique resource owner and explicit named mutation classes",
+      "status": "partial",
+      "enforcement": [
+        "manifest",
+        "architecture.writeOwner"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Known Laravel mutation calls; unresolved resource targets now fail closed in modular features, but dynamic dispatch, raw external clients and indirect calls can evade recognition."
+    },
+    {
+      "id": "action-shape",
+      "source": ".ai/rules/features.md § Concrete Actions by Default",
+      "requirement": "Concrete final readonly Actions",
+      "status": "enforced",
+      "enforcement": [
+        "action-shape"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Whether an abstraction is redundant depends on its use."
+    },
+    {
+      "id": "action-transactions",
+      "source": ".ai/rules/features.md § Concrete Actions by Default",
+      "requirement": "Action-owned transactions, authorization and idempotency",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Requires feature-specific observable integration tests, including rollback, tenant isolation and retries."
+    },
+    {
+      "id": "models",
+      "source": ".ai/rules/features.md § Models Stay Private & Explicit; .ai/skills/laravel-dune-package/references/package-architecture.md",
+      "requirement": "Explicit model table and declared owner; package config-backed getTable allowed",
+      "status": "partial",
+      "enforcement": [
+        "model-table"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Getter presence is recognized; correctness of a dynamic configured table is not statically proven."
+    },
+    {
+      "id": "observers-and-entrypoints",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Observers, jobs, HTTP, console, Livewire and Filament delegate mutations",
+      "status": "partial",
+      "enforcement": [
+        "architecture.writeOwner"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Direct durable writes rejected; business complexity and correct delegation require design review."
+    },
+    {
+      "id": "routes",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Feature route groups explicitly declare middleware, URI prefixes and names",
+      "status": "partial",
+      "enforcement": [
+        "route-group"
+      ],
+      "evidence": [
+        "ArchitectureTest",
+        "consumer.sh"
+      ],
+      "limitation": "HTTP Route facade static and fluent closure groups; dynamic router expressions are not analyzed."
+    },
+    {
+      "id": "extensions",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Extension slots and local registered classes",
+      "status": "partial",
+      "enforcement": [
+        "manifest"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Registration is checked; central branching and completeness of discovery are contextual."
+    },
+    {
+      "id": "public-api",
+      "source": ".ai/rules/api-contracts.md",
+      "requirement": "Immutable API/contract shapes and no framework or internal dependencies",
+      "status": "partial",
+      "enforcement": [
+        "api-shape",
+        "api-leak"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Readonly is shallow; complete purity and all vendor DTO or PHPDoc types are not proven."
+    },
+    {
+      "id": "platform",
+      "source": ".ai/rules/platform-core.md",
+      "requirement": "Platform, Host and Shared do not depend on concrete Features; Host is isolated",
+      "status": "partial",
+      "enforcement": [
+        "layer-direction"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Static names only; legitimate generic platform mechanics are not auto-reviewed."
+    },
+    {
+      "id": "platform-cache",
+      "source": ".ai/rules/platform-core.md",
+      "requirement": "Memoized FeatureCatalog and platform cache compatibility",
+      "status": "partial",
+      "enforcement": [
+        "cache:check"
+      ],
+      "evidence": [
+        "consumer.sh"
+      ],
+      "limitation": "Route/config cache generation and cached boot are exercised; platform memoization and platform:cache require a consuming platform fixture."
+    },
+    {
+      "id": "host-adapters",
+      "source": ".ai/rules/host-boundaries.md",
+      "requirement": "External SDK/HTTP/filesystem/process boundaries and pure injected contracts",
+      "status": "partial",
+      "enforcement": [
+        "layer-direction",
+        "api-leak"
+      ],
+      "evidence": [
+        "ArchitectureTest",
+        "consumer.sh"
+      ],
+      "limitation": "Known SDK/facade dependencies only; arbitrary vendor integrations need classification."
+    },
+    {
+      "id": "host-parsing",
+      "source": ".ai/rules/host-boundaries.md; .ai/rules/api-contracts.md",
+      "requirement": "Parse once into typed boundary DTOs; avoid vendor payload leaks",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Semantic data validation and redundant defensive checks cannot be proven generally."
+    },
+    {
+      "id": "package-host",
+      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md",
+      "requirement": "Reusable packages never depend on App or mutate host globals",
+      "status": "partial",
+      "enforcement": [
+        "package-host"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Known global mutation methods and static App references checked."
+    },
+    {
+      "id": "php-strict",
+      "source": ".ai/skills/laravel-dune/assets/starter/tests/Arch/ArchitectureTest.php",
+      "requirement": "Strict scalar types across production source",
+      "status": "enforced",
+      "enforcement": [
+        "strict-types"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Feature migration files are excluded from class-layout strictness."
+    },
+    {
+      "id": "footguns",
+      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
+      "requirement": "Sleep, debug helpers, env outside config, unguard and service locator restrictions",
+      "status": "partial",
+      "enforcement": [
+        "banned-footgun"
+      ],
+      "evidence": [
+        "ArchitectureTest",
+        "consumer.sh"
+      ],
+      "limitation": "Recognized functions and methods; indirect calls and arbitrary aliases remain limitations."
+    },
+    {
+      "id": "comments",
+      "source": ".ai/rules/verification-and-hygiene.md § Comment-Sicko Policy",
+      "requirement": "Reject narrative and suppression comments while preserving permitted categories",
+      "status": "partial",
+      "enforcement": [
+        "comment-hygiene",
+        "no-suppression"
+      ],
+      "evidence": [
+        "ArchitectureTest"
+      ],
+      "limitation": "Token checks recognize allowed tags, not whether a vendor constraint is truthful; independent review still required."
+    },
+    {
+      "id": "no-legacy",
+      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
+      "requirement": "Delete legacy aliases, wrappers and leftovers rather than maintaining compatibility",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Requires reachability and intent analysis; generic class_alias detection alone does not prove legacy behavior."
+    },
+    {
+      "id": "toolchain",
+      "source": ".ai/rules/verification-and-hygiene.md § Proof Before Done; user requirement",
+      "requirement": "PHPStan level 8, sole generics exception, Pint, Rector and mandatory Pest/CI",
+      "status": "partial",
+      "enforcement": [
+        "composer arch:check",
+        "dune:check",
+        "doctor"
+      ],
+      "evidence": [
+        "ArchitectureTest",
+        "consumer.sh"
+      ],
+      "limitation": "Managed configs and aliases are verified; repository rulesets, test coverage and CI permissions are external controls."
+    },
+    {
+      "id": "conversion-routes",
+      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "requirement": "Preserve route signatures across conversions",
+      "status": "enforced",
+      "enforcement": [
+        "routes:snapshot",
+        "routes:compare"
+      ],
+      "evidence": [
+        "RouteSnapshotTest",
+        "consumer.sh"
+      ],
+      "limitation": "Identity includes domain, methods, URI, route name, middleware order and multiplicity; excludes action location intentionally."
+    },
+    {
+      "id": "conversion-runtime",
+      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "requirement": "Factories, policies, morph maps, job/listener registration and migrations preserve behavior",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Per-project integration tests and data inspection required; no compatibility shims or backfills generated."
+    },
+    {
+      "id": "feature-map",
+      "source": ".ai/skills/laravel-dune-verify/SKILL.md § 3; DUNE-UNIVERSAL-SPEC.md § 6",
+      "requirement": "Four-H2 feature map structure",
+      "status": "pending",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Structural validation not yet implemented."
+    },
+    {
+      "id": "verification-harness",
+      "source": ".ai/skills/laravel-dune-verify/SKILL.md §§ 2,4",
+      "requirement": "Launch/doctor/drive/evidence/cleanup and read-only second-view proof",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "App-specific harness; consumer.sh proves a narrow HTTP journey and disposable cleanup only."
+    },
+    {
+      "id": "boost",
+      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md; official Boost third-party convention",
+      "requirement": "Ship minimal guidelines and on-demand skills",
+      "status": "partial",
+      "enforcement": [
+        "resources/boost"
+      ],
+      "evidence": [
+        "BoostResourcesTest",
+        "consumer.sh"
+      ],
+      "limitation": "Context budget tested; real discovery verified in consumer workflow, independent agent utility not measured."
+    },
+    {
+      "id": "ratchet-and-exceptions",
+      "source": "DUNE-UNIVERSAL-SPEC.md § 5.1; .ai/skills/laravel-dune/references/tooling.md",
+      "requirement": "Ratcheting adoption and scoped approved expiry-dated exceptions",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Intentionally strict clean baseline without suppression or legacy allowances; introducing exceptions requires explicit policy approval."
+    },
+    {
+      "id": "empirical-guidelines",
+      "source": "DUNE-UNIVERSAL-SPEC.md § 9.4",
+      "requirement": "Blind evaluation of retained guidelines and skills",
+      "status": "pending",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "No independent-agent blinded trials executed; context-size checks are not efficacy evidence."
+    }
+  ]
+}
