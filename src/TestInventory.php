@@ -4,20 +4,27 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use DOMDocument;
+use RuntimeException;
+
 final readonly class TestInventory
 {
     public function __construct(private Project $project) {}
 
-    /** @return list<string> */
-    public function missing(string $discovery): array
+    /**
+     * @param  array<string, mixed>  $pestFiles
+     * @return list<string>
+     */
+    public function missing(string $discovery, array $pestFiles): array
     {
+        $document = new DOMDocument;
+        if (! $document->loadXML($discovery, LIBXML_NONET) || $document->documentElement?->localName !== 'testSuite') {
+            throw new RuntimeException('Invalid PHPUnit test discovery document.');
+        }
         $discovered = [];
-        foreach (preg_split('/\R/', $discovery) ?: [] as $line) {
-            $candidate = trim($line);
-            if (str_starts_with($candidate, '- ')) {
-                $candidate = substr($candidate, 2);
-            }
-            if (! str_ends_with($candidate, 'Test.php')) {
+        foreach ($document->getElementsByTagName('testClass') as $test) {
+            $candidate = $pestFiles[$test->getAttribute('name')] ?? $test->getAttribute('file');
+            if (! is_string($candidate) || ! str_ends_with($candidate, 'Test.php') || $test->getElementsByTagName('testMethod')->length === 0) {
                 continue;
             }
             $absolute = str_starts_with($candidate, '/') ? $candidate : $this->project->root.'/'.$candidate;

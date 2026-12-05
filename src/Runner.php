@@ -126,8 +126,22 @@ final readonly class Runner
         if (! is_file($binary)) {
             throw new RuntimeException('Missing tool: pest. Run composer install.');
         }
-        $discovery = $this->executor->capture([PHP_BINARY, $binary, '--list-test-files', '--colors=never'], $this->project->root, []);
-        $missing = new TestInventory($this->project)->missing($discovery);
+        $prefix = sys_get_temp_dir().'/dune-tests-'.bin2hex(random_bytes(16));
+        $xml = $prefix.'.xml';
+        $map = $prefix.'.json';
+        try {
+            $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
+            if (! is_file($xml) || ! is_file($map)) {
+                throw new RuntimeException('Pest did not produce the required test discovery files.');
+            }
+            $missing = new TestInventory($this->project)->missing((string) file_get_contents($xml), JsonDocument::decode((string) file_get_contents($map), 'Pest test file map'));
+        } finally {
+            foreach ([$xml, $map] as $file) {
+                if (is_file($file)) {
+                    unlink($file);
+                }
+            }
+        }
         if ($missing !== []) {
             return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
         }
