@@ -19,6 +19,7 @@ use RuntimeException;
 final readonly class Architecture
 {
     public const array RULES = [
+        'strict-types' => 'Require strict scalar types in production PHP files.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
@@ -87,7 +88,13 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        $model = $feature !== null && preg_match('~^Features/[^/]+/Models/~', $relative) === 1;
+        $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
+        if ($source !== null && ! preg_match('~(^|/)Database/Migrations/~i', $relative)) {
+            $strict = $finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Declare_ && array_any($node->declares, static fn (Node\DeclareItem $item): bool => $item->key->toString() === 'strict_types' && $item->value instanceof Node\Scalar\Int_ && $item->value->value === 1));
+            if ($strict === null) {
+                $report('strict-types', 1, 'Add declare(strict_types=1) to the production file.');
+            }
+        }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $class) {
             if ($class->name === null) {
                 continue;
@@ -129,7 +136,13 @@ final readonly class Architecture
                             }
                         }
                     }
-                    if ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature) {
+                    if ($source !== null && ! $source['application']) {
+                        if ($table === null && $class->getMethod('getTable') === null) {
+                            $report('model-table', $class->getStartLine(), 'Package models must declare a literal protected table or override getTable() using package configuration.');
+                        } elseif ($table !== null && $feature !== null && ($catalog->owners['table:'.$table] ?? null) !== $feature) {
+                            $report('model-table', $class->getStartLine(), 'Register the literal table with the owning feature.');
+                        }
+                    } elseif ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature) {
                         $report('model-table', $class->getStartLine(), 'Declare a protected literal table owned by this feature.');
                     }
                 }
@@ -188,6 +201,9 @@ final readonly class Architecture
             if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\') && ! (in_array($file, ['bootstrap/providers.php', 'config/app.php'], true) && $match[1] === 'FeatureServiceProvider')) {
                 $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
+            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && (str_starts_with($target, 'GuzzleHttp\\') || str_starts_with($target, 'Stripe\\') || str_starts_with($target, 'Symfony\\Component\\Process\\')) && ($this->project->manifest()['name'] ?? null) !== 'aiarmada/dune') {
+                $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
+            }
             if ($public && str_starts_with($target, 'Illuminate\\')) {
                 $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);
             }
@@ -197,7 +213,7 @@ final readonly class Architecture
                 continue;
             }
             $name = strtolower($call->name->getLast());
-            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
+            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump'], true)) || ($name === 'env' && ! preg_match('~(^|/)config/~', $relative)) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
         }
@@ -213,7 +229,7 @@ final readonly class Architecture
             if ($source !== null && ! $source['application'] && (in_array($method, ['shouldbestrict', 'preventlazyloading', 'preventsilentlydiscardingattributes', 'preventaccessingmissingattributes', 'prohibitdestructivecommands'], true) || ($class === Date::class && $method === 'use'))) {
                 $report('package-host', $call->getStartLine(), 'Package must not mutate host global settings.');
             }
-            if ($feature !== null && in_array($class, [Http::class, Process::class, File::class], true)) {
+            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && in_array($class, [Http::class, Process::class, File::class], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
             }
         }
@@ -229,8 +245,8 @@ final readonly class Architecture
             }
         }
         if (preg_match('~(^|/)tests/~', $file)) {
-            foreach ($finder->findInstanceOf($ast, Node\Expr\MethodCall::class) as $call) {
-                if ($call->name instanceof Node\Identifier && in_array(strtolower($call->name->toString()), ['skip', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
+            foreach ($finder->find($ast, static fn (Node $node): bool => $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\FuncCall) as $call) {
+                if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && in_array(strtolower($call->name->toString()), ['skip', 'skipif', 'skipunless', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
                     $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete.');
                 }
             }

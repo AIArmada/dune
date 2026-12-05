@@ -50,6 +50,7 @@
         "dune:rules": "@php bin/dune rules",
         "dune:cache:check": "@php bin/dune cache:check",
         "dune:routes:snapshot": "@php bin/dune routes:snapshot",
-        "dune:routes:compare": "@php bin/dune routes:compare"
+        "dune:routes:compare": "@php bin/dune routes:compare",
+        "arch:check": "@php bin/dune check"
     }
 }

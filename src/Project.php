@@ -100,7 +100,7 @@ final readonly class Project
         foreach ($iterator as $file) {
             if ($file instanceof SplFileInfo && $file->isFile() && ! $file->isLink() && $file->getExtension() === 'php' && ! str_ends_with($file->getFilename(), '.blade.php')) {
                 $relative = substr($file->getPathname(), strlen($this->root) + 1);
-                if (! preg_match('~/(vendor|node_modules|cache)/~', '/'.$relative)) {
+                if (! preg_match('~/(vendor|node_modules)/~', '/'.$relative) && ! str_starts_with($relative, 'bootstrap/cache/')) {
                     $files[] = $relative;
                 }
             }

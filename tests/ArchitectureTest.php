@@ -34,10 +34,10 @@ function duneApp(array $extra = []): array
     return array_replace([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
-        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
-        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; }',
-        'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; }',
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
     ], $extra);
 }
 
@@ -49,11 +49,11 @@ it('accepts valid feature boundaries and ownership', function (): void {
 
 it('rejects private cross-feature dependencies, mutable contracts and undeclared tables', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "other"; }',
-        'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "other"; }',
+        'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
-        'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
         expect($result)->toContain('[feature-private]', '[api-shape]', '[api-leak]', '[model-table]', '[banned-footgun]');
@@ -63,8 +63,8 @@ it('rejects private cross-feature dependencies, mutable contracts and undeclared
 it('rejects duplicate ownership', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{"table:invoices":["App\\\\Features\\\\Shipping\\\\Actions\\\\Ship"]}}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
-        'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
     ]), function (Project $project): void {
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'duplicate resource');
     });
@@ -87,7 +87,7 @@ it('installs idempotently while preserving test commands and detecting drift', f
 it('rejects package dependencies on the host application', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Thing.php' => '<?php namespace Example\\Library; use App\\Models\\User; final class Thing { public function run(User $user): void {} }',
+        'src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Library; use App\\Models\\User; final class Thing { public function run(User $user): void {} }',
     ], function (Project $project): void {
         expect(implode("\n", new Architecture($project)->check()))->toContain('[package-host]');
     });
@@ -95,10 +95,10 @@ it('rejects package dependencies on the host application', function (): void {
 
 it('rejects invalid platform dependencies, module boot, action shape and hygiene violations', function (): void {
     duneFixture(duneApp([
-        'app/Platform/Registry.php' => '<?php namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
-        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; class Issue { public function run(): void { /* narration */ env("X"); resolve("Y"); /* @phpstan-ignore-next-line */ } }',
-        'app/Features/Billing/Actions/Wrong.php' => '<?php namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
+        'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; class Issue { public function run(): void { /* narration */ env("X"); resolve("Y"); /* @phpstan-ignore-next-line */ } }',
+        'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
         expect($result)->toContain('[layer-direction]', '[manifest]', '[action-shape]', '[comment-hygiene]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
@@ -119,8 +119,8 @@ it('does not allow removing the mandatory test runner or managed scripts', funct
 
 it('enforces declared durable write ownership through PHPStan', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
-        'app/Features/Billing/Queries/Bad.php' => '<?php namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $run = static function (string $file) use ($project): Process {
@@ -135,5 +135,39 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
         $invalid = $run('app/Features/Billing/Queries/Bad.php');
         expect($invalid->isSuccessful())->toBeFalse()
             ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
+    });
+});
+
+it('rejects weak types, package models without explicit tables and hidden source in cache directories', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record {}',
+        'src/Cache/Bad.php' => '<?php namespace Example\\Library\\Cache; final class Bad { public function run(): void { var_dump("debug"); } }',
+    ], function (Project $project): void {
+        $result = implode("\n", new Architecture($project)->check());
+        expect($result)->toContain('[model-table]', '[strict-types]', '[banned-footgun]');
+    });
+});
+
+it('permits package models with explicit literal tables or a configuration-backed getter', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record { protected $table = "records"; }',
+        'src/Models/Other.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Other { public function getTable(): string { return (string) config("library.table"); } }',
+    ], function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+    });
+});
+
+it('rejects duplicate extension registrations and test suppression shortcuts', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{},"extensions":{"tools":["App\\\\Features\\\\Billing\\\\Extensions\\\\Tool","App\\\\Features\\\\Billing\\\\Extensions\\\\Tool"]}}',
+        'app/Features/Billing/Extensions/Tool.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Extensions; final class Tool {}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid extension');
+    });
+
+    duneFixture(duneApp(['tests/BadTest.php' => '<?php declare(strict_types=1); todo("missing"); it("skipped")->skipIf(true);']), function (Project $project): void {
+        expect(new Architecture($project)->check())->toHaveCount(2);
     });
 });

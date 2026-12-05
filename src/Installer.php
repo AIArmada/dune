@@ -25,6 +25,8 @@ final readonly class Installer
             $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
         }
 
+        $scripts['arch:check'] = '@php '.$this->binary().' check';
+
         return $scripts;
     }
 
