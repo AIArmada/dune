@@ -285,3 +285,28 @@ it('rejects private feature imports across monorepo packages while allowing thei
         expect(implode("\n", new Architecture($project)->check()))->toContain('[feature-private]', 'Cross-package feature access');
     });
 });
+
+it('rejects duplicate logical resource ownership across modular package source roots', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:invoices":["Example\\\\Ledger\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
+        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger\\Actions; final readonly class Write {}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate resource across project source roots');
+    });
+});
+
+it('rejects known foreign writes from single-capability packages and root configuration', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Write { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'config/bad.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Query\\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'config/bad.php'], $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'not permitted in root route or configuration');
+    });
+});

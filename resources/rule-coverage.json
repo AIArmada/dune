@@ -46,7 +46,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected."
+      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected. Declared logical resource identifiers are unique across all source roots in a project; known foreign resources cannot be written even from focused package Actions. Separately installed vendor packages are outside discovery."
     },
     {
       "id": "action-shape",
@@ -346,8 +346,12 @@
       "source": "DUNE-UNIVERSAL-SPEC.md § 9.4",
       "requirement": "Blind evaluation of retained guidelines and skills",
       "status": "pending",
-      "enforcement": [],
-      "evidence": [],
+      "enforcement": [
+        "tools/evaluation/run.php"
+      ],
+      "evidence": [
+        "EvaluationTest"
+      ],
       "limitation": "A randomized four-arm model-matrix harness and independent executable acceptance checks are implemented. No independent agent trials or cross-model subjective judge have been executed; fixture tests are not efficacy evidence."
     },
     {

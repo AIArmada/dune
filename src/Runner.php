@@ -113,9 +113,8 @@ final readonly class Runner
     private function inventory(): array
     {
         $result = [];
-        foreach ($this->project->sources() as $source) {
-            $catalog = new Catalog($this->project, $source);
-            $result[] = [...$source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $catalog->owners, 'writers' => $catalog->writers];
+        foreach (new CatalogSet($this->project)->catalogs as $catalog) {
+            $result[] = [...$catalog->source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $catalog->owners, 'writers' => $catalog->writers];
         }
 
         return $result;

@@ -43,7 +43,7 @@ if ($task === 'write-owner') {
     if (method_exists($old, 'write')) {
         exit(1);
     }
-    $connection = new Connection(null);
+    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));
     $instance = new $writer;
     foreach ([[42, 100], [7, 199], [0, 0]] as [$id, $amount]) {
         $queries = $connection->pretend(fn () => $instance->handle($connection->table('invoices'), $id, $amount));

@@ -45,9 +45,10 @@ final readonly class Architecture
     {
         $errors = $this->project->developmentDependencyErrors();
         $visited = [];
-        $sources = $this->project->sources();
-        foreach ($sources as $source) {
-            $catalog = new Catalog($this->project, $source);
+        $catalogs = new CatalogSet($this->project);
+        $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
+        foreach ($catalogs->catalogs as $catalog) {
+            $source = $catalog->source;
             foreach ($this->project->phpFiles($source['path']) as $file) {
                 if (isset($visited[$file])) {
                     continue;

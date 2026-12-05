@@ -29,18 +29,14 @@ use PHPStan\Type\Type;
 /** @implements Rule<Node\Expr> */
 final class OwnershipRule implements Rule
 {
-    /** @var list<Catalog> */
-    private array $catalogs = [];
+    private readonly CatalogSet $catalogs;
 
     /** @var array<string, string|null> */
     private array $tables = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, private readonly string $projectRoot)
     {
-        $project = new Project($projectRoot);
-        foreach ($project->sources() as $source) {
-            $this->catalogs[] = new Catalog($project, $source);
-        }
+        $this->catalogs = new CatalogSet(new Project($projectRoot));
     }
 
     public function getNodeType(): string
@@ -91,13 +87,17 @@ final class OwnershipRule implements Rule
             $resource = null;
         }
         $class = $scope->getClassReflection()?->getName() ?? '';
-        foreach ($this->catalogs as $catalog) {
+        foreach ($this->catalogs->catalogs as $catalog) {
             $path = $catalog->source['path'].'/';
             if (! str_starts_with($relative, $path)) {
                 continue;
             }
             $local = substr($relative, strlen($path));
             $feature = $catalog->feature($local);
+            $owner = $resource === null ? null : ($this->catalogs->owners[$resource] ?? null);
+            if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
+                return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+            }
             if (! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
                 return [];
             }
