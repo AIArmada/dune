@@ -109,6 +109,10 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
+        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config)/~', $relative) === 1) {
+            return [RuleErrorBuilder::message('Durable mutations are not permitted in root route or configuration files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
+        }
+
         return [];
     }
 

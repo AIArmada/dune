@@ -35,7 +35,7 @@
         "dune:check": "@php bin/dune check",
         "test": [
             "@dune:check",
-            "pest"
+            "@dune:tests"
         ],
         "ci": "@php bin/dune ci",
         "dune:ci": "@php bin/dune ci",
@@ -53,6 +53,7 @@
         "dune:routes:compare": "@php bin/dune routes:compare",
         "arch:check": "@php bin/dune check",
         "dune:coverage": "@php bin/dune coverage",
-        "dune:verify:map": "@php bin/dune verify:map"
+        "dune:verify:map": "@php bin/dune verify:map",
+        "dune:tests": "@php bin/dune tests"
     }
 }

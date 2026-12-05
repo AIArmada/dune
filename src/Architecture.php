@@ -45,14 +45,15 @@ final readonly class Architecture
     {
         $errors = $this->project->developmentDependencyErrors();
         $visited = [];
-        foreach ($this->project->sources() as $source) {
+        $sources = $this->project->sources();
+        foreach ($sources as $source) {
             $catalog = new Catalog($this->project, $source);
             foreach ($this->project->phpFiles($source['path']) as $file) {
                 if (isset($visited[$file])) {
                     continue;
                 }
                 $visited[$file] = true;
-                array_push($errors, ...$this->inspect($file, $catalog));
+                array_push($errors, ...$this->inspect($file, $catalog, $sources));
             }
         }
         foreach ($this->project->paths() as $path) {
@@ -62,7 +63,7 @@ final readonly class Architecture
             foreach ($this->project->phpFiles($path) as $file) {
                 if (! isset($visited[$file])) {
                     $visited[$file] = true;
-                    array_push($errors, ...$this->inspect($file, null));
+                    array_push($errors, ...$this->inspect($file, null, $sources));
                 }
             }
         }
@@ -70,8 +71,11 @@ final readonly class Architecture
         return array_values(array_unique($errors));
     }
 
-    /** @return list<string> */
-    private function inspect(string $file, ?Catalog $catalog): array
+    /**
+     * @param  list<array{namespace: string, path: string, application: bool}>  $sources
+     * @return list<string>
+     */
+    private function inspect(string $file, ?Catalog $catalog, array $sources): array
     {
         $code = file_get_contents($this->project->root.'/'.$file);
         if ($code === false) {
@@ -185,6 +189,15 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
+            foreach ($sources as $other) {
+                if ($source === null || $other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\Features\\')) {
+                    continue;
+                }
+                $otherLocal = substr($target, strlen($other['namespace']) + 1);
+                if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1 && ! str_starts_with($match[1], 'Api\\')) {
+                    $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
+                }
+            }
             if ($source !== null && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }

@@ -21,7 +21,7 @@ final readonly class Installer
     public function managedScripts(): array
     {
         $scripts = [];
-        foreach (['check', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
+        foreach (['check', 'tests', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
             $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
         }
 
@@ -68,11 +68,8 @@ final readonly class Installer
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
         $scripts = array_replace($scripts, $this->managedScripts());
-        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => $script !== '@dune:check'));
-        if (! $this->hasTestRunner($steps)) {
-            $steps[] = 'pest';
-        }
-        $scripts['test'] = ['@dune:check', ...$steps];
+        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, ['@dune:check', '@dune:tests'], true) && ! self::isFullTestRunner($script)));
+        $scripts['test'] = ['@dune:check', '@dune:tests', ...$steps];
         $scripts['ci'] ??= '@dune:ci';
         $manifest['scripts'] = $scripts;
         $files = $this->managedFiles();
@@ -101,8 +98,8 @@ final readonly class Installer
             }
         }
         $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
-        if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ! $this->hasTestRunner($test)) {
-            $errors[] = 'composer.json: test must begin with @dune:check and run the full Pest suite.';
+        if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ($test[1] ?? null) !== '@dune:tests') {
+            $errors[] = 'composer.json: test must begin with @dune:check and @dune:tests (full Pest suite).';
         }
         foreach ($this->managedFiles() as $path => $content) {
             if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
@@ -113,10 +110,9 @@ final readonly class Installer
         return $errors;
     }
 
-    /** @param array<mixed> $steps */
-    private function hasTestRunner(array $steps): bool
+    private static function isFullTestRunner(mixed $step): bool
     {
-        return array_any($steps, static fn (mixed $step): bool => is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step) === 1);
+        return is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step) === 1;
     }
 
     private function write(string $path, string $content): void

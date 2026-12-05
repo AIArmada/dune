@@ -78,7 +78,7 @@ it('installs idempotently while preserving test commands and detecting drift', f
         $first = file_get_contents($project->root.'/composer.json');
         $installer->install();
         expect(file_get_contents($project->root.'/composer.json'))->toBe($first)
-            ->and($project->manifest()['scripts']['test'])->toBe(['@dune:check', 'pest --parallel'])
+            ->and($project->manifest()['scripts']['test'])->toBe(['@dune:check', '@dune:tests'])
             ->and($installer->drift())->toBe([]);
         file_put_contents($project->root.'/.dune/phpstan.neon', "parameters:\n    level: 0\n");
         expect(implode("\n", $installer->drift()))->toContain('.dune/phpstan.neon');
@@ -253,5 +253,35 @@ it('refuses symlinked source entries and managed configuration before modifying 
         symlink($file, $project->root.'/.dune/phpstan.neon');
         expect(fn () => new Installer($project)->install())->toThrow(RuntimeException::class, 'symlinked managed file')
             ->and(file_get_contents($project->root.'/composer.json'))->toBe($original);
+    });
+});
+
+it('preserves custom test steps after the mandatory strict Pest gate', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel","@integration"],"integration":"php verify.php"}}',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        expect($project->manifest()['scripts']['test'])->toBe(['@dune:check', '@dune:tests', '@integration'])
+            ->and($installer->drift())->toBe([]);
+        $manifest = $project->manifest();
+        $manifest['scripts']['test'] = ['@dune:check', 'pest', '@dune:tests'];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(implode("\n", $installer->drift()))->toContain('full Pest suite');
+    });
+});
+
+it('rejects private feature imports across monorepo packages while allowing their public API', function (): void {
+    duneFixture(duneApp([
+        'packages/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"src/"}}}',
+        'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/billing/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureModule implements \\Example\\Billing\\Platform\\FeatureModule {}',
+        'packages/billing/src/Features/Ledger/Api/Balance.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Api; final readonly class Balance {}',
+        'packages/billing/src/Features/Ledger/Actions/Adjust.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Actions; final readonly class Adjust {}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Api\\Balance; final readonly class Issue { public function run(Balance $balance): void {} }',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Actions\\Adjust; final readonly class Issue { public function run(Adjust $adjust): void {} }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[feature-private]', 'Cross-package feature access');
     });
 });

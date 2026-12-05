@@ -15,7 +15,7 @@ Ownership and feature boundary checks are static approximations, not proofs of b
 
 Development: `composer install`, `php bin/dune install`, `composer test`.
 
-The generated workflow checks out the event's source branch and verifies its exact commit before running checks. The Composer test gate is independently validated by `dune ci` before any root script runs. If an existing test command is not recognized as an unfiltered Pest or Artisan test invocation, the installer appends a full Pest invocation.
+The generated workflow checks out the event's source branch and verifies its exact commit before running checks. The Composer test gate is independently validated by `dune ci` before any root script runs. The mandatory test entrypoint calls Pest directly and fails on skipped, incomplete, risky or empty suites. Equivalent unfiltered Pest/Artisan commands (including parallel invocations) are replaced with a single strict serial run; other existing project-specific test steps run afterward.
 
 For conversions, capture `vendor/bin/dune routes:snapshot > before.json` and again after the conversion. `vendor/bin/dune routes:compare before.json after.json` rejects changed methods, domains, URIs, names, middleware order and duplicate counts, while permitting controller relocation. `vendor/bin/dune cache:check` verifies isolated route/config caches and the platform cache when present; run it only in development or CI. `dune inventory` lists feature ownership and declared writers. `dune:check`, `dune:analyse`, `dune:lint`, `dune:architecture` and other namespaced Composer aliases are synchronized by the installer.
 
@@ -32,3 +32,5 @@ Run `vendor/bin/dune verify:map` to validate the source specification’s four f
 Dune refuses a direct production dependency or imports of its tooling from consumer production sources. Overridden query targets, ambiguous model targets, raw statements, and pivot or multi-model writes without a provable single target are rejected by modular ownership enforcement; use an explicit owned table operation instead.
 
 The scanner recognizes literal fully qualified class names and fully qualified PHPDoc references, not just imports. Known injected HTTP/SDK/process/filesystem runtime types are isolated from features. Symlinked source entries and managed configuration are rejected, and Laravel application source discovery requires `App` mapped to `app/`.
+
+Feature API boundaries apply across discovered monorepo packages, not just inside one namespace. Durable writes in root route and configuration files must delegate to owning actions.

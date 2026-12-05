@@ -29,7 +29,7 @@ final readonly class Runner
             return $comparison['same'] ? 0 : 1;
         }
         if (count($args) !== 1) {
-            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|routes:compare <before> <after>|cache:check\n");
+            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|routes:compare <before> <after>|cache:check\n");
 
             return 2;
         }
@@ -44,6 +44,7 @@ final readonly class Runner
             'analyse' => $this->analyse(),
             'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
             'check' => $this->check(),
+            'tests' => $this->tool('pest', ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite']),
             'test', 'ci' => $this->ci(),
             'routes:snapshot' => $this->artisan(['route:list', '--json'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
             'cache:check' => $this->cacheCheck(),

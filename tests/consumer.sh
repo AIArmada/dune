@@ -257,6 +257,28 @@ vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer test
 
+cat > tests/RuntimeSkipTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Tests;
+use PHPUnit\Framework\Attributes\RequiresPhp;
+use PHPUnit\Framework\TestCase;
+final class RuntimeSkipTest extends TestCase
+{
+    #[RequiresPhp('>= 99.0')]
+    public function testRuntimeSkip(): void
+    {
+        self::assertTrue(true);
+    }
+}
+PHP
+if vendor/bin/dune tests > skipped.log 2>&1; then
+    echo "Dune accepted a runtime-skipped test" >&2
+    exit 1
+fi
+grep -i 'skipped' skipped.log
+rm tests/RuntimeSkipTest.php
+
 vendor/bin/dune routes:snapshot > before.json
 vendor/bin/dune cache:check
 vendor/bin/dune routes:snapshot > after.json

@@ -32,7 +32,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Resolved class names, imports, literal fully qualified class strings and fully qualified PHPDoc references checked; computed class strings and PHPDoc relative aliases not completely resolved."
+      "limitation": "Resolved class names, imports, literal fully qualified class strings and fully qualified PHPDoc references are checked, including cross-package modular feature boundaries. Computed class strings and PHPDoc relative aliases remain limitations."
     },
     {
       "id": "single-writer",
@@ -46,7 +46,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition."
+      "limitation": "Known Laravel mutation calls; unresolved and overridden target expressions, ambiguous inferred model targets, raw statements, pivot and multi-model writes fail closed. Dynamic dispatch and indirect calls can still evade recognition. Root route and configuration file mutations are also rejected."
     },
     {
       "id": "action-shape",
@@ -268,7 +268,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Managed files, aliases, symlinks and application PSR-4 roots are checked; repository rulesets, test coverage and CI permissions are external controls."
+      "limitation": "Managed files and aliases require a direct unfiltered Pest gate with failures on skipped, incomplete, risky and empty suites; custom test steps follow. Repository rulesets, test completeness and CI permissions remain external controls."
     },
     {
       "id": "conversion-routes",
