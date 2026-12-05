@@ -605,3 +605,35 @@ it('rejects durable method callable captures and resolves dynamic class-string r
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
+
+it('rejects overlapping source roots and duplicate namespaces across directories', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","App\\\\Features\\\\Billing\\\\":"app/Features/Billing/"}}}',
+    ]), function (Project $project): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Overlapping PSR-4 source roots');
+    });
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":["app/","other/"]}}}',
+        'other/Other.php' => '<?php declare(strict_types=1); namespace App; final class Other {}',
+    ]), function (Project $project): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Ambiguous PSR-4 namespace');
+    });
+});
+
+it('limits Laravel database mapping exclusions to canonical paths and rejects symlinked manifests', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/","Database\\\\Seeders\\\\":"database/seeders/"}}}',
+        'database/factories/InvoiceFactory.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        expect($project->sources())->toHaveCount(1)
+            ->and($project->paths())->toContain('database');
+        $manifest = $project->manifest();
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'hidden/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace');
+        mkdir($project->root.'/packages');
+        mkdir($project->root.'/packages/hidden');
+        symlink($project->root.'/composer.json', $project->root.'/packages/hidden/composer.json');
+        expect(fn () => $project->developmentDependencyErrors())->toThrow(RuntimeException::class, 'Symlinked JSON document');
+    });
+});

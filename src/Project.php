@@ -17,6 +17,9 @@ final readonly class Project
     /** @return array<string, mixed> */
     public function manifest(string $file = 'composer.json'): array
     {
+        if ($this->hasSymlink($file)) {
+            throw new RuntimeException('Symlinked JSON document: '.$file);
+        }
         $contents = file_get_contents($this->root.'/'.$file);
         if ($contents === false) {
             throw new RuntimeException('Cannot read JSON document: '.$file);
@@ -92,6 +95,11 @@ final readonly class Project
                     throw new RuntimeException('Dune requires a nonempty PSR-4 namespace: '.$file);
                 }
                 if ($file === 'composer.json' && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                    $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
+                    if (! is_string($paths) || ! in_array($paths, [$expected, $expected.'/'], true) || $this->hasSymlink($expected)) {
+                        throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
+                    }
+
                     continue;
                 }
                 foreach (is_array($paths) ? $paths : [$paths] as $path) {
@@ -124,6 +132,19 @@ final readonly class Project
                 throw new RuntimeException('Conflicting PSR-4 namespaces for source path: '.$path);
             }
             $namespaces[$path] = $source['namespace'];
+        }
+        foreach ($namespaces as $path => $namespace) {
+            foreach ($namespaces as $otherPath => $otherNamespace) {
+                if ($path === $otherPath) {
+                    continue;
+                }
+                if (str_starts_with($path, $otherPath.'/')) {
+                    throw new RuntimeException('Overlapping PSR-4 source roots: '.$otherPath.' and '.$path);
+                }
+                if (strcasecmp($namespace, $otherNamespace) === 0) {
+                    throw new RuntimeException('Ambiguous PSR-4 namespace across source roots: '.$namespace);
+                }
+            }
         }
         if (is_file($this->root.'/artisan') && ($namespaces['app'] ?? null) !== 'App') {
             throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
