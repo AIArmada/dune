@@ -30,7 +30,8 @@
         "feature-private"
       ],
       "evidence": [
-        "ArchitectureTest"
+        "ArchitectureTest",
+        "package-consumer.sh"
       ],
       "limitation": "Resolved class names, imports, literal fully qualified class strings and fully qualified PHPDoc references are checked, including cross-package modular feature boundaries. Computed class strings and PHPDoc relative aliases remain limitations."
     },
@@ -201,7 +202,8 @@
         "package-host"
       ],
       "evidence": [
-        "ArchitectureTest"
+        "ArchitectureTest",
+        "package-consumer.sh"
       ],
       "limitation": "Known global mutation methods and static App references checked."
     },

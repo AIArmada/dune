@@ -22,3 +22,5 @@ jobs:
           coverage: none
       - name: Install and verify real Laravel consumer
         run: bash tests/consumer.sh
+      - name: Install and verify Testbench package consumer
+        run: bash tests/package-consumer.sh
