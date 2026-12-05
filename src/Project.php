@@ -44,6 +44,9 @@ final readonly class Project
                 if (! is_string($namespace) || $namespace === '') {
                     throw new RuntimeException('Dune requires a nonempty PSR-4 namespace: '.$file);
                 }
+                if ($file === 'composer.json' && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                    continue;
+                }
                 foreach (is_array($paths) ? $paths : [$paths] as $path) {
                     if (! is_string($path) || $path === '' || str_starts_with($path, '/') || str_contains($path, '..')) {
                         throw new RuntimeException('Unsafe PSR-4 source path: '.$file);
@@ -63,7 +66,7 @@ final readonly class Project
             throw new RuntimeException('No PSR-4 production source directories found.');
         }
 
-        return $sources;
+        return array_values(array_unique($sources, SORT_REGULAR));
     }
 
     /** @return list<string> */
@@ -73,6 +76,16 @@ final readonly class Project
         foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $path) {
             if (is_dir($this->root.'/'.$path)) {
                 $paths[] = $path;
+            }
+        }
+
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $manifest) {
+            $package = substr(dirname($manifest), strlen($this->root) + 1);
+            foreach (['config', 'routes', 'database', 'tests'] as $directory) {
+                $path = $package.'/'.$directory;
+                if (is_dir($this->root.'/'.$path)) {
+                    $paths[] = $path;
+                }
             }
         }
 

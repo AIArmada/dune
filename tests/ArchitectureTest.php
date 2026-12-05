@@ -33,7 +33,7 @@ function duneApp(array $extra = []): array
     return array_replace([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
@@ -51,7 +51,7 @@ it('rejects private cross-feature dependencies, mutable contracts and undeclared
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
         $result = implode("\n", (new Architecture($project))->check());
@@ -62,7 +62,7 @@ it('rejects private cross-feature dependencies, mutable contracts and undeclared
 it('rejects duplicate ownership', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{"table:invoices":["App\\\\Features\\\\Shipping\\\\Actions\\\\Ship"]}}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
     ]), function (Project $project): void {
         expect(fn () => (new Architecture($project))->check())->toThrow(RuntimeException::class, 'duplicate resource');

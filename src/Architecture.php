@@ -39,16 +39,20 @@ final readonly class Architecture
         foreach ($this->project->sources() as $source) {
             $catalog = new Catalog($this->project, $source);
             foreach ($this->project->phpFiles($source['path']) as $file) {
+                if (isset($visited[$file])) {
+                    continue;
+                }
                 $visited[$file] = true;
                 array_push($errors, ...$this->inspect($file, $catalog));
             }
         }
-        foreach (['tests', 'routes', 'config', 'database'] as $path) {
+        foreach ($this->project->paths() as $path) {
             if (! is_dir($this->project->root.'/'.$path)) {
                 continue;
             }
             foreach ($this->project->phpFiles($path) as $file) {
                 if (! isset($visited[$file])) {
+                    $visited[$file] = true;
                     array_push($errors, ...$this->inspect($file, null));
                 }
             }
@@ -83,11 +87,28 @@ final readonly class Architecture
             if ($class->name === null) {
                 continue;
             }
-            $declared = $class->namespacedName->toString();
+            $declared = isset($class->namespacedName) ? $class->namespacedName->toString() : $class->name->toString();
             if ($source !== null && $declared !== $namespace.'\\'.str_replace('/', '\\', substr($relative, 0, -4))) {
                 $report('namespace-path', $class->getStartLine(), 'Declaration must match its PSR-4 path: '.$declared);
             }
             if ($class instanceof Node\Stmt\Class_) {
+                if ($feature !== null && $source !== null) {
+                    $module = $source['application'] ? 'FeatureServiceProvider' : 'FeatureModule';
+                    if ($relative === 'Features/'.$feature.'/'.$module.'.php') {
+                        $base = $namespace.'\\Platform\\FeatureModule';
+                        $interfaces = array_map(static fn (Node\Name $name): string => $name->toString(), $class->implements);
+                        if ($source['application'] ? $class->extends?->toString() !== $base : ! in_array($base, $interfaces, true)) {
+                            $report('manifest', $class->getStartLine(), 'Feature module must '.($source['application'] ? 'extend ' : 'implement ').$base);
+                        }
+                        $boot = $class->getMethod('boot');
+                        if ($source['application'] && $boot !== null) {
+                            $parentBoot = $finder->findFirst($boot->stmts ?? [], static fn (Node $node): bool => $node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && strtolower($node->class->toString()) === 'parent' && $node->name instanceof Node\Identifier && strtolower($node->name->toString()) === 'boot');
+                            if ($parentBoot === null) {
+                                $report('manifest', $boot->getStartLine(), 'Overridden feature boot must call parent::boot().');
+                            }
+                        }
+                    }
+                }
                 if ($public && (! $class->isFinal() || ! $class->isReadonly())) {
                     $report('api-shape', $class->getStartLine(), 'Use a final readonly boundary DTO, interface or enum.');
                 }
@@ -111,18 +132,28 @@ final readonly class Architecture
                 $report('api-shape', $class->getStartLine(), 'Traits are not public boundary contracts.');
             }
         }
+        $dependencies = [];
         foreach ($finder->findInstanceOf($ast, Node\Name::class) as $name) {
-            $target = $name->toString();
-            $line = $name->getStartLine();
+            $dependencies[] = [$name->toString(), $name->getStartLine()];
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\GroupUse::class) as $group) {
+            foreach ($group->uses as $use) {
+                $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine()];
+            }
+        }
+        foreach ($dependencies as [$target, $line]) {
             if ($source !== null && ! $source['application'] && str_starts_with($target, 'App\\')) {
                 $report('package-host', $line, 'Package cannot import '.$target);
             }
             if ($namespace !== '' && str_starts_with($target, $namespace.'\\')) {
                 $local = substr($target, strlen($namespace) + 1);
                 if (preg_match('/^Features\\\\([^\\\\]+)\\\\(.+)$/D', $local, $match) === 1) {
+                    if ($catalog !== null && ! in_array($match[1], $catalog->features, true)) {
+                        $report('manifest', $line, 'Referenced feature has no valid manifest: '.$match[1]);
+                    }
                     if (preg_match('~^(Platform|Host|Drivers|Shared|Contracts|Data)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
-                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\')) {
+                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\') && ! ($source !== null && ! $source['application'] && str_ends_with($relative, 'ServiceProvider.php') && $match[2] === 'FeatureModule')) {
                         $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
                     } elseif ($public && ! str_starts_with($match[2], 'Api\\')) {
                         $report('api-leak', $line, 'Public contracts cannot expose '.$target);
@@ -131,9 +162,21 @@ final readonly class Architecture
                 if (str_starts_with($relative, 'Platform/') && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
                     $report('layer-direction', $line, 'Platform must not depend on '.$target);
                 }
-                if ($feature !== null && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
+                if (($feature !== null || str_starts_with($relative, 'Shared/')) && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
                     $report('layer-direction', $line, 'Depend on a shared contract, not '.$target);
                 }
+                if ($source !== null && ! $source['application'] && str_starts_with($local, 'Drivers\\') && ! str_starts_with($relative, 'Drivers/') && ! str_ends_with($relative, 'ServiceProvider.php')) {
+                    $report('layer-direction', $line, 'Inject the driver contract instead of '.$target);
+                }
+                if ($feature !== null && $source !== null && $source['application'] && ! preg_match('/^(Features|Platform|Shared)\\\\/', $local)) {
+                    $report('feature-private', $line, 'Move legacy application dependencies into their owning feature or a shared contract: '.$target);
+                }
+                if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $local)) {
+                    $report('api-leak', $line, 'Public contract references an internal type: '.$target);
+                }
+            }
+            if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\') && ! (in_array($file, ['bootstrap/providers.php', 'config/app.php'], true) && $match[1] === 'FeatureServiceProvider')) {
+                $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
             if ($public && str_starts_with($target, 'Illuminate\\')) {
                 $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);

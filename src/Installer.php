@@ -12,7 +12,7 @@ final readonly class Installer
 
     public function checkScript(): string
     {
-        return $this->project->manifest()['name'] === 'aiarmada/dune'
+        return ($this->project->manifest()['name'] ?? null) === 'aiarmada/dune'
             ? '@php bin/dune check'
             : '@php vendor/bin/dune check';
     }
@@ -32,8 +32,8 @@ final readonly class Installer
         $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.rules.rule\n";
         $paths = array_map(static fn (string $path): string => '__DIR__.\'/../'.$path.'\'', $this->project->paths());
         $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
-        $binary = $manifest['name'] === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune';
-        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.4'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - run: php ".$binary." ci\n";
+        $binary = ($manifest['name'] ?? null) === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune';
+        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          persist-credentials: false\n      - run: test \"\$(git rev-parse HEAD)\" = \"\${{ github.event.pull_request.head.sha || github.sha }}\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.4'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - run: php ".$binary." ci\n";
 
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.github/workflows/dune.yml' => $workflow];
     }
@@ -48,8 +48,12 @@ final readonly class Installer
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
         $scripts['dune:check'] = $this->checkScript();
-        $scripts['test'] = ['@dune:check', ...array_values(array_filter($existing, static fn (mixed $script): bool => $script !== '@dune:check'))];
-        $scripts['dune:ci'] = '@php '.($manifest['name'] === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune').' ci';
+        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => $script !== '@dune:check'));
+        if (! $this->hasTestRunner($steps)) {
+            $steps[] = 'pest';
+        }
+        $scripts['test'] = ['@dune:check', ...$steps];
+        $scripts['dune:ci'] = '@php '.(($manifest['name'] ?? null) === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune').' ci';
         $manifest['scripts'] = $scripts;
         $this->write('composer.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
         foreach ($this->managedFiles() as $path => $content) {
@@ -66,8 +70,8 @@ final readonly class Installer
             $errors[] = 'composer.json: mandatory dune:check script changed or missing.';
         }
         $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
-        if (! is_array($test) || ($test[0] ?? null) !== '@dune:check') {
-            $errors[] = 'composer.json: test must begin with @dune:check.';
+        if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ! $this->hasTestRunner($test)) {
+            $errors[] = 'composer.json: test must begin with @dune:check and run the full Pest suite.';
         }
         foreach ($this->managedFiles() as $path => $content) {
             if (! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
@@ -76,6 +80,18 @@ final readonly class Installer
         }
 
         return $errors;
+    }
+
+    /** @param array<mixed> $steps */
+    private function hasTestRunner(array $steps): bool
+    {
+        foreach ($steps as $step) {
+            if (is_string($step) && preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --parallel)?$~D', $step)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function write(string $path, string $content): void

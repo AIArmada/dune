@@ -14,13 +14,18 @@ final readonly class Catalog
     /** @var array<string, list<string>> */
     public array $writers;
 
+    /** @var list<string> */
+    public array $features;
+
     /** @param array{namespace: string, path: string, application: bool} $source */
     public function __construct(Project $project, public array $source)
     {
         $owners = [];
         $writers = [];
+        $features = [];
         foreach (glob($project->root.'/'.$source['path'].'/Features/*', GLOB_ONLYDIR) ?: [] as $directory) {
             $name = basename($directory);
+            $features[] = $name;
             $prefix = $source['namespace'].'\\Features\\'.$name.'\\';
             $manifest = substr($directory, strlen($project->root) + 1).'/feature.json';
             $module = $source['application'] ? 'FeatureServiceProvider.php' : 'FeatureModule.php';
@@ -63,6 +68,7 @@ final readonly class Catalog
         }
         $this->owners = $owners;
         $this->writers = $writers;
+        $this->features = $features;
     }
 
     public function feature(string $relative): ?string
@@ -72,6 +78,6 @@ final readonly class Catalog
 
     public function modular(): bool
     {
-        return $this->source['application'] || $this->owners !== [] || $this->writers !== [];
+        return $this->source['application'] || $this->features !== [];
     }
 }

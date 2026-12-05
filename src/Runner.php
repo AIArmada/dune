@@ -37,7 +37,7 @@ final readonly class Runner
             'analyse' => $this->analyse(),
             'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
             'check' => $this->check(),
-            'test', 'ci' => $this->process(['composer', 'test']),
+            'test', 'ci' => $this->ci(),
             'inventory' => $this->output($this->project->sources()),
             'rules' => $this->output(Architecture::RULES),
             default => throw new RuntimeException('Unknown Dune command: '.$args[0]),
@@ -50,6 +50,13 @@ final readonly class Runner
         fwrite(STDOUT, "Dune configured. Review and commit the managed files.\n");
 
         return 0;
+    }
+
+    private function ci(): int
+    {
+        $drift = $this->installer->drift();
+
+        return $drift === [] ? $this->process(['composer', 'test']) : $this->report($drift);
     }
 
     private function check(): int

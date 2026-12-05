@@ -14,3 +14,5 @@ The installer preserves existing test steps and prepends the mandatory gate. Com
 Ownership and feature boundary checks are static approximations, not proofs of business correctness. Dynamic dispatch, raw SQL, cache-key composition and external contracts require explicit design and integration coverage. This package has no runtime service provider or application scaffolding dependency. Boost discovers the shipped resources using its third-party package convention.
 
 Development: `composer install`, `php bin/dune install`, `composer test`.
+
+The generated workflow checks out the event's source branch and verifies its exact commit before running checks. The Composer test gate is independently validated by `dune ci` before any root script runs. If an existing test command is not recognized as an unfiltered Pest or Artisan test invocation, the installer appends a full Pest invocation.
