@@ -138,8 +138,13 @@ final readonly class Architecture
             }
         }
         $dependencies = [];
-        foreach ($finder->findInstanceOf($ast, Node\Name::class) as $name) {
+        foreach ($finder->findInstanceOf($ast, Node\Name\FullyQualified::class) as $name) {
             $dependencies[] = [$name->toString(), $name->getStartLine()];
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
+            foreach ($import->uses as $use) {
+                $dependencies[] = [$use->name->toString(), $use->getStartLine()];
+            }
         }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\GroupUse::class) as $group) {
             foreach ($group->uses as $use) {
