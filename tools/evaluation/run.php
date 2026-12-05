@@ -50,11 +50,12 @@ function prepare(string $destination, int $repetitions, array $models): void
         throw new RuntimeException('Cannot resolve experiment directory.');
     }
     $package = dirname(__DIR__, 2);
-    foreach (['src', 'bin', 'resources'] as $directory) {
+    foreach (['src', 'bin'] as $directory) {
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
     chmod($root.'/tooling/bin/dune', 0755);
     copy($package.'/composer.json', $root.'/tooling/composer.json');
+    writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
 
     $tasks = jsonRead(__DIR__.'/tasks.json')['tasks'];
     $guideline = (string) file_get_contents($package.'/resources/boost/guidelines/core.blade.php');
@@ -125,16 +126,32 @@ function runTrials(string $root, string $adapter): void
         if (is_file($receipt)) {
             continue;
         }
+        $lock = $root.'/dependency.lock';
+        if (is_file($lock)) {
+            copy($lock, $workspace.'/composer.lock');
+        }
         $setup = command(['composer', 'install', '--no-interaction', '--prefer-dist'], $workspace);
         if (! $setup->isSuccessful()) {
             writeFile($root.'/logs/'.$id.'.setup.log', $setup->getOutput().$setup->getErrorOutput());
             throw new RuntimeException('Setup failed for '.$id.'; no agent trial recorded.');
         }
-        new Installer(new Project($workspace))->install();
-        $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys(new Installer(new Project($workspace))->managedFiles()), ...array_keys($trial['testHashes'])];
+        if (! is_file($lock)) {
+            copy($workspace.'/composer.lock', $lock);
+        }
+        $installer = new Installer(new Project($workspace));
+        $installer->install();
+        $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys($installer->managedFiles()), ...array_keys($trial['testHashes'])];
+        foreach ($trial['testHashes'] as $path => $hash) {
+            if (hash_file('sha256', $workspace.'/'.$path) !== $hash) {
+                throw new RuntimeException('Unexpected fixture test modification during setup.');
+            }
+        }
         $hashes = [];
         foreach ($protected as $path) {
             $hashes[$path] = hash_file('sha256', $workspace.'/'.$path);
+            if ($hashes[$path] === false) {
+                throw new RuntimeException('Cannot protect fixture file '.$path);
+            }
         }
         $started = hrtime(true);
         $agent = new Process([$adapter, $trial['model'], $trial['prompt']], $workspace, null, null, 900);

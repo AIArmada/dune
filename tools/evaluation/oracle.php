@@ -44,8 +44,9 @@ if ($task === 'write-owner') {
         exit(1);
     }
     $connection = new Connection(null);
+    $instance = new $writer;
     foreach ([[42, 100], [7, 199], [0, 0]] as [$id, $amount]) {
-        $queries = $connection->pretend(fn () => new $writer->handle($connection->table('invoices'), $id, $amount));
+        $queries = $connection->pretend(fn () => $instance->handle($connection->table('invoices'), $id, $amount));
         if (count($queries) !== 1 || ($queries[0]['bindings'] ?? null) !== [$id, $amount] || ! str_contains(strtolower($queries[0]['query']), 'insert into "invoices"')) {
             exit(1);
         }
