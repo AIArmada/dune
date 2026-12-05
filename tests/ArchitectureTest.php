@@ -91,3 +91,27 @@ it('rejects package dependencies on the host application', function (): void {
         expect(implode("\n", new Architecture($project)->check()))->toContain('[package-host]');
     });
 });
+
+it('rejects invalid platform dependencies, module boot, action shape and hygiene violations', function (): void {
+    duneFixture(duneApp([
+        'app/Platform/Registry.php' => '<?php namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\\Features\\Billing\\Actions; class Issue { public function run(): void { /* narration */ env("X"); resolve("Y"); /* @phpstan-ignore-next-line */ } }',
+        'app/Features/Billing/Actions/Wrong.php' => '<?php namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
+    ]), function (Project $project): void {
+        $result = implode("\n", new Architecture($project)->check());
+        expect($result)->toContain('[layer-direction]', '[manifest]', '[action-shape]', '[comment-hygiene]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
+    });
+});
+
+it('does not allow removing the mandatory test runner or managed scripts', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        $manifest = $project->manifest();
+        $manifest['scripts']['test'] = ['@dune:check'];
+        unset($manifest['scripts']['dune:analyse']);
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(implode("\n", $installer->drift()))->toContain('dune:analyse', 'full Pest suite');
+    });
+});

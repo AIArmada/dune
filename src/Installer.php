@@ -10,11 +10,22 @@ final readonly class Installer
 {
     public function __construct(private Project $project) {}
 
-    public function checkScript(): string
+    private function binary(): string
     {
         return ($this->project->manifest()['name'] ?? null) === 'aiarmada/dune'
-            ? '@php bin/dune check'
-            : '@php vendor/bin/dune check';
+            ? 'bin/dune'
+            : 'vendor/bin/dune';
+    }
+
+    /** @return array<string, string> */
+    public function managedScripts(): array
+    {
+        $scripts = [];
+        foreach (['check', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
+            $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
+        }
+
+        return $scripts;
     }
 
     /** @return array<string, string> */
@@ -30,12 +41,12 @@ final readonly class Installer
             : '';
         $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
         $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.rules.rule\n";
-        $paths = array_map(static fn (string $path): string => '__DIR__.\'/../'.$path.'\'', $this->project->paths());
+        $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $this->project->paths());
         $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
-        $binary = ($manifest['name'] ?? null) === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune';
+        $binary = $this->binary();
         $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          persist-credentials: false\n      - run: test \"\$(git rev-parse HEAD)\" = \"\${{ github.event.pull_request.head.sha || github.sha }}\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.4'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - run: php ".$binary." ci\n";
 
-        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.github/workflows/dune.yml' => $workflow];
+        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => "{\"preset\":\"laravel\"}\n", '.github/workflows/dune.yml' => $workflow];
     }
 
     public function install(): void
@@ -47,13 +58,13 @@ final readonly class Installer
         }
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
-        $scripts['dune:check'] = $this->checkScript();
+        $scripts = array_replace($scripts, $this->managedScripts());
         $steps = array_values(array_filter($existing, static fn (mixed $script): bool => $script !== '@dune:check'));
         if (! $this->hasTestRunner($steps)) {
             $steps[] = 'pest';
         }
         $scripts['test'] = ['@dune:check', ...$steps];
-        $scripts['dune:ci'] = '@php '.(($manifest['name'] ?? null) === 'aiarmada/dune' ? 'bin/dune' : 'vendor/bin/dune').' ci';
+        $scripts['ci'] ??= '@dune:ci';
         $manifest['scripts'] = $scripts;
         $this->write('composer.json', json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
         foreach ($this->managedFiles() as $path => $content) {
@@ -66,8 +77,10 @@ final readonly class Installer
     {
         $errors = [];
         $scripts = $this->project->manifest()['scripts'] ?? [];
-        if (! is_array($scripts) || ($scripts['dune:check'] ?? null) !== $this->checkScript()) {
-            $errors[] = 'composer.json: mandatory dune:check script changed or missing.';
+        foreach ($this->managedScripts() as $name => $command) {
+            if (! is_array($scripts) || ($scripts[$name] ?? null) !== $command) {
+                $errors[] = 'composer.json: managed script '.$name.' changed or missing.';
+            }
         }
         $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
         if (! is_array($test) || ($test[0] ?? null) !== '@dune:check' || ! $this->hasTestRunner($test)) {

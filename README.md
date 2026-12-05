@@ -16,3 +16,5 @@ Ownership and feature boundary checks are static approximations, not proofs of b
 Development: `composer install`, `php bin/dune install`, `composer test`.
 
 The generated workflow checks out the event's source branch and verifies its exact commit before running checks. The Composer test gate is independently validated by `dune ci` before any root script runs. If an existing test command is not recognized as an unfiltered Pest or Artisan test invocation, the installer appends a full Pest invocation.
+
+For conversions, capture `vendor/bin/dune routes:snapshot > before.json` and again after the conversion. `vendor/bin/dune routes:compare before.json after.json` rejects changed methods, domains, URIs, names, middleware order and duplicate counts, while permitting controller relocation. `vendor/bin/dune cache:check` verifies isolated route/config caches and the platform cache when present; run it only in development or CI. `dune inventory` lists feature ownership and declared writers. `dune:check`, `dune:analyse`, `dune:lint`, `dune:architecture` and other namespaced Composer aliases are synchronized by the installer.

@@ -22,8 +22,14 @@ final readonly class Runner
     /** @param list<string> $args */
     public function run(array $args): int
     {
+        if (count($args) === 3 && $args[0] === 'routes:compare') {
+            $comparison = RouteSnapshot::compare(RouteSnapshot::read($args[1]), RouteSnapshot::read($args[2]));
+            $this->output($comparison);
+
+            return $comparison['same'] ? 0 : 1;
+        }
         if (count($args) !== 1) {
-            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules\n");
+            fwrite(STDERR, "Usage: dune install|sync|doctor|check|lint|format|analyse|refactor|architecture|test|ci|inventory|rules|routes:snapshot|routes:compare <before> <after>|cache:check\n");
 
             return 2;
         }
@@ -33,12 +39,14 @@ final readonly class Runner
             'doctor' => $this->report($this->installer->drift()),
             'architecture' => $this->report(new Architecture($this->project)->check()),
             'lint' => $this->lint(),
-            'format' => $this->tool('pint', []),
+            'format' => $this->tool('pint', ['--config=.dune/pint.json']),
             'analyse' => $this->analyse(),
             'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
             'check' => $this->check(),
             'test', 'ci' => $this->ci(),
-            'inventory' => $this->output($this->project->sources()),
+            'routes:snapshot' => $this->artisan(['route:list', '--json'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
+            'cache:check' => $this->cacheCheck(),
+            'inventory' => $this->output($this->inventory()),
             'rules' => $this->output(Architecture::RULES),
             default => throw new RuntimeException('Unknown Dune command: '.$args[0]),
         };
@@ -73,17 +81,12 @@ final readonly class Runner
 
     private function lint(): int
     {
-        return max($this->tool('pint', ['--test']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
+        return max($this->tool('pint', ['--test', '--config=.dune/pint.json']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
     }
 
     private function analyse(): int
     {
-        $paths = array_values(array_unique(array_column($this->project->sources(), 'path')));
-        foreach (['routes', 'config', 'database'] as $path) {
-            if (is_dir($this->project->root.'/'.$path)) {
-                $paths[] = $path;
-            }
-        }
+        $paths = array_values(array_filter($this->project->paths(), static fn (string $path): bool => preg_match('~(^|/)(tests|bootstrap)$~D', $path) !== 1));
 
         return $this->tool('phpstan', ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths]);
     }
@@ -99,10 +102,66 @@ final readonly class Runner
         return $this->process([PHP_BINARY, $binary, ...$args]);
     }
 
-    /** @param list<string> $command */
-    private function process(array $command): int
+    /** @return list<array<string, mixed>> */
+    private function inventory(): array
     {
-        $process = new Process($command, $this->project->root, null, null, null);
+        $result = [];
+        foreach ($this->project->sources() as $source) {
+            $catalog = new Catalog($this->project, $source);
+            $result[] = [...$source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $catalog->owners, 'writers' => $catalog->writers];
+        }
+
+        return $result;
+    }
+
+    private function cacheCheck(): int
+    {
+        $prefix = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
+        $environment = ['APP_ROUTES_CACHE' => $prefix.'-routes.php', 'APP_CONFIG_CACHE' => $prefix.'-config.php'];
+        $platform = is_file($this->project->root.'/app/Platform/FeatureCatalog.php');
+        if ($platform && is_file($this->project->root.'/bootstrap/cache/platform.php')) {
+            throw new RuntimeException('Existing platform cache detected. Clear it explicitly before cache verification.');
+        }
+        $result = 0;
+        try {
+            if ($platform) {
+                $result = $this->artisan(['platform:cache'], $environment);
+            }
+            $result = max($result, $this->artisan(['route:cache'], $environment), $this->artisan(['config:cache'], $environment));
+        } finally {
+            if ($platform) {
+                $result = max($result, $this->artisan(['platform:clear'], $environment));
+            }
+            foreach ($environment as $file) {
+                if (is_file($file) && ! unlink($file)) {
+                    $result = max($result, 1);
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string> $environment
+     */
+    private function artisan(array $args, array $environment): int
+    {
+        if (! is_file($this->project->root.'/artisan')) {
+            throw new RuntimeException('This verification command requires a Laravel application.');
+        }
+
+        return $this->process([PHP_BINARY, 'artisan', ...$args], $environment);
+    }
+
+    /**
+     * @param list<string> $command
+     * @param array<string, string> $environment
+     */
+    private function process(array $command, array $environment = []): int
+    {
+        $process = new Process($command, $this->project->root, $environment, null, null);
 
         return $process->run(static function (string $type, string $buffer): void {
             fwrite($type === Process::ERR ? STDERR : STDOUT, $buffer);
