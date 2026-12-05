@@ -758,7 +758,6 @@ it('keeps cache exclusions stable and does not mistake a PHPStan extension stub 
     });
 });
 
-
 it('rejects focused and platform-conditional Pest tests', function (): void {
     duneFixture(duneApp([
         'tests/FocusedTest.php' => '<?php declare(strict_types=1); it("focused", function (): void {})->only(); it("conditional", function (): void {})->skipOnCI(); it("platform", function (): void {})->onlyOnLinux();',

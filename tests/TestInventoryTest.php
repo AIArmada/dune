@@ -25,7 +25,6 @@ it('detects undiscovered monorepo tests and resolves Pest evaluated classes with
     });
 });
 
-
 it('rejects default suite and group filters while allowing ordinary test suite definitions', function (): void {
     duneFixture(duneApp([
         'phpunit.xml.dist' => '<phpunit defaultTestSuite="Unit"><groups><exclude><group>slow</group></exclude></groups></phpunit>',
