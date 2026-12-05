@@ -206,6 +206,8 @@ XML
 
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
+grep -F 'image: postgres:19' .github/workflows/dune.yml
+grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 vendor/bin/dune format
 vendor/bin/dune refactor
 vendor/bin/dune format

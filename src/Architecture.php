@@ -9,6 +9,9 @@ use Carbon\Carbon;
 use DateTime;
 use DateTimeInterface;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Container\Container as ContainerContract;
+use Illuminate\Contracts\Foundation\Application as ApplicationContract;
+use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\File;
@@ -20,6 +23,7 @@ use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
+use Psr\Container\ContainerInterface;
 use RuntimeException;
 use SplObjectStorage;
 use stdClass;
@@ -207,6 +211,9 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
+            if ($action && in_array($target, [Container::class, ContainerContract::class, Application::class, ApplicationContract::class, ContainerInterface::class], true)) {
+                $report('banned-footgun', $line, 'Actions must inject their actual dependencies, not a service container: '.$target);
+            }
             foreach ($sources as $other) {
                 if ($other['namespace'] === $namespace || ! str_starts_with($target, $other['namespace'].'\\')) {
                     continue;

@@ -637,3 +637,31 @@ it('limits Laravel database mapping exclusions to canonical paths and rejects sy
         expect(fn () => $project->developmentDependencyErrors())->toThrow(RuntimeException::class, 'Symlinked JSON document');
     });
 });
+
+it('requires Actions to inject concrete dependencies rather than the Laravel or PSR container', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Contracts\\Container\\Container; final readonly class Issue { public function __construct(private Container $container) {} }',
+        'app/Features/Billing/Actions/Other.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Psr\\Container\\ContainerInterface; final readonly class Other { public function __construct(private ContainerInterface $container) {} }',
+        'app/Features/Billing/Actions/Valid.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Api\\InvoiceId; final readonly class Valid { public function __construct(private InvoiceId $id) {} }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Issue.php:1 [banned-footgun]', 'Other.php:1 [banned-footgun]', 'not a service container')
+            ->and($errors)->not->toContain('Valid.php');
+    });
+});
+
+it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $installer = new Installer($project);
+        expect($installer->managedFiles()['.github/workflows/dune.yml'])->not->toContain('postgres:19');
+        file_put_contents($project->root.'/artisan', '<?php declare(strict_types=1);');
+        $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
+        expect($workflow)->toContain('image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19')
+            ->and($workflow)->not->toContain('postgres:18');
+    });
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"require-dev":{"orchestra/testbench":"^11.0"}}',
+    ]), function (Project $project): void {
+        expect(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('image: postgres:19', 'Verify PostgreSQL major version');
+    });
+});

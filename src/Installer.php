@@ -62,6 +62,40 @@ final readonly class Installer
         $binary = $this->binary();
         $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          fetch-depth: 0\n          persist-credentials: false\n      - name: Verify checkout\n        env:\n          EXPECTED_SHA: \${{ github.event.pull_request.head.sha || github.sha }}\n        run: |\n          git checkout --detach \"\$EXPECTED_SHA\"\n          test \"\$(git rev-parse HEAD)\" = \"\$EXPECTED_SHA\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.4'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - run: php ".$binary." ci\n";
 
+        if ($laravel) {
+            $service = <<<'YAML'
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: dune
+      DB_USERNAME: dune
+      DB_PASSWORD: dune-test
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_DB: dune
+          POSTGRES_USER: dune
+          POSTGRES_PASSWORD: dune-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dune -d dune"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+YAML;
+            $verify = <<<'YAML'
+      - name: Verify PostgreSQL major version
+        run: >-
+          php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { fwrite(STDERR, "Expected PostgreSQL 19\n"); exit(1); } echo "PostgreSQL ".$version.PHP_EOL;'
+YAML;
+            $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
+            $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
+        }
+
         return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
     }
 

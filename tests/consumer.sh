@@ -307,6 +307,8 @@ MD
 touch .env
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
+grep -F 'image: postgres:19' .github/workflows/dune.yml
+grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-before.txt
 vendor/bin/dune format
 vendor/bin/dune refactor
