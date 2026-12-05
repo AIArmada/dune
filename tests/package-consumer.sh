@@ -266,6 +266,14 @@ composer ci
 test "$(cat ci-marker)" = done
 
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
+cp phpunit.xml phpunit.xml.saved
+php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</phpunit>", "<groups><exclude><group>omitted</group></exclude></groups></phpunit>", file_get_contents($file)));'
+if vendor/bin/dune tests > group-selection.log 2>&1; then
+    echo "Dune accepted a filtered mandatory test configuration" >&2
+    exit 1
+fi
+grep -F '[test-selection]' group-selection.log
+mv phpunit.xml.saved phpunit.xml
 if DUNE_TEST_PROCESSES=0 vendor/bin/dune tests > invalid-workers.log 2>&1; then
     echo "Dune accepted an invalid worker count" >&2
     exit 1

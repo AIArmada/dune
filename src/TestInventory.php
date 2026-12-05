@@ -5,11 +5,44 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use DOMDocument;
+use DOMElement;
 use RuntimeException;
 
 final readonly class TestInventory
 {
     public function __construct(private Project $project) {}
+
+    /** @return list<string> */
+    public function configurationErrors(): array
+    {
+        foreach (['phpunit.xml', 'phpunit.xml.dist'] as $file) {
+            $path = $this->project->root.'/'.$file;
+            if ($this->project->hasSymlink($file)) {
+                throw new RuntimeException('Symlinked PHPUnit configuration: '.$file);
+            }
+            if (! is_file($path)) {
+                continue;
+            }
+            $document = new DOMDocument;
+            if (! $document->load($path, LIBXML_NONET) || $document->documentElement?->localName !== 'phpunit' || $document->doctype !== null) {
+                throw new RuntimeException('Invalid PHPUnit configuration: '.$file);
+            }
+            $errors = [];
+            $root = $document->documentElement;
+            if ($root->getAttribute('defaultTestSuite') !== '') {
+                $errors[] = $file.': [test-selection] Do not restrict the mandatory run with defaultTestSuite.';
+            }
+            foreach ($root->childNodes as $child) {
+                if ($child instanceof DOMElement && $child->localName === 'groups' && $child->getElementsByTagName('group')->length > 0) {
+                    $errors[] = $file.': [test-selection] Do not filter the mandatory run using PHPUnit groups.';
+                }
+            }
+
+            return $errors;
+        }
+
+        return [];
+    }
 
     /**
      * @param  array<string, mixed>  $pestFiles

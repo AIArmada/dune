@@ -83,3 +83,5 @@ Package factory/seeder namespace mappings under canonical `database/factories` a
 Managed Composer test and CI entrypoints disable Composer's process timeout before the mandatory Dune checks, avoiding premature termination of long monorepo suites. Other Composer commands retain their configured timeout; configure a bounded job-level timeout in CI if required.
 
 Bootstrap cache exclusions do not depend on generated cache directory existence. For Laravel, Dune loads Larastan explicitly unless the PHPStan extension-installer metadata actually registers it; an empty stub or unrelated installed extension does not disable analysis.
+
+The mandatory test gate rejects PHPUnit group filters and default suite selection; source checks reject Pest focus and conditional skip methods. Group labels remain valid for developer-run targeted checks. File discovery is not a general proof of all test cases executing under arbitrary custom plugins.

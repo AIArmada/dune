@@ -340,8 +340,8 @@ final readonly class Architecture
         }
         if (preg_match('~(^|/)tests/~', $file)) {
             foreach ($finder->find($ast, static fn (Node $node): bool => $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\FuncCall) as $call) {
-                if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && in_array(strtolower($call->name->toString()), ['skip', 'skipif', 'skipunless', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
-                    $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete: '.$call->name->toString().'().');
+                if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && in_array(strtolower($call->name->toString()), ['skip', 'skipif', 'skipunless', 'todo', 'marktestskipped', 'marktestincomplete', 'only', 'skiponphp', 'skiponwindows', 'skiponmac', 'skiponlinux', 'skiponci', 'skiplocally', 'onlyonwindows', 'onlyonmac', 'onlyonlinux'], true)) {
+                    $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped, incomplete or selectively focused: '.$call->name->toString().'().');
                 }
             }
         }

@@ -24,3 +24,18 @@ it('detects undiscovered monorepo tests and resolves Pest evaluated classes with
             ->and($inventory->missing($wrap($package), $map))->toBe(['tests/RootTest.php']);
     });
 });
+
+
+it('rejects default suite and group filters while allowing ordinary test suite definitions', function (): void {
+    duneFixture(duneApp([
+        'phpunit.xml.dist' => '<phpunit defaultTestSuite="Unit"><groups><exclude><group>slow</group></exclude></groups></phpunit>',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        expect($inventory->configurationErrors())->toHaveCount(2)
+            ->and(implode("\n", $inventory->configurationErrors()))->toContain('defaultTestSuite', 'PHPUnit groups');
+        file_put_contents($project->root.'/phpunit.xml', '<phpunit><testsuites><testsuite name="Unit"><directory>tests</directory></testsuite></testsuites></phpunit>');
+        expect($inventory->configurationErrors())->toBe([]);
+        file_put_contents($project->root.'/phpunit.xml', '<phpunit><groups><include><group>fast</group></include></groups></phpunit>');
+        expect($inventory->configurationErrors())->toHaveCount(1);
+    });
+});

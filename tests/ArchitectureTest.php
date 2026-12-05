@@ -757,3 +757,15 @@ it('keeps cache exclusions stable and does not mistake a PHPStan extension stub 
         expect($installer->managedFiles()['.dune/phpstan.neon'])->not->toContain('../vendor/larastan/larastan/extension.neon');
     });
 });
+
+
+it('rejects focused and platform-conditional Pest tests', function (): void {
+    duneFixture(duneApp([
+        'tests/FocusedTest.php' => '<?php declare(strict_types=1); it("focused", function (): void {})->only(); it("conditional", function (): void {})->skipOnCI(); it("platform", function (): void {})->onlyOnLinux();',
+        'tests/GroupedTest.php' => '<?php declare(strict_types=1); it("grouped", function (): void {})->group("unit");',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('only()', 'skipOnCI()', 'onlyOnLinux()')
+            ->and($errors)->not->toContain('GroupedTest.php');
+    });
+});
