@@ -20,7 +20,7 @@ final class RouteGroupCheck
      * @param  array<Node>  $ast
      * @return list<int>
      */
-    public static function violations(array $ast): array
+    public static function violations(array $ast, bool $insideRoutes = true): array
     {
         $ast = new NodeTraverser(new ParentConnectingVisitor)->traverse($ast);
         $finder = new NodeFinder;
@@ -33,16 +33,24 @@ final class RouteGroupCheck
             $flags = 0;
             $parent = $call->getAttribute('parent');
             while ($parent instanceof Node) {
+                if ($parent instanceof Node\Stmt\ClassMethod || $parent instanceof Node\Stmt\Function_) {
+                    break;
+                }
                 if ($parent instanceof Node\Expr\Closure || $parent instanceof Node\Expr\ArrowFunction) {
                     $arg = $parent->getAttribute('parent');
                     $group = $arg instanceof Node\Arg ? $arg->getAttribute('parent') : null;
                     if (($group instanceof Node\Expr\StaticCall || $group instanceof Node\Expr\MethodCall) && $group->name instanceof Node\Identifier && strtolower($group->name->toString()) === 'group') {
                         $flags |= self::groupFlags($group);
+                        if (self::chain($group) === null) {
+                            break;
+                        }
+                    } else {
+                        break;
                     }
                 }
                 $parent = $parent->getAttribute('parent');
             }
-            if ($flags !== 7) {
+            if (! $insideRoutes || $flags !== 7) {
                 $lines[] = $call->getStartLine();
             }
         }
@@ -60,7 +68,7 @@ final class RouteGroupCheck
             }
             $methods[] = strtolower($call->name->toString());
             if ($call instanceof Node\Expr\StaticCall) {
-                return $call->class instanceof Node\Name && $call->class->toString() === Route::class ? $methods : null;
+                return $call->class instanceof Node\Name && in_array(strtolower($call->class->toString()), [strtolower(Route::class), 'route'], true) ? $methods : null;
             }
             if (! $call->var instanceof Node\Expr\StaticCall && ! $call->var instanceof Node\Expr\MethodCall) {
                 return null;

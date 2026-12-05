@@ -468,3 +468,25 @@ it('fails closed on unknown durable resource dispatch and direct PDO execution w
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
+
+it('requires feature HTTP route registration in Routes and rejects deferred ungrouped registrations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { parent::boot(); Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
+        'app/Features/Billing/Routes/admin.php' => '<?php declare(strict_types=1); \\Route::get("/admin", fn () => "bad");',
+        'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { register_later(function (): void { Route::get("/later", fn () => "bad"); }); });',
+        'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); \\Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { \\Route::get("/", fn () => "ok"); });',
+    ]), function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        expect($errors)->toHaveCount(3)
+            ->and(implode("\n", $errors))->toContain('FeatureServiceProvider.php:1 [route-group]', 'admin.php:1 [route-group]', 'web.php:1 [route-group]');
+    });
+});
+
+it('rejects conditional parent boot and disabled application model mass assignment', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { if (false) { parent::boot(); } } }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; protected $guarded = []; }',
+    ]), function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('begin with parent::boot()', 'mass-assignment protection');
+    });
+});

@@ -107,9 +107,10 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        if ($feature !== null && preg_match('~^Features/[^/]+/Routes/(web|api)\.php$~D', $relative)) {
-            foreach (RouteGroupCheck::violations($ast) as $line) {
-                $report('route-group', $line, 'Place the HTTP route inside explicit Route middleware, prefix and name groups.');
+        if ($feature !== null) {
+            $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
+            foreach (RouteGroupCheck::violations($ast, $insideRoutes) as $line) {
+                $report('route-group', $line, $insideRoutes ? 'Place the HTTP route inside explicit Route middleware, prefix and name groups.' : 'Register feature HTTP routes in the owning feature Routes directory.');
             }
         }
         $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
@@ -138,9 +139,10 @@ final readonly class Architecture
                         }
                         $boot = $class->getMethod('boot');
                         if ($source['application'] && $boot !== null) {
-                            $parentBoot = $finder->findFirst($boot->stmts ?? [], static fn (Node $node): bool => $node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && strtolower($node->class->toString()) === 'parent' && $node->name instanceof Node\Identifier && strtolower($node->name->toString()) === 'boot');
-                            if ($parentBoot === null) {
-                                $report('manifest', $boot->getStartLine(), 'Overridden feature boot must call parent::boot().');
+                            $first = $boot->stmts[0] ?? null;
+                            $call = $first instanceof Node\Stmt\Expression ? $first->expr : null;
+                            if (! $call instanceof Node\Expr\StaticCall || ! $call->class instanceof Node\Name || strtolower($call->class->toString()) !== 'parent' || ! $call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== 'boot') {
+                                $report('manifest', $boot->getStartLine(), 'Overridden feature boot must begin with parent::boot().');
                             }
                         }
                     }
@@ -157,6 +159,9 @@ final readonly class Architecture
                         foreach ($property->props as $prop) {
                             if ($prop->name->toString() === 'table' && $property->isProtected() && $prop->default instanceof Node\Scalar\String_) {
                                 $table = $prop->default->value;
+                            }
+                            if ($source !== null && $source['application'] && $prop->name->toString() === 'guarded' && $prop->default instanceof Node\Expr\Array_ && $prop->default->items === []) {
+                                $report('banned-footgun', $prop->getStartLine(), 'Do not disable application model mass-assignment protection with an empty guarded array.');
                             }
                         }
                     }

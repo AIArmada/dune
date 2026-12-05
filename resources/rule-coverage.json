@@ -19,7 +19,7 @@
       "evidence": [
         "ArchitectureTest"
       ],
-      "limitation": "Manifest entries must resolve to concrete declared PHP classes. Real provider discovery is verified separately."
+      "limitation": "Manifest entries must resolve to concrete declared PHP classes. Real provider discovery is verified separately. An overridden application feature boot must start with an unconditional parent::boot() call."
     },
     {
       "id": "feature-isolation",
@@ -112,7 +112,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "HTTP Route facade static and fluent closure groups; dynamic router expressions are not analyzed."
+      "limitation": "Known Route facade calls (including Laravel's global alias) must reside in the owning feature Routes directory and have explicit group context. Nested non-group closures cannot inherit group flags. Dynamic router expressions and Artisan console registrations are not HTTP route groups."
     },
     {
       "id": "extensions",
@@ -230,7 +230,7 @@
         "ArchitectureTest",
         "consumer.sh"
       ],
-      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations."
+      "limitation": "Known function calls, literal callable strings and container facade/static service location in actions are checked; computed indirect calls remain limitations. Empty guarded arrays on application feature models are rejected."
     },
     {
       "id": "comments",
