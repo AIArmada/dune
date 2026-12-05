@@ -68,6 +68,7 @@ final readonly class Project
         $sources = [];
         $entries = [];
         $databaseMappings = [];
+        $testMappings = [];
         foreach ($manifests as $file) {
             $manifest = $this->manifest($file);
             $prefix = $file === 'composer.json' ? '' : dirname($file).'/';
@@ -112,7 +113,9 @@ final readonly class Project
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
                     if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $relative)) {
-                        throw new RuntimeException('Move test namespace '.$namespace.' to autoload-dev: '.$file);
+                        $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
+
+                        continue;
                     }
                     if (preg_match('~^(.+)\\\\Database\\\\(Factories|Seeders)\\\\$~D', $namespace, $databaseMatch) === 1) {
                         $directory = 'database/'.strtolower($databaseMatch[2]);
@@ -136,6 +139,11 @@ final readonly class Project
                     }
                 }
             }
+        }
+        if ($testMappings !== []) {
+            sort($testMappings);
+
+            throw new RuntimeException(implode(PHP_EOL, $testMappings));
         }
         if ($sources === []) {
             throw new RuntimeException('No PSR-4 production source directories found.');

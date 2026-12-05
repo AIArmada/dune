@@ -719,7 +719,7 @@ it('requires test namespaces to be development autoload mappings', function (): 
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Example\\\\Tests\\\\":"tests/src/","Tests\\\\":"tests/"}}}',
         'tests/src/ExampleTest.php' => '<?php declare(strict_types=1);',
     ]), function (Project $project): void {
-        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'to autoload-dev');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, "Move test namespace Example\\Tests\\ to autoload-dev: composer.json (tests/src).\nMove test namespace Tests\\ to autoload-dev: composer.json (tests).");
         $manifest = $project->manifest();
         $manifest['autoload-dev']['psr-4'] = ['Example\\Tests\\' => 'tests/src/', 'Tests\\' => 'tests/'];
         $manifest['autoload']['psr-4'] = ['App\\' => 'app/'];
@@ -812,5 +812,20 @@ it('resolves the most specific package namespace and keeps concrete adapters beh
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function __construct(private \\Example\\Ledger\\Contracts\\Gateway $gateway) {} }');
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->not->toContain('Actions/Issue.php');
+    });
+});
+
+it('preserves project-owned architecture scripts without generating an unnamespaced alias', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"arch:check":["@arch:boundaries","@arch:writes"],"arch:boundaries":"@php tools/architecture-check.php","arch:writes":"phpstan analyse -c tools/architecture-phpstan.neon","test":["pest","@arch:check"]}}',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        $scripts = $project->manifest()['scripts'];
+        expect($scripts['arch:check'])->toBe(['@arch:boundaries', '@arch:writes'])
+            ->and($scripts['arch:boundaries'])->toBe('@php tools/architecture-check.php')
+            ->and($scripts['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@arch:check'])
+            ->and($installer->managedScripts())->not->toHaveKey('arch:check')
+            ->and($installer->drift())->toBe([]);
     });
 });

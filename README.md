@@ -28,11 +28,11 @@ The VCS branch is the unpublished development version. Review and commit the man
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify route identity across conversions |
 | `cache:check` | Verify isolated cached and uncached route identity |
 
-Equivalent `composer dune:<command>` aliases and `composer arch:check` are installed. Run cache verification only in development or CI, with required services available and no existing platform cache.
+Equivalent `composer dune:<command>` aliases are installed; project-owned aliases such as `arch:check` remain untouched. Run cache verification only in development or CI, with required services available and no existing platform cache.
 
 ## Consumer configuration
 
-- Root PSR-4 and local `packages/*/composer.json` roots must be unambiguous. Move test-directory mappings to `autoload-dev`. Canonical database factories and seeders are scanned as auxiliary files. Production helper/classmap entries must live in scanned source roots.
+- Root PSR-4 and local `packages/*/composer.json` roots must be unambiguous. Move test-directory mappings to `autoload-dev`; Dune reports all misplaced PSR-4 test mappings together. Canonical database factories and seeders are scanned as auxiliary files. Production helper/classmap entries must live in scanned source roots.
 - Generated Laravel and Testbench CI uses PostgreSQL 19 with disposable local credentials, the actual server-version assertion, and a database named by the active PHPUnit configuration's consistent safe `DB_DATABASE` declaration (default `dune`). Explicit non-PostgreSQL drivers, nonempty DB_URL and forced host, port or credential overrides incompatible with the disposable service are rejected. Unforced credential defaults may remain for local development. Laravel CI generates an ephemeral application key; supply other required services and project-specific configuration separately.
 - Pest discovery requires every conventional `*Test.php` in root/package tests directories to be selected. PHPUnit default-suite/group restrictions and recognizable Pest focus/skip declarations are rejected. Serial execution is default; opt into 1–32 workers with `DUNE_TEST_PROCESSES=4 composer test`. Isolate worker database and other state before enabling parallel execution. Composer's process timeout is disabled only for managed test/CI entrypoints.
 - Bootstrap cache files are excluded from source checks, Pint and Rector. Larastan is included explicitly unless actually registered by the PHPStan extension installer.
