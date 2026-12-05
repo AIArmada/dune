@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+package="$(cd "$(dirname "$0")/.." && pwd)"
+consumer="$(mktemp -d)"
+trap 'rm -rf "$consumer"' EXIT
+cd "$consumer"
+
+mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config
+
+cat > composer.json <<'JSON'
+{
+    "name": "dune/consumer",
+    "require": {"php": "^8.4", "laravel/framework": "^13.0"},
+    "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*"},
+    "autoload": {"psr-4": {"App\\": "app/"}},
+    "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
+    "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
+    "scripts": {
+        "post-autoload-dump": ["@php artisan package:discover --ansi"],
+        "test": "pest"
+    }
+}
+JSON
+composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
+
+cat > artisan <<'PHP'
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+require __DIR__.'/vendor/autoload.php';
+$app = require __DIR__.'/bootstrap/app.php';
+exit($app->handleCommand(new Symfony\Component\Console\Input\ArgvInput));
+PHP
+cat > bootstrap/app.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Foundation\Application;
+return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->create();
+PHP
+cat > bootstrap/providers.php <<'PHP'
+<?php
+declare(strict_types=1);
+return [App\Features\Greeting\FeatureServiceProvider::class];
+PHP
+printf '<?php\n\ndeclare(strict_types=1);\n' > routes/web.php
+cat > app/Platform/FeatureModule.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Platform;
+use Illuminate\Support\ServiceProvider;
+use ReflectionClass;
+abstract class FeatureModule extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $this->loadRoutesFrom(dirname((string) new ReflectionClass($this)->getFileName()).'/Routes/web.php');
+    }
+}
+PHP
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{}}' > app/Features/Greeting/feature.json
+cat > app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting;
+use App\Platform\FeatureModule;
+final class FeatureServiceProvider extends FeatureModule {}
+PHP
+cat > app/Features/Greeting/Api/Message.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Api;
+final readonly class Message
+{
+    public function __construct(public string $text) {}
+}
+PHP
+cat > app/Features/Greeting/Actions/Greet.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Api\Message;
+final readonly class Greet
+{
+    public function handle(): Message
+    {
+        return new Message('Hello Dune');
+    }
+}
+PHP
+cat > app/Features/Greeting/EntryPoints/Http/GreetController.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\EntryPoints\Http;
+use App\Features\Greeting\Actions\Greet;
+use Illuminate\Http\JsonResponse;
+final readonly class GreetController
+{
+    public function __invoke(Greet $greet): JsonResponse
+    {
+        return response()->json(['message' => $greet->handle()->text]);
+    }
+}
+PHP
+cat > app/Features/Greeting/Routes/web.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Features\Greeting\EntryPoints\Http\GreetController;
+use Illuminate\Support\Facades\Route;
+Route::middleware([])->prefix('greeting')->name('greeting.')->group(function (): void {
+    Route::get('/', GreetController::class)->name('show');
+});
+PHP
+cat > tests/TestCase.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Tests;
+use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+abstract class TestCase extends BaseTestCase {}
+PHP
+cat > tests/GreetingTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+uses(Tests\TestCase::class);
+it('boots a real Laravel feature through its public route', function (): void {
+    $this->getJson('/greeting')->assertOk()->assertExactJson(['message' => 'Hello Dune']);
+});
+PHP
+cat > phpunit.xml <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="vendor/autoload.php" colors="true">
+    <testsuites><testsuite name="Consumer"><directory>tests</directory></testsuite></testsuites>
+</phpunit>
+XML
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+composer install --no-interaction --prefer-dist
+vendor/bin/dune install
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+composer test
+
+vendor/bin/dune routes:snapshot > before.json
+vendor/bin/dune cache:check
+vendor/bin/dune routes:snapshot > after.json
+vendor/bin/dune routes:compare before.json after.json
+
+printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
+php artisan boost:install --guidelines --skills --no-interaction
+grep -F 'vendor/bin/dune rules' AGENTS.md
+test -f .agents/skills/dune-development/SKILL.md
+
+cat > app/Features/Greeting/Actions/Bad.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+final readonly class Bad
+{
+    public function run(): void
+    {
+        sleep(1);
+    }
+}
+PHP
+if vendor/bin/dune architecture > violation.log 2>&1; then
+    echo "Dune accepted a deliberate consumer architecture violation" >&2
+    exit 1
+fi
+grep -F '[banned-footgun]' violation.log
+rm app/Features/Greeting/Actions/Bad.php
+printf '\n# unauthorized change\n' >> .dune/phpstan.neon
+if vendor/bin/dune doctor > drift.log 2>&1; then
+    echo "Dune accepted modified mandatory analysis configuration" >&2
+    exit 1
+fi
+grep -F '.dune/phpstan.neon' drift.log

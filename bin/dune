@@ -5,10 +5,11 @@ declare(strict_types=1);
 
 require $_composer_autoload_path ?? dirname(__DIR__).'/vendor/autoload.php';
 
+use AIArmada\Dune\Drivers\ProcessRunner;
 use AIArmada\Dune\Runner;
 
 try {
-    exit((new Runner(getcwd() ?: throw new RuntimeException('Cannot determine working directory.')))->run(array_slice($argv, 1)));
+    exit((new Runner(getcwd() ?: throw new RuntimeException('Cannot determine working directory.'), new ProcessRunner))->run(array_slice($argv, 1)));
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);
     exit(2);

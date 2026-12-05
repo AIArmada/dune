@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use AIArmada\Dune\Contracts\ProcessExecutor;
 use RuntimeException;
-use Symfony\Component\Process\Process;
 
 final readonly class Runner
 {
@@ -13,7 +13,7 @@ final readonly class Runner
 
     private Installer $installer;
 
-    public function __construct(string $root)
+    public function __construct(string $root, private ProcessExecutor $executor)
     {
         $this->project = new Project($root);
         $this->installer = new Installer($this->project);
@@ -161,11 +161,7 @@ final readonly class Runner
      */
     private function process(array $command, array $environment = []): int
     {
-        $process = new Process($command, $this->project->root, $environment, null, null);
-
-        return $process->run(static function (string $type, string $buffer): void {
-            fwrite($type === Process::ERR ? STDERR : STDOUT, $buffer);
-        });
+        return $this->executor->execute($command, $this->project->root, $environment);
     }
 
     /** @param list<string> $errors */

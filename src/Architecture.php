@@ -201,7 +201,7 @@ final readonly class Architecture
             if ($source === null && preg_match('~^(routes|bootstrap|config)/~', $file) && preg_match('/^App\\\\Features\\\\[^\\\\]+\\\\(.+)$/D', $target, $match) && ! str_starts_with($match[1], 'Api\\') && ! (in_array($file, ['bootstrap/providers.php', 'config/app.php'], true) && $match[1] === 'FeatureServiceProvider')) {
                 $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
             }
-            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && (str_starts_with($target, 'GuzzleHttp\\') || str_starts_with($target, 'Stripe\\') || str_starts_with($target, 'Symfony\\Component\\Process\\')) && ($this->project->manifest()['name'] ?? null) !== 'aiarmada/dune') {
+            if ($source !== null && ($feature !== null || ! $source['application']) && ! preg_match('~^(Host|Drivers)/~', $relative) && (str_starts_with($target, 'GuzzleHttp\\') || str_starts_with($target, 'Stripe\\') || str_starts_with($target, 'Symfony\\Component\\Process\\'))) {
                 $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
             }
             if ($public && str_starts_with($target, 'Illuminate\\')) {
@@ -247,7 +247,7 @@ final readonly class Architecture
         if (preg_match('~(^|/)tests/~', $file)) {
             foreach ($finder->find($ast, static fn (Node $node): bool => $node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\FuncCall) as $call) {
                 if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall || $call instanceof Node\Expr\StaticCall || $call instanceof Node\Expr\FuncCall) && ($call->name instanceof Node\Identifier || $call->name instanceof Node\Name) && in_array(strtolower($call->name->toString()), ['skip', 'skipif', 'skipunless', 'todo', 'marktestskipped', 'marktestincomplete'], true)) {
-                    $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete.');
+                    $report('no-suppression', $call->getStartLine(), 'Tests must not be skipped or incomplete: '.$call->name->toString().'().');
                 }
             }
         }

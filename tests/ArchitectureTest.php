@@ -135,6 +135,10 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
         $invalid = $run('app/Features/Billing/Queries/Bad.php');
         expect($invalid->isSuccessful())->toBeFalse()
             ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from($table)->insert(["id" => 1]); } }');
+        $unresolved = $run('app/Features/Billing/Actions/Issue.php');
+        expect($unresolved->isSuccessful())->toBeFalse()
+            ->and($unresolved->getOutput())->toContain('architecture.writeOwner', 'unresolved resource');
     });
 });
 
