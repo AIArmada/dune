@@ -182,7 +182,13 @@ final readonly class Architecture
                         }
                     }
                     if ($source !== null && ! $source['application']) {
-                        if ($table === null && $class->getMethod('getTable') === null) {
+                        $getter = $class->getMethod('getTable');
+                        if ($feature !== null && $getter !== null) {
+                            $resources = ConfiguredTable::resources($getter);
+                            if ($resources === [] || $class->getMethod('setTable') !== null || array_any($resources, static fn (string $resource): bool => ($catalog->owners[$resource] ?? null) !== $feature)) {
+                                $report('model-table', $class->getStartLine(), 'Configurable feature models must return only declared owned table names from a fail-closed config match.');
+                            }
+                        } elseif ($table === null && $getter === null) {
                             $report('model-table', $class->getStartLine(), 'Package models must declare a literal protected table or override getTable() using package configuration.');
                         } elseif ($table !== null && $feature !== null && ($catalog->owners['table:'.$table] ?? null) !== $feature) {
                             $report('model-table', $class->getStartLine(), 'Register the literal table with the owning feature.');

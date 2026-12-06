@@ -37,7 +37,7 @@ final class OwnershipRule implements Rule
 
     private readonly string $projectRoot;
 
-    /** @var array<string, string|null> */
+    /** @var array<string, list<string>> */
     private array $tables = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
@@ -167,27 +167,27 @@ final class OwnershipRule implements Rule
         }
         $resource = $this->resource($node, $database, $scope);
         $ambiguous = $resource === '';
-        $resource = $ambiguous ? null : $resource;
-        if ($database && ! $ambiguous && $resource === null) {
+        $resources = $ambiguous || $resource === null ? [] : [$resource];
+        if ($database && ! $ambiguous && $resources === []) {
             $models = $type->getObjectClassNames();
             array_push($models, ...$type->getTemplateType(EloquentBuilder::class, 'TModel')->getObjectClassNames());
             array_push($models, ...$type->getTemplateType(Relation::class, 'TRelatedModel')->getObjectClassNames());
             $targets = [];
             foreach (array_unique($models) as $model) {
                 if ($this->isA(new ObjectType($model), [Model::class])) {
-                    $targets[] = $this->modelTable($model);
+                    $targets[] = $this->modelTables($model);
                 }
             }
             $targets = array_unique($targets, SORT_REGULAR);
             if (count($targets) === 1) {
-                $resource = reset($targets);
+                $resources = reset($targets);
             }
         }
         if ($store && in_array($method, ['eval', 'evalsha', 'command', 'pipeline', 'transaction'], true)) {
-            $resource = null;
+            $resources = [];
         }
         if ($database && in_array($method, ['attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'touchowners', 'push', 'pushquietly', 'settable', 'statement', 'unprepared', 'affectingstatement'], true)) {
-            $resource = null;
+            $resources = [];
         }
         $class = $scope->getClassReflection()?->getName() ?? '';
         foreach ($this->catalogs->catalogs as $catalog) {
@@ -197,19 +197,22 @@ final class OwnershipRule implements Rule
             }
             $local = substr($relative, strlen($path));
             $feature = $catalog->feature($local);
-            $owner = $resource === null ? null : ($this->catalogs->owners[$resource] ?? null);
-            if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+            foreach ($resources as $resource) {
+                $owner = $this->catalogs->owners[$resource] ?? null;
+                if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+                }
             }
             if (! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
-            if ($resource !== null && in_array($resource, $declared, true)) {
+            $unowned = array_values(array_diff($resources, $declared));
+            if ($resources !== [] && $unowned === []) {
                 return [];
             }
 
-            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
         if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
@@ -302,43 +305,55 @@ final class OwnershipRule implements Rule
         return $target;
     }
 
-    private function modelTable(string $model): ?string
+    /** @return list<string> */
+    private function modelTables(string $model): array
     {
         if (array_key_exists($model, $this->tables)) {
             return $this->tables[$model];
         }
-        $this->tables[$model] = null;
+        $this->tables[$model] = [];
         if (! $this->reflectionProvider->hasClass($model)) {
-            return null;
+            return [];
         }
         $reflection = $this->reflectionProvider->getClass($model);
-        foreach (['getTable', 'setTable'] as $method) {
-            if (! $reflection->hasNativeMethod($method) || $reflection->getNativeMethod($method)->getDeclaringClass()->getName() !== Model::class) {
-                return null;
-            }
+        if (! $reflection->hasNativeMethod('getTable') || ! $reflection->hasNativeMethod('setTable') || $reflection->getNativeMethod('setTable')->getDeclaringClass()->getName() !== Model::class) {
+            return [];
         }
+        $getterOwner = $reflection->getNativeMethod('getTable')->getDeclaringClass()->getName();
         $file = $reflection->getFileName();
         if ($file === null || ! is_file($file)) {
-            return null;
+            return [];
         }
         $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
         $short = substr($model, (int) strrpos($model, '\\') + 1);
         foreach ((new NodeFinder)->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
-            if ($class->name?->toString() !== $short) {
+            if ($class->name?->toString() !== $short || $class->getMethod('setTable') !== null) {
                 continue;
             }
-            if ($class->getMethod('getTable') !== null || $class->getMethod('setTable') !== null) {
-                return null;
+            $getter = $class->getMethod('getTable');
+            if ($getter !== null && $getterOwner === $model) {
+                foreach ($this->catalogs->catalogs as $catalog) {
+                    if ($catalog->source['application'] || ! str_starts_with($model, $catalog->source['namespace'].'\\')) {
+                        continue;
+                    }
+
+                    return $this->tables[$model] = ConfiguredTable::resources($getter);
+                }
+
+                return [];
+            }
+            if ($getter !== null || $getterOwner !== Model::class) {
+                return [];
             }
             foreach ($class->getProperties() as $property) {
                 foreach ($property->props as $prop) {
                     if ($property->isProtected() && $prop->name->toString() === 'table' && $prop->default instanceof Node\Scalar\String_) {
-                        return $this->tables[$model] = 'table:'.$prop->default->value;
+                        return $this->tables[$model] = ['table:'.$prop->default->value];
                     }
                 }
             }
         }
 
-        return null;
+        return [];
     }
 }

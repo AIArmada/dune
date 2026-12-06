@@ -1116,3 +1116,21 @@ it('previews and generates canonical runtime files without overwriting consumer 
             ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
     });
 });
+
+it('requires finite manifest-owned configurable table targets in modular packages', function (): void {
+    $files = [
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Write {}',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
+    ];
+    duneFixture($files, function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        $file = $project->root.'/src/Features/Ledger/Models/Entry.php';
+        file_put_contents($file, str_replace('"custom_entries" => "custom_entries"', '"custom_entries" => "foreign_entries"', (string) file_get_contents($file)));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return config("ledger.table", "entries"); } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+    });
+});
