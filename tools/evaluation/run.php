@@ -11,7 +11,12 @@ require __DIR__.'/integrity.php';
 
 function jsonRead(string $file): array
 {
-    return json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    $value = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    if (! is_array($value)) {
+        throw new RuntimeException('Expected JSON array or object in '.$file);
+    }
+
+    return $value;
 }
 
 function writeFile(string $file, string $contents): void

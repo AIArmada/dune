@@ -224,6 +224,23 @@ final readonly class Project
         return array_values(array_unique($paths));
     }
 
+    /** @return list<string> */
+    public function qualityPaths(): array
+    {
+        $paths = $this->paths();
+        if (($this->manifest()['name'] ?? null) === 'aiarmada/dune') {
+            $path = 'tools/evaluation';
+            if ($this->hasSymlink($path)) {
+                throw new RuntimeException('Symlinked evaluation directory: '.$path);
+            }
+            if (is_dir($this->root.'/'.$path)) {
+                $paths[] = $path;
+            }
+        }
+
+        return $paths;
+    }
+
     public function hasSymlink(string $path): bool
     {
         $current = $this->root;

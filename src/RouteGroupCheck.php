@@ -58,17 +58,17 @@ final class RouteGroupCheck
         return array_values(array_unique($lines));
     }
 
-    /** @return list<string>|null */
+    /** @return list<Node\Expr\StaticCall|Node\Expr\MethodCall>|null */
     private static function chain(Node\Expr\StaticCall|Node\Expr\MethodCall $call): ?array
     {
-        $methods = [];
+        $calls = [];
         while (true) {
             if (! $call->name instanceof Node\Identifier) {
                 return null;
             }
-            $methods[] = strtolower($call->name->toString());
+            $calls[] = $call;
             if ($call instanceof Node\Expr\StaticCall) {
-                return $call->class instanceof Node\Name && in_array(strtolower($call->class->toString()), [strtolower(Route::class), 'route'], true) ? $methods : null;
+                return $call->class instanceof Node\Name && in_array(strtolower($call->class->toString()), [strtolower(Route::class), 'route'], true) ? $calls : null;
             }
             if (! $call->var instanceof Node\Expr\StaticCall && ! $call->var instanceof Node\Expr\MethodCall) {
                 return null;
@@ -79,13 +79,21 @@ final class RouteGroupCheck
 
     private static function groupFlags(Node\Expr\StaticCall|Node\Expr\MethodCall $group): int
     {
-        $methods = self::chain($group);
-        if ($methods === null) {
+        $calls = self::chain($group);
+        if ($calls === null) {
             return 0;
         }
         $flags = 0;
-        foreach ($methods as $method) {
-            $flags |= self::GROUP_KEYS[$method] ?? 0;
+        foreach ($calls as $call) {
+            if (! $call->name instanceof Node\Identifier) {
+                continue;
+            }
+            $method = strtolower($call->name->toString());
+            $flag = self::GROUP_KEYS[$method] ?? 0;
+            if ($flag !== 0) {
+                $arg = $call->args[0] ?? null;
+                $flags |= $arg instanceof Node\Arg && ! $arg->unpack && self::validAttribute($method, $arg->value) ? $flag : 8;
+            }
         }
         if ($group instanceof Node\Expr\StaticCall) {
             foreach ($group->args as $index => $arg) {
@@ -94,12 +102,31 @@ final class RouteGroupCheck
                 }
                 foreach ($arg->value->items as $item) {
                     if ($item->key instanceof Node\Scalar\String_) {
-                        $flags |= self::GROUP_KEYS[$item->key->value] ?? 0;
+                        $key = $item->key->value;
+                        $flag = self::GROUP_KEYS[$key] ?? 0;
+                        if ($flag !== 0) {
+                            $flags |= self::validAttribute($key, $item->value) ? $flag : 8;
+                        }
                     }
                 }
             }
         }
 
         return $flags;
+    }
+
+    private static function validAttribute(string $key, Node\Expr $value): bool
+    {
+        if ($value instanceof Node\Scalar\String_) {
+            return $key === 'prefix' ? trim($value->value, " /\t\r\n") !== '' : trim($value->value) !== '';
+        }
+        if ($value instanceof Node\Expr\Array_) {
+            return $key === 'middleware' && $value->items !== [] && array_all($value->items, static fn (Node\ArrayItem $item): bool => $item->unpack || (! $item->value instanceof Node\Expr\Array_ && self::validAttribute('middleware', $item->value)));
+        }
+        if ($value instanceof Node\Scalar\Int_ || $value instanceof Node\Scalar\Float_) {
+            return false;
+        }
+
+        return ! $value instanceof Node\Expr\ConstFetch || ! in_array(strtolower($value->name->toString()), ['true', 'false', 'null'], true);
     }
 }

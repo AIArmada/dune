@@ -921,3 +921,28 @@ it('rejects noncanonical source aliases and dangling symlink roots instead of si
         expect(fn () => $project->paths())->toThrow(RuntimeException::class, 'Symlinked auxiliary directory');
     });
 });
+
+it('rejects explicitly empty or invalid route group attributes while retaining dynamic values', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/empty.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/invalid.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => null, "prefix" => "/", "as" => false], function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/nested.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::name(" ")->group(function (): void { Route::get("/", fn () => "bad"); }); });',
+        'app/Features/Billing/Routes/dynamic.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(config("billing.middleware"))->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('empty.php:1 [route-group]', 'invalid.php:1 [route-group]', 'nested.php:1 [route-group]')
+            ->not->toContain('dynamic.php');
+    });
+});
+
+it('includes Dune evaluation tooling in quality paths without expanding consumer production paths', function (): void {
+    duneFixture(duneApp(['tools/evaluation/run.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        expect($project->qualityPaths())->not->toContain('tools/evaluation');
+        $manifest = $project->manifest();
+        $manifest['name'] = 'aiarmada/dune';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect($project->qualityPaths())->toContain('tools/evaluation')
+            ->and($project->paths())->not->toContain('tools/evaluation')
+            ->and(new Installer($project)->managedFiles()['.dune/rector.php'])->toContain('/../tools/evaluation');
+    });
+});

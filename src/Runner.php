@@ -112,7 +112,7 @@ final readonly class Runner
 
         $results = [$this->report(new Architecture($this->project)->check()), $this->lint(), $this->analyse()];
 
-        if (is_dir($this->project->root.'/verify/feature-map')) {
+        if (file_exists($this->project->root.'/verify/feature-map') || $this->project->hasSymlink('verify/feature-map')) {
             $results[] = $this->report(VerificationMap::check($this->project));
         }
 
@@ -127,7 +127,7 @@ final readonly class Runner
     private function analyse(): int
     {
         $paths = [];
-        foreach ($this->project->paths() as $path) {
+        foreach ($this->project->qualityPaths() as $path) {
             if (preg_match('~(^|/)tests$~D', $path)) {
                 continue;
             }
@@ -160,31 +160,41 @@ final readonly class Runner
         $prefix = sys_get_temp_dir().'/dune-tests-'.bin2hex(random_bytes(16));
         $xml = $prefix.'.xml';
         $map = $prefix.'.json';
+        $junit = $prefix.'.junit.xml';
         try {
             $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
             if (! is_file($xml) || ! is_file($map)) {
                 throw new RuntimeException('Pest did not produce the required test discovery files.');
             }
-            $missing = $inventory->missing((string) file_get_contents($xml), JsonDocument::decode((string) file_get_contents($map), 'Pest test file map'));
+            $discovery = (string) file_get_contents($xml);
+            $missing = $inventory->missing($discovery, JsonDocument::decode((string) file_get_contents($map), 'Pest test file map'));
+            if ($missing !== []) {
+                return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
+            }
+
+            $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite', '--log-junit', $junit];
+            if ($workers === 'auto') {
+                $arguments[] = '--parallel';
+            } elseif ($workers !== false && (int) $workers > 1) {
+                array_push($arguments, '--parallel', '--processes='.$workers);
+            }
+
+            $result = $this->tool('pest', $arguments);
+            if ($result !== 0) {
+                return $result;
+            }
+            if (! is_file($junit)) {
+                throw new RuntimeException('Pest did not produce the required execution report.');
+            }
+
+            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit)));
         } finally {
-            foreach ([$xml, $map] as $file) {
+            foreach ([$xml, $map, $junit] as $file) {
                 if (is_file($file)) {
                     unlink($file);
                 }
             }
         }
-        if ($missing !== []) {
-            return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
-        }
-
-        $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
-        if ($workers === 'auto') {
-            $arguments[] = '--parallel';
-        } elseif ($workers !== false && (int) $workers > 1) {
-            array_push($arguments, '--parallel', '--processes='.$workers);
-        }
-
-        return $this->tool('pest', $arguments);
     }
 
     /** @param list<string> $args */

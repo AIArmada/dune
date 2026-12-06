@@ -75,3 +75,19 @@ it('uses the active PHPUnit database declaration and rejects conflicting or unsa
         }
     });
 });
+
+it('reconciles exact discovered execution identities including named and numeric datasets', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discovery = '<testSuite><tests><testClass name="Tests\\Example" file="tests/ExampleTest.php"><testMethod id="Tests\\Example::testOne" name="testOne"/><testMethod id="Tests\\Example::testTwo#0" name="testTwo"/><testMethod id="Tests\\Example::testTwo#named" name="testTwo"/></testClass></tests></testSuite>';
+        $one = '<testcase class="Tests\\Example" name="testOne"/>';
+        $numeric = '<testcase class="Tests\\Example" name="testTwo with data set #0"/>';
+        $named = '<testcase class="Tests\\Example" name="testTwo with data set &quot;named&quot;"/>';
+        $wrap = static fn (string $body): string => '<testsuites><testsuite>'.$body.'</testsuite></testsuites>';
+        expect($inventory->executionErrors($discovery, $wrap($one.$numeric.$named)))->toBe([])
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$numeric)))->toHaveCount(2)
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric)))->toContain('[test-execution] Expected 1 execution(s) of Tests\\Example::testTwo with data set "named", observed 0.')
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named.'<testcase class="Tests\\Example" name="unexpected"/>')))->toHaveCount(1)
+            ->and(fn () => $inventory->executionErrors($discovery, '<!DOCTYPE testsuites>'.$wrap($one)))->toThrow(RuntimeException::class, 'Invalid PHPUnit execution report');
+    });
+});

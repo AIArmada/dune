@@ -6,6 +6,7 @@ namespace AIArmada\Dune;
 
 use DOMDocument;
 use DOMElement;
+use PHPUnit\Util\Sanitizer;
 use RuntimeException;
 
 final readonly class TestInventory
@@ -142,5 +143,72 @@ final readonly class TestInventory
         sort($missing);
 
         return $missing;
+    }
+
+    /** @return list<string> */
+    public function executionErrors(string $discovery, string $execution): array
+    {
+        $selected = new DOMDocument;
+        $executed = new DOMDocument;
+        if (! $selected->loadXML($discovery, LIBXML_NONET) || $selected->documentElement?->localName !== 'testSuite' || $selected->doctype !== null) {
+            throw new RuntimeException('Invalid PHPUnit test discovery document.');
+        }
+        if (! $executed->loadXML($execution, LIBXML_NONET) || ! in_array($executed->documentElement?->localName, ['testsuites', 'testsuite'], true) || $executed->doctype !== null) {
+            throw new RuntimeException('Invalid PHPUnit execution report.');
+        }
+
+        $expected = [];
+        foreach ($selected->getElementsByTagName('testMethod') as $method) {
+            $id = $method->getAttribute('id');
+            $name = $method->getAttribute('name');
+            $parent = $method->parentNode;
+            if (! $parent instanceof DOMElement || $name === '') {
+                throw new RuntimeException('Invalid discovered test identity.');
+            }
+            $base = $parent->getAttribute('name').'::'.$name;
+            if ($id !== $base && ! str_starts_with($id, $base.'#') && ! str_starts_with($id, $base.' (repetition ')) {
+                throw new RuntimeException('Invalid discovered test identity: '.$id);
+            }
+            $suffix = substr($id, strlen($base));
+            if (str_starts_with($suffix, '#')) {
+                $dataset = substr($suffix, 1);
+                $repetition = '';
+                if (preg_match('/^(.*)( \(repetition \d+ of \d+\))$/sD', $dataset, $match)) {
+                    $dataset = $match[1];
+                    $repetition = $match[2];
+                }
+                $suffix = ' with data set '.(preg_match('/^-?(?:0|[1-9]\d*)$/D', $dataset) ? '#'.$dataset : '"'.Sanitizer::sanitizeControlCharacters($dataset).'"').$repetition;
+            }
+            $key = $base.$suffix;
+            $expected[$key] = ($expected[$key] ?? 0) + 1;
+        }
+        foreach ($selected->getElementsByTagName('phpt') as $test) {
+            $key = $test->getAttribute('file');
+            $key = 'phpt:'.(realpath($key) ?: $key);
+            $expected[$key] = ($expected[$key] ?? 0) + 1;
+        }
+
+        $actual = [];
+        foreach ($executed->getElementsByTagName('testcase') as $case) {
+            $class = $case->getAttribute('class');
+            $file = $case->getAttribute('file');
+            $key = $class === '' ? 'phpt:'.(realpath($file) ?: $file) : $class.'::'.$case->getAttribute('name');
+            $actual[$key] = ($actual[$key] ?? 0) + 1;
+        }
+
+        $errors = [];
+        if ($expected === []) {
+            $errors[] = '[test-execution] Discovery selected no test identities.';
+        }
+        foreach ($expected as $key => $count) {
+            if (($actual[$key] ?? 0) !== $count) {
+                $errors[] = '[test-execution] Expected '.$count.' execution(s) of '.$key.', observed '.($actual[$key] ?? 0).'.';
+            }
+        }
+        foreach (array_diff_key($actual, $expected) as $key => $count) {
+            $errors[] = '[test-execution] Unexpected execution of '.$key.' ('.$count.').';
+        }
+
+        return $errors;
     }
 }

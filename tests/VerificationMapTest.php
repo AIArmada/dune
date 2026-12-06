@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\Contracts\ProcessExecutor;
+use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\Runner;
 use AIArmada\Dune\VerificationMap;
 
 it('checks the four feature-map sections without interpreting fenced code as headings', function (): void {
@@ -32,5 +35,30 @@ it('rejects symlinked feature maps rather than reading outside the designated pa
         rename($project->root.'/verify/feature-map', $project->root.'/verify/maps');
         symlink($project->root.'/verify/maps', $project->root.'/verify/feature-map');
         expect(VerificationMap::check($project))->toBe(['verify/feature-map [feature-map] Symlinked feature-map directory.']);
+    });
+});
+
+it('fails the mandatory check for a dangling feature-map symlink', function (): void {
+    duneFixture(duneApp([
+        'verify/placeholder' => '',
+        'vendor/bin/pint' => '',
+        'vendor/bin/rector' => '',
+        'vendor/bin/phpstan' => '',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        symlink($project->root.'/missing', $project->root.'/verify/feature-map');
+        $executor = new class implements ProcessExecutor
+        {
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                return '';
+            }
+        };
+        expect(new Runner($project->root, $executor)->run(['check']))->toBe(1);
     });
 });

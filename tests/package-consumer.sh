@@ -250,9 +250,9 @@ cat > packages/ledger/tests/FeeTest.php <<'PHP'
 <?php
 declare(strict_types=1);
 use Example\Ledger\Features\Billing\Actions\CalculateFee;
-it('executes the modular package fee test', function (): void {
-    expect(new CalculateFee()->calculate(1000))->toBe(50);
-});
+it('executes the modular package fee test', function (int $subtotal, int $fee): void {
+    expect(new CalculateFee()->calculate($subtotal))->toBe($fee);
+})->with([[1000, 50], 'named' => [100, 5]]);
 PHP
 if vendor/bin/dune tests > omitted-test.log 2>&1; then
     echo "Dune accepted a suite that omitted package tests" >&2

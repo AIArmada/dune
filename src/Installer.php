@@ -49,7 +49,7 @@ final readonly class Installer
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
         $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
-        $projectPaths = $this->project->paths();
+        $projectPaths = $this->project->qualityPaths();
         if ($laravel) {
             $configDirectories = $this->configurationDirectories($projectPaths);
             if ($configDirectories !== []) {
