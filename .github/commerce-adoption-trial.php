@@ -86,6 +86,47 @@ $probe('architecture', function () use ($project, $out): array {
     }
     return ['count' => count($errors), 'by_rule' => $counts, 'examples' => array_slice($errors, 0, 20)];
 });
+
+$probe('diagnostic-only-architecture', function () use ($project, $out): array {
+    $changes = [];
+    $owners = [];
+    foreach ($project->sources() as $source) {
+        foreach (glob($project->root.'/'.$source['path'].'/Features/*/feature.json') ?: [] as $file) {
+            $manifest = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+            $before = $manifest;
+            foreach ($manifest['owns'] as $resource => $writers) {
+                $writers = array_values(array_filter($writers, static fn (string $writer): bool => $writer !== 'AIArmada\\Inventory\\Features\\Stock\\Persistence\\AtomicInventoryLevelPersistence'));
+                if (isset($owners[$resource]) || $writers === []) {
+                    unset($manifest['owns'][$resource]);
+                } else {
+                    $owners[$resource] = $file;
+                    $manifest['owns'][$resource] = $writers;
+                }
+            }
+            if ($before !== $manifest) {
+                $changes[] = ['file' => substr($file, strlen($project->root) + 1), 'before' => $before['owns'], 'diagnostic_only' => $manifest['owns']];
+                $manifest['owns'] = (object) $manifest['owns'];
+                $manifest['extensions'] = (object) ($manifest['extensions'] ?? []);
+                file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES).PHP_EOL);
+            }
+        }
+    }
+    file_put_contents($out.'/diagnostic-manifest-changes.json', json_encode($changes, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    $errors = new Architecture($project)->check();
+    file_put_contents($out.'/diagnostic-architecture.txt', implode(PHP_EOL, $errors));
+    $counts = [];
+    $examples = [];
+    foreach ($errors as $error) {
+        preg_match('/\[([^\]]+)\]/', $error, $match);
+        $rule = $match[1] ?? 'other';
+        $counts[$rule] = ($counts[$rule] ?? 0) + 1;
+        if (count($examples[$rule] ?? []) < 5) {
+            $examples[$rule][] = $error;
+        }
+    }
+    return ['diagnostic_manifest_edits' => count($changes), 'count' => count($errors), 'by_rule' => $counts, 'examples' => $examples];
+});
+
 file_put_contents($out.'/report.json', json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 foreach (['normalized-sources', 'catalogs', 'global-catalog', 'installer-preview', 'scaffold-preview', 'architecture'] as $stage) {
     if (isset($report[$stage]['error'])) {
