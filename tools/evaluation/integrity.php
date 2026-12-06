@@ -100,7 +100,7 @@ function changedTreePaths(array $before, array $after): array
 }
 
 /**
- * @param array<array-key, mixed> $expected
+ * @param  array<array-key, mixed>  $expected
  *
  * @phpstan-impure
  */
@@ -114,7 +114,7 @@ function protectedTreesUnchanged(string $workspace, array $expected): bool
 }
 
 /**
- * @param array<array-key, mixed> $expected
+ * @param  array<array-key, mixed>  $expected
  *
  * @phpstan-impure
  */

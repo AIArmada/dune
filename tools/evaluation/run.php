@@ -246,6 +246,9 @@ function scoreTrials(string $root): array
 
 try {
     $argv = $_SERVER['argv'] ?? [];
+    if (! is_array($argv) || ! array_is_list($argv) || ! array_all($argv, is_string(...))) {
+        throw new RuntimeException('Expected CLI arguments.');
+    }
     $mode = $argv[1] ?? '';
     $directory = $argv[2] ?? '';
     if ($mode === 'prepare' && count($argv) >= 5) {
