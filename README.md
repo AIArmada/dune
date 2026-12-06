@@ -2,6 +2,23 @@
 
 Development-only Laravel Dune governance and Boost resources. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. Canonical runtime scaffolding templates are generated into consumer source; no runtime dependency or auto-discovered service provider is shipped.
 
+## Documentation
+
+- [Getting started](docs/getting-started.md)
+- [Architecture](docs/architecture.md)
+- [Architectural rules](docs/architectural-rules.md)
+- [Application development](docs/application-development.md)
+- [Package development](docs/package-development.md)
+- [Monorepo development](docs/monorepo-development.md)
+- [Resource ownership](docs/resource-ownership.md)
+- [Runtime components](docs/runtime-components.md)
+- [Scaffolding](docs/scaffolding.md)
+- [Testing and ci](docs/testing-and-ci.md)
+- [Boost integration](docs/boost-integration.md)
+- [Migration guide](docs/migration-guide.md)
+- [Cli reference](docs/cli-reference.md)
+- [Troubleshooting](docs/troubleshooting.md)
+
 ## Install
 
 ```sh
