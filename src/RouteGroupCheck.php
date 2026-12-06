@@ -118,7 +118,7 @@ final class RouteGroupCheck
     private static function validAttribute(string $key, Node\Expr $value): bool
     {
         if ($value instanceof Node\Scalar\String_) {
-            return $key === 'prefix' ? trim($value->value, " /\t\r\n") !== '' : trim($value->value) !== '';
+            return trim($value->value) !== '';
         }
         if ($value instanceof Node\Expr\Array_) {
             return $key === 'middleware' && $value->items !== [] && array_all($value->items, static fn (Node\ArrayItem $item): bool => $item->unpack || (! $item->value instanceof Node\Expr\Array_ && self::validAttribute('middleware', $item->value)));

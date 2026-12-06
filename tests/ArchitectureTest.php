@@ -928,10 +928,12 @@ it('rejects explicitly empty or invalid route group attributes while retaining d
         'app/Features/Billing/Routes/invalid.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => null, "prefix" => "/", "as" => false], function (): void { Route::get("/", fn () => "bad"); });',
         'app/Features/Billing/Routes/nested.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::name(" ")->group(function (): void { Route::get("/", fn () => "bad"); }); });',
         'app/Features/Billing/Routes/dynamic.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(config("billing.middleware"))->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); });',
+        'app/Features/Billing/Routes/root.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("/")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); });',
+        'app/Features/Billing/Routes/blank.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix(" ")->name("billing.")->group(function (): void { Route::get("/", fn () => "bad"); });',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('empty.php:1 [route-group]', 'invalid.php:1 [route-group]', 'nested.php:1 [route-group]')
-            ->not->toContain('dynamic.php');
+        expect($errors)->toContain('empty.php:1 [route-group]', 'invalid.php:1 [route-group]', 'nested.php:1 [route-group]', 'blank.php:1 [route-group]')
+            ->not->toContain('dynamic.php', 'root.php');
     });
 });
 

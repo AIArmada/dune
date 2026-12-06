@@ -200,7 +200,7 @@ cat > app/Features/Greeting/Routes/web.php <<'PHP'
 declare(strict_types=1);
 use App\Features\Greeting\EntryPoints\Http\GreetController;
 use Illuminate\Support\Facades\Route;
-Route::middleware([])->prefix('greeting')->name('greeting.')->group(function (): void {
+Route::middleware(['web'])->prefix('greeting')->name('greeting.')->group(function (): void {
     Route::get('/', GreetController::class)->name('show');
 });
 PHP
