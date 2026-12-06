@@ -167,7 +167,11 @@ final readonly class Runner
                 throw new RuntimeException('Pest did not produce the required test discovery files.');
             }
             $discovery = (string) file_get_contents($xml);
-            $missing = $inventory->missing($discovery, JsonDocument::decode((string) file_get_contents($map), 'Pest test file map'));
+            $metadata = JsonDocument::decode((string) file_get_contents($map), 'Pest test discovery metadata');
+            if (! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
+                throw new RuntimeException('Invalid Pest discovery metadata.');
+            }
+            $missing = $inventory->missing($discovery, $metadata['files']);
             if ($missing !== []) {
                 return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
             }
@@ -187,7 +191,7 @@ final readonly class Runner
                 throw new RuntimeException('Pest did not produce the required execution report.');
             }
 
-            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit)));
+            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities']));
         } finally {
             foreach ([$xml, $map, $junit] as $file) {
                 if (is_file($file)) {

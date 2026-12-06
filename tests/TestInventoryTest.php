@@ -79,15 +79,22 @@ it('uses the active PHPUnit database declaration and rejects conflicting or unsa
 it('reconciles exact discovered execution identities including named and numeric datasets', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $inventory = new TestInventory($project);
-        $discovery = '<testSuite><tests><testClass name="Tests\\Example" file="tests/ExampleTest.php"><testMethod id="Tests\\Example::testOne" name="testOne"/><testMethod id="Tests\\Example::testTwo#0" name="testTwo"/><testMethod id="Tests\\Example::testTwo#named" name="testTwo"/></testClass></tests></testSuite>';
-        $one = '<testcase class="Tests\\Example" name="testOne"/>';
-        $numeric = '<testcase class="Tests\\Example" name="testTwo with data set #0"/>';
-        $named = '<testcase class="Tests\\Example" name="testTwo with data set &quot;named&quot;"/>';
+        $discovery = '<testSuite><tests><testClass name="P\\Tests\\Example" file="tests/ExampleTest.php"><testMethod id="P\\Tests\\Example::testOne" name="testOne"/><testMethod id="P\\Tests\\Example::testTwo#0" name="testTwo"/><testMethod id="P\\Tests\\Example::testTwo#named" name="testTwo"/></testClass></tests></testSuite>';
+        $identities = [
+            'P\\Tests\\Example::testOne' => 'Tests\\Example::it runs once',
+            'P\\Tests\\Example::testTwo#0' => 'Tests\\Example::it runs with data set #0',
+            'P\\Tests\\Example::testTwo#named' => 'Tests\\Example::it runs with data set "named"',
+        ];
+        $one = '<testcase class="Tests\\Example" name="it runs once"/>';
+        $numeric = '<testcase class="Tests\\Example" name="it runs with data set #0"/>';
+        $named = '<testcase class="Tests\\Example" name="it runs with data set &quot;named&quot;"/>';
         $wrap = static fn (string $body): string => '<testsuites><testsuite>'.$body.'</testsuite></testsuites>';
-        expect($inventory->executionErrors($discovery, $wrap($one.$numeric.$named)))->toBe([])
-            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$numeric)))->toHaveCount(2)
-            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric)))->toContain('[test-execution] Expected 1 execution(s) of Tests\\Example::testTwo with data set "named", observed 0.')
-            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named.'<testcase class="Tests\\Example" name="unexpected"/>')))->toHaveCount(1)
-            ->and(fn () => $inventory->executionErrors($discovery, '<!DOCTYPE testsuites>'.$wrap($one)))->toThrow(RuntimeException::class, 'Invalid PHPUnit execution report');
+        expect($inventory->executionErrors($discovery, $wrap($one.$numeric.$named), $identities))->toBe([])
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$numeric), $identities))->toHaveCount(2)
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric), $identities))->toContain('[test-execution] Expected 1 execution(s) of Tests\\Example::it runs with data set "named", observed 0.')
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named.'<testcase class="Tests\\Example" name="unexpected"/>'), $identities))->toHaveCount(1)
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named), [...$identities, 'P\\Tests\\Example::omitted' => 'Tests\\Example::it was omitted']))->toContain('[test-execution] Loaded test omitted during discovery: P\\Tests\\Example::omitted.')
+            ->and(fn () => $inventory->executionErrors($discovery, $wrap($one), []))->toThrow(RuntimeException::class, 'Missing execution identity')
+            ->and(fn () => $inventory->executionErrors($discovery, '<!DOCTYPE testsuites>'.$wrap($one), $identities))->toThrow(RuntimeException::class, 'Invalid PHPUnit execution report');
     });
 });

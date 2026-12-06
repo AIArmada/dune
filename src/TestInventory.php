@@ -6,7 +6,6 @@ namespace AIArmada\Dune;
 
 use DOMDocument;
 use DOMElement;
-use PHPUnit\Util\Sanitizer;
 use RuntimeException;
 
 final readonly class TestInventory
@@ -145,8 +144,11 @@ final readonly class TestInventory
         return $missing;
     }
 
-    /** @return list<string> */
-    public function executionErrors(string $discovery, string $execution): array
+    /**
+     * @param  array<string, mixed>  $identities
+     * @return list<string>
+     */
+    public function executionErrors(string $discovery, string $execution, array $identities): array
     {
         $selected = new DOMDocument;
         $executed = new DOMDocument;
@@ -158,28 +160,14 @@ final readonly class TestInventory
         }
 
         $expected = [];
+        $selectedIds = [];
         foreach ($selected->getElementsByTagName('testMethod') as $method) {
             $id = $method->getAttribute('id');
-            $name = $method->getAttribute('name');
-            $parent = $method->parentNode;
-            if (! $parent instanceof DOMElement || $name === '') {
-                throw new RuntimeException('Invalid discovered test identity.');
+            $key = $identities[$id] ?? null;
+            if ($id === '' || ! is_string($key) || $key === '') {
+                throw new RuntimeException('Missing execution identity for discovered test: '.$id);
             }
-            $base = $parent->getAttribute('name').'::'.$name;
-            if ($id !== $base && ! str_starts_with($id, $base.'#') && ! str_starts_with($id, $base.' (repetition ')) {
-                throw new RuntimeException('Invalid discovered test identity: '.$id);
-            }
-            $suffix = substr($id, strlen($base));
-            if (str_starts_with($suffix, '#')) {
-                $dataset = substr($suffix, 1);
-                $repetition = '';
-                if (preg_match('/^(.*)( \(repetition \d+ of \d+\))$/sD', $dataset, $match)) {
-                    $dataset = $match[1];
-                    $repetition = $match[2];
-                }
-                $suffix = ' with data set '.(preg_match('/^-?(?:0|[1-9]\d*)$/D', $dataset) ? '#'.$dataset : '"'.Sanitizer::sanitizeControlCharacters($dataset).'"').$repetition;
-            }
-            $key = $base.$suffix;
+            $selectedIds[$id] = true;
             $expected[$key] = ($expected[$key] ?? 0) + 1;
         }
         foreach ($selected->getElementsByTagName('phpt') as $test) {
@@ -197,6 +185,9 @@ final readonly class TestInventory
         }
 
         $errors = [];
+        foreach (array_diff_key($identities, $selectedIds) as $id => $key) {
+            $errors[] = '[test-execution] Loaded test omitted during discovery: '.$id.'.';
+        }
         if ($expected === []) {
             $errors[] = '[test-execution] Discovery selected no test identities.';
         }
