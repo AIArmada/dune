@@ -28,6 +28,12 @@ final readonly class Runner
         if (count($args) === 2 && in_array($args[0], ['install', 'sync'], true) && $args[1] === '--dry-run') {
             return $this->output($this->installer->changes());
         }
+        if (count($args) === 2 && $args[0] === 'tests:discover') {
+            return $this->discoverTo($args[1]);
+        }
+        if (count($args) >= 3 && $args[0] === 'tests:reconcile') {
+            return $this->reconcile($args[1], array_slice($args, 2));
+        }
         if (count($args) === 3 && $args[0] === 'routes:compare') {
             $comparison = RouteSnapshot::compare(RouteSnapshot::read($args[1]), RouteSnapshot::read($args[2]));
             $this->output($comparison);
@@ -62,7 +68,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n       dune tests:discover <new-directory>\n       dune tests:reconcile <discovery-directory> <junit-report>...\n");
 
         return $code;
     }
@@ -162,15 +168,8 @@ final readonly class Runner
         $map = $prefix.'.json';
         $junit = $prefix.'.junit.xml';
         try {
-            $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
-            if (! is_file($xml) || ! is_file($map)) {
-                throw new RuntimeException('Pest did not produce the required test discovery files.');
-            }
-            $discovery = (string) file_get_contents($xml);
-            $metadata = JsonDocument::decode((string) file_get_contents($map), 'Pest test discovery metadata');
-            if (! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
-                throw new RuntimeException('Invalid Pest discovery metadata.');
-            }
+            $metadata = $this->captureDiscovery($binary, $xml, $map);
+            $discovery = $this->readEvidence($xml);
             $missing = $inventory->missing($discovery, $metadata['files']);
             if ($missing !== []) {
                 return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
@@ -199,6 +198,79 @@ final readonly class Runner
                 }
             }
         }
+    }
+
+    /** @return array{files: array<string, mixed>, identities: array<string, mixed>} */
+    private function captureDiscovery(string $binary, string $xml, string $map): array
+    {
+        $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
+        $this->readEvidence($xml);
+
+        return $this->discoveryMetadata($map);
+    }
+
+    /** @return array{files: array<string, mixed>, identities: array<string, mixed>} */
+    private function discoveryMetadata(string $map): array
+    {
+        $metadata = JsonDocument::decode($this->readEvidence($map), 'Pest test discovery metadata');
+        if (! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
+            throw new RuntimeException('Invalid Pest discovery metadata.');
+        }
+
+        return ['files' => $metadata['files'], 'identities' => $metadata['identities']];
+    }
+
+    private function readEvidence(string $path): string
+    {
+        if (is_link($path) || ! is_file($path)) {
+            throw new RuntimeException('Missing or symlinked test evidence: '.$path);
+        }
+        $content = file_get_contents($path);
+        if ($content === false || $content === '') {
+            throw new RuntimeException('Cannot read test evidence: '.$path);
+        }
+
+        return $content;
+    }
+
+    private function discoverTo(string $directory): int
+    {
+        $inventory = new TestInventory($this->project);
+        $errors = $inventory->configurationErrors();
+        if ($errors !== []) {
+            return $this->report($errors);
+        }
+        if (file_exists($directory) || is_link($directory) || ! mkdir($directory, 0700)) {
+            throw new RuntimeException('Use a new discovery output directory.');
+        }
+        $directory = realpath($directory) ?: throw new RuntimeException('Cannot resolve discovery output.');
+        $xml = $directory.'/discovery.xml';
+        $metadata = $this->captureDiscovery($this->project->root.'/vendor/bin/pest', $xml, $directory.'/metadata.json');
+        $missing = $inventory->missing($this->readEvidence($xml), $metadata['files']);
+
+        return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $missing));
+    }
+
+    /** @param list<string> $reports */
+    private function reconcile(string $directory, array $reports): int
+    {
+        $inventory = new TestInventory($this->project);
+        $metadata = $this->discoveryMetadata($directory.'/metadata.json');
+        $discovery = $this->readEvidence($directory.'/discovery.xml');
+        $errors = $inventory->configurationErrors();
+        $paths = [];
+        $executions = [];
+        foreach ($reports as $report) {
+            $content = $this->readEvidence($report);
+            $real = realpath($report) ?: throw new RuntimeException('Cannot resolve execution report.');
+            if (isset($paths[$real])) {
+                throw new RuntimeException('Duplicate execution report: '.$report);
+            }
+            $paths[$real] = true;
+            $executions[] = $content;
+        }
+
+        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'])), ...$inventory->distributedExecutionErrors($discovery, $executions, $metadata['identities'])]);
     }
 
     /** @param list<string> $args */

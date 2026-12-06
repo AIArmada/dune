@@ -114,3 +114,21 @@ it('reconciles discovery paths through a symlinked workspace root', function ():
         }
     });
 });
+
+it('reconciles distributed reports and rejects missing, duplicate and failed tests', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discovery = '<testSuite><testMethod id="one"/><testMethod id="two"/></testSuite>';
+        $identities = ['one' => 'Example::one', 'two' => 'Example::two'];
+        $one = '<testcase class="Example" name="one"/>';
+        $two = '<testcase class="Example" name="two"/>';
+        $wrap = static fn (string $body): string => '<testsuites><testsuite>'.$body.'</testsuite></testsuites>';
+        expect($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($two)], $identities))->toBe([])
+            ->and($inventory->distributedExecutionErrors($discovery, [$wrap($one)], $identities))->toContain('[test-execution] Expected 1 execution(s) of Example::two, observed 0.')
+            ->and($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($one.$two)], $identities))->toContain('[test-execution] Expected 1 execution(s) of Example::one, observed 2.');
+        foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {
+            $bad = '<testcase class="Example" name="two"><'.$status.'/></testcase>';
+            expect($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($bad)], $identities))->toContain('[test-execution] Report 2 contains '.$status.' test: Example::two.');
+        }
+    });
+});
