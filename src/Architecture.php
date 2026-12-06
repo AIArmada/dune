@@ -61,6 +61,7 @@ final readonly class Architecture
     {
         $errors = $this->project->developmentDependencyErrors();
         $visited = [];
+        $application = $this->project->applicationDirectory();
         $catalogs = new CatalogSet($this->project);
         $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
         usort($sources, static fn (array $left, array $right): int => strlen($right['namespace']) <=> strlen($left['namespace']));
@@ -71,7 +72,7 @@ final readonly class Architecture
                     continue;
                 }
                 $visited[$file] = true;
-                array_push($errors, ...$this->inspect($file, $catalog, $sources));
+                array_push($errors, ...$this->inspect($file, $catalog, $sources, $application));
             }
         }
         foreach ($this->project->paths() as $path) {
@@ -81,7 +82,7 @@ final readonly class Architecture
             foreach ($this->project->phpFiles($path) as $file) {
                 if (! isset($visited[$file])) {
                     $visited[$file] = true;
-                    array_push($errors, ...$this->inspect($file, null, $sources));
+                    array_push($errors, ...$this->inspect($file, null, $sources, $application));
                 }
             }
         }
@@ -93,7 +94,7 @@ final readonly class Architecture
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @return list<string>
      */
-    private function inspect(string $file, ?Catalog $catalog, array $sources): array
+    private function inspect(string $file, ?Catalog $catalog, array $sources, ?string $application): array
     {
         $code = file_get_contents($this->project->root.'/'.$file);
         if ($code === false) {
@@ -109,14 +110,14 @@ final readonly class Architecture
         $finder = new NodeFinder;
         $source = $catalog?->source;
         $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
-        $auxiliary = $this->project->auxiliaryPath($file);
+        $auxiliary = $application !== null && $application !== '' && str_starts_with($file, $application.'/') ? substr($file, strlen($application) + 1) : $file;
         $namespace = $source['namespace'] ?? '';
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
         $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $auxiliary) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
         $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $auxiliary) === 1;
-        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ($auxiliary === $file && $this->project->applicationDirectory() !== '' && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && $candidate['path'] === 'app')));
+        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ($auxiliary === $file && $application !== '' && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && $candidate['path'] === 'app')));
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         if ($feature !== null) {
             $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;

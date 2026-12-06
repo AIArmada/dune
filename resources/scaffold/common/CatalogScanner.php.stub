@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace __PACKAGE_NAMESPACE__\Platform;
+
+use ReflectionClass;
+use RuntimeException;
+
+final class CatalogScanner
+{
+    /** @return array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} */
+    public static function scan(string $source, string $namespace, string $module): array
+    {
+        $features = [];
+        $owners = [];
+        $writes = [];
+        $extensions = [];
+        $paths = glob($source.'/Features/*', GLOB_ONLYDIR) ?: [];
+        sort($paths, SORT_STRING);
+        foreach ($paths as $folder) {
+            $name = basename($folder);
+            $manifest = $folder.'/feature.json';
+            $prefix = $namespace.'\\Features\\'.$name.'\\';
+            if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name) || is_link($folder) || is_link($manifest) || ! is_file($manifest)) {
+                throw new RuntimeException('Invalid feature directory: '.$folder);
+            }
+            $moduleClass = self::localClass($folder, $prefix, $prefix.$module);
+            if (! is_subclass_of($moduleClass, FeatureModule::class)) {
+                throw new RuntimeException('Invalid feature module: '.$moduleClass);
+            }
+            $raw = file_get_contents($manifest);
+            if ($raw === false) {
+                throw new RuntimeException('Cannot read feature manifest: '.$manifest);
+            }
+            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            if (! is_array($data) || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($data['owns'] ?? null)) {
+                throw new RuntimeException('Invalid feature manifest: '.$manifest);
+            }
+            $features[$name] = $folder;
+            foreach ($data['owns'] as $resource => $classes) {
+                if (! is_string($resource) || ! preg_match('/^(table|store):[A-Za-z0-9_.:-]+$/D', $resource) || isset($owners[$resource]) || ! is_array($classes) || ! array_is_list($classes) || $classes === []) {
+                    throw new RuntimeException('Invalid or duplicate resource: '.$manifest);
+                }
+                $owners[$resource] = $name;
+                $seen = [];
+                foreach ($classes as $class) {
+                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
+                        throw new RuntimeException('Invalid declared writer: '.$manifest);
+                    }
+                    $writer = self::localClass($folder, $prefix, $class);
+                    $seen[$writer] = true;
+                    $writes[$writer][] = $resource;
+                }
+            }
+            $slots = $data['extensions'] ?? [];
+            if (! is_array($slots)) {
+                throw new RuntimeException('Invalid extension map: '.$manifest);
+            }
+            foreach ($slots as $slot => $classes) {
+                if (! is_string($slot) || ! preg_match('/^[a-z0-9][a-z0-9._-]*$/D', $slot) || ! is_array($classes) || ! array_is_list($classes)) {
+                    throw new RuntimeException('Invalid extension slot: '.$manifest);
+                }
+                $seen = [];
+                foreach ($classes as $class) {
+                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix.'Extensions\\')) {
+                        throw new RuntimeException('Invalid declared extension: '.$manifest);
+                    }
+                    $extension = self::localClass($folder, $prefix, $class);
+                    $seen[$extension] = true;
+                    $extensions[$slot][] = $extension;
+                }
+            }
+        }
+        ksort($extensions, SORT_STRING);
+
+        return compact('features', 'owners', 'writes', 'extensions');
+    }
+
+    /** @return class-string */
+    private static function localClass(string $folder, string $prefix, string $class): string
+    {
+        $relative = substr($class, strlen($prefix));
+        if (! preg_match('/^[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D', $relative)) {
+            throw new RuntimeException('Invalid feature class: '.$class);
+        }
+        $file = $folder.'/'.str_replace('\\', '/', $relative).'.php';
+        $actual = realpath($file);
+        $root = realpath($folder);
+        if ($actual === false || $root === false || is_link($file) || ! str_starts_with($actual, $root.DIRECTORY_SEPARATOR) || ! class_exists($class)) {
+            throw new RuntimeException('Missing or escaped feature class: '.$class);
+        }
+        $reflection = new ReflectionClass($class);
+        if ($reflection->isAbstract() || $reflection->getFileName() === false || realpath($reflection->getFileName()) !== $actual) {
+            throw new RuntimeException('Invalid feature class declaration: '.$class);
+        }
+
+        return $class;
+    }
+}

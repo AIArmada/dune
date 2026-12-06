@@ -219,8 +219,8 @@ final readonly class Runner
         $scaffolder = new Scaffolder($this->project);
         $application = $this->project->applicationDirectory();
         $files = match ($args[0]) {
-            'scaffold:app' => count($args) === 1 && $application !== null ? $scaffolder->platform(ltrim($application.'/app', '/')) : throw new RuntimeException('Use scaffold:app in a Laravel application.'),
-            'scaffold:package' => count($args) === 2 ? $scaffolder->platform($args[1]) : throw new RuntimeException('Supply a production package source root.'),
+            'scaffold:app' => count($args) === 1 && $application !== null ? $scaffolder->platform(ltrim($application.'/app', '/'), true) : throw new RuntimeException('Use scaffold:app in a Laravel application.'),
+            'scaffold:package' => count($args) === 2 ? $scaffolder->platform($args[1], false) : throw new RuntimeException('Supply a production package source root.'),
             'scaffold:feature' => count($args) === 3 ? $scaffolder->feature($args[1], $args[2]) : throw new RuntimeException('Supply a source root and feature name.'),
             default => throw new RuntimeException('Unknown scaffold command.'),
         };

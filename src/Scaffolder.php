@@ -11,17 +11,21 @@ final readonly class Scaffolder
     public function __construct(private Project $project) {}
 
     /** @return array<string, string> */
-    public function platform(string $sourcePath): array
+    public function platform(string $sourcePath, ?bool $application = null): array
     {
         $source = $this->source($sourcePath);
+        if ($application !== null && $application !== $source['application']) {
+            throw new RuntimeException('Scaffold kind does not match the selected source root.');
+        }
         $kind = $source['application'] ? 'app' : 'package';
-        $templates = ['FeatureCatalog.php', 'FeatureModule.php', 'ExtensionRegistry.php'];
+        $templates = ['FeatureCatalog.php', 'FeatureModule.php', 'ExtensionRegistry.php', 'CatalogScanner.php'];
         if ($source['application']) {
             array_push($templates, 'PlatformServiceProvider.php', 'Console/CacheCommand.php', 'Console/ClearCommand.php');
         }
         $files = [];
         foreach ($templates as $template) {
-            $contents = file_get_contents(dirname(__DIR__).'/resources/scaffold/'.$kind.'/'.$template.'.stub');
+            $templateKind = in_array($template, ['ExtensionRegistry.php', 'CatalogScanner.php'], true) ? 'common' : $kind;
+            $contents = file_get_contents(dirname(__DIR__).'/resources/scaffold/'.$templateKind.'/'.$template.'.stub');
             if ($contents === false) {
                 throw new RuntimeException('Missing Dune scaffold template: '.$template);
             }
@@ -64,6 +68,9 @@ final readonly class Scaffolder
     {
         $changes = [];
         foreach ($files as $path => $content) {
+            if (preg_match('~^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)+$~D', $path) !== 1 || preg_match('~(^|/)\.{1,2}(/|$)~D', $path) === 1) {
+                throw new RuntimeException('Unsafe scaffold path: '.$path);
+            }
             $target = $this->project->root.'/'.$path;
             if ($this->project->hasSymlink($path)) {
                 throw new RuntimeException('Refusing symlinked scaffold path: '.$path);

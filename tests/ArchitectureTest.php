@@ -1105,9 +1105,9 @@ it('previews and generates canonical runtime files without overwriting consumer 
     duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
         $scaffolder = new Scaffolder($project);
         $platform = $scaffolder->platform('app');
-        expect($scaffolder->plan($platform, false))->toHaveCount(6)
+        expect($scaffolder->plan($platform, false))->toHaveCount(7)
             ->and(is_dir($project->root.'/app/Platform'))->toBeFalse();
-        expect($scaffolder->plan($platform, true))->toHaveCount(6)
+        expect($scaffolder->plan($platform, true))->toHaveCount(7)
             ->and($scaffolder->plan($platform, true))->toBe([]);
         $feature = $scaffolder->feature('app', 'Shipping');
         expect($scaffolder->plan($feature, true))->toHaveCount(2)
