@@ -389,7 +389,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Known Laravel Schema facade and builder mutations, including PostgreSQL type and database operations, are covered in scanned runtime and auxiliary database files outside canonical migrations; arbitrary SQL and external adapters remain outside proof."
+      "limitation": "Known Laravel Schema facade and builder mutations and leading raw SQL CREATE, ALTER, DROP and COMMENT ON statements are covered in scanned runtime and auxiliary database files outside canonical migrations. Opaque typed durable calls in auxiliary database files are also rejected; arbitrary SQL and external adapters remain outside proof."
     }
   ]
 }

@@ -857,3 +857,20 @@ it('discovers canonical Larastan configuration directories without importing con
         expect(implode("\n", new Architecture($project)->check()))->toContain('Config/billing.php:1 [banned-footgun]');
     });
 });
+
+it('rejects raw SQL schema mutations and opaque durable calls outside migrations including auxiliary files', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Write { public function run(ConnectionInterface $db): void { $db->statement("/* setup */ CREATE TYPE state AS ENUM (\'active\')"); $db->unprepared("ALTER TABLE invoices ADD COLUMN state text"); $db->select("DROP TABLE invoices"); $db->select("SELECT 1"); } }',
+        'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\Builder; function seed_schema(ConnectionInterface $db, Builder $schema, string $method): void { $db->statement("COMMENT ON TABLE invoices IS NULL"); $schema->{$method}("invoices"); }',
+        'database/migrations/2026_01_01_000000_create_state.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->statement("CREATE TYPE state AS ENUM (\'active\')"); };',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'database/seeders/BadSeeder.php', 'database/migrations/2026_01_01_000000_create_state.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(5)
+            ->and($process->getOutput())->toContain('architecture.schemaMutation', 'Raw SQL schema mutations', 'Unresolved dynamic method')
+            ->and($process->getOutput())->not->toContain('create_state.php');
+    });
+});

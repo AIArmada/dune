@@ -84,7 +84,7 @@ final class OwnershipRule implements Rule
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
-        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1;
+        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $relative) === 1;
         foreach ($this->catalogs->catalogs as $catalog) {
             if (str_starts_with($relative, $catalog->source['path'].'/')) {
                 $inRuntime = true;
@@ -114,7 +114,11 @@ final class OwnershipRule implements Rule
                 if ($sql === null) {
                     return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
                 }
-                if ($read && preg_match('~^\s*(?:(?:--[^\r\n]*(?:\R|$)|/\*.*?\*/)\s*)*(?:insert|update|delete|merge|truncate|alter|drop|create|call|do|copy|grant|revoke)\b~is', $sql)) {
+                $leadingSql = preg_replace('~^\s*(?:(?:--[^\r\n]*(?:\R|$)|/\*.*?\*/)\s*)*~s', '', $sql) ?? $sql;
+                if ($connection && preg_match('~^(?:alter|drop|create|comment\s+on)\b~i', $leadingSql)) {
+                    return [RuleErrorBuilder::message('Raw SQL schema mutations belong in migrations, not runtime or auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
+                }
+                if ($read && preg_match('~^(?:insert|update|delete|merge|truncate|call|do|copy|grant|revoke)\b~i', $leadingSql)) {
                     return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];
                 }
             }
