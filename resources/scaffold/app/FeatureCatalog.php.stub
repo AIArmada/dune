@@ -36,12 +36,13 @@ final class FeatureCatalog
             throw new RuntimeException('Symlinked platform cache.');
         }
         if (is_file($file)) {
-            /** @var array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} $cached */
+            /** @var mixed $cached */
             $cached = require $file;
             if (! is_array($cached) || ! is_array($cached['features'] ?? null) || ! is_array($cached['owners'] ?? null) || ! is_array($cached['writes'] ?? null) || ! is_array($cached['extensions'] ?? null)) {
                 throw new RuntimeException('Invalid platform cache; clear and regenerate it.');
             }
 
+            /** @var array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} $cached */
             return self::$memory[$root] = $cached;
         }
 

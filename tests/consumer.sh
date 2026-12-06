@@ -198,6 +198,31 @@ vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
 printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
+mkdir -p app/Features/Greeting/Extensions
+cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Extensions;
+final readonly class Welcome
+{
+    public function message(): string
+    {
+        return 'Hello Dune';
+    }
+}
+PHP
+php -r '$file = "app/Features/Greeting/feature.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extensions"] = ["greeting.messages" => ["App\\Features\\Greeting\\Extensions\\Welcome"]]; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR));'
+cat > tests/ExtensionTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Platform\ExtensionRegistry;
+uses(Tests\TestCase::class);
+it('resolves a manifest extension from the generated runtime platform', function (): void {
+    $registry = $this->app->make(ExtensionRegistry::class);
+    $extensions = $registry->resolve('greeting.messages');
+    expect($extensions)->toHaveCount(1)->and($extensions[0]->message())->toBe('Hello Dune');
+});
+PHP
 composer dump-autoload
 vendor/bin/dune install
 grep -F 'image: postgres:19' .github/workflows/dune.yml

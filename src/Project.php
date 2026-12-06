@@ -138,13 +138,16 @@ final readonly class Project
             }
         }
 
-        $lock = $this->root.'/composer.lock';
-        if (is_file($lock)) {
-            $packages = $this->manifest('composer.lock')['packages'] ?? [];
+        foreach ($manifests as $path) {
+            $lock = substr($path, 0, -strlen('composer.json')).'composer.lock';
+            if (! is_file($this->root.'/'.$lock) && ! $this->hasSymlink($lock)) {
+                continue;
+            }
+            $packages = $this->manifest($lock)['packages'] ?? [];
             if (is_array($packages)) {
                 foreach ($packages as $package) {
                     if (is_array($package) && ($package['name'] ?? null) === 'aiarmada/dune') {
-                        $errors[] = 'composer.lock [development-only] Dune appears in the resolved production dependency graph.';
+                        $errors[] = $lock.' [development-only] Dune appears in the resolved production dependency graph.';
                     }
                 }
             }

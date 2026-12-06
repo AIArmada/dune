@@ -15,9 +15,9 @@ final class ClearCommand extends Command
 
     public function handle(): int
     {
-        $target = FeatureCatalog::cachePath($this->laravel->basePath());
-        if (is_file($target)) {
-            unlink($target);
+        $target = FeatureCatalog::cachePath(base_path());
+        if (is_link($target) || (is_file($target) && ! unlink($target))) {
+            throw new \RuntimeException('Unable to clear platform cache safely.');
         }
         FeatureCatalog::flushMemory();
 

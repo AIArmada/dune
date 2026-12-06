@@ -91,7 +91,8 @@ final class CatalogScanner
             throw new RuntimeException('Missing or escaped feature class: '.$class);
         }
         $reflection = new ReflectionClass($class);
-        if ($reflection->isAbstract() || $reflection->getFileName() === false || realpath($reflection->getFileName()) !== $actual) {
+        $declaredFile = $reflection->getFileName();
+        if ($reflection->isAbstract() || $reflection->getName() !== $class || $declaredFile === false || realpath($declaredFile) !== $actual) {
             throw new RuntimeException('Invalid feature class declaration: '.$class);
         }
 

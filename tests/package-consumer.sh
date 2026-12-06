@@ -59,58 +59,44 @@ final class FeeFactory
     }
 }
 PHP
-cat > packages/ledger/src/Platform/FeatureModule.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace Example\Ledger\Platform;
-use Illuminate\Contracts\Container\Container;
-interface FeatureModule
-{
-    public function register(Container $container): void;
-}
-PHP
-cat > packages/ledger/src/Platform/FeatureCatalog.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace Example\Ledger\Platform;
-use RuntimeException;
-final class FeatureCatalog
-{
-    /** @return list<class-string<FeatureModule>> */
-    public static function load(string $directory, string $namespace): array
-    {
-        $modules = [];
-        foreach (glob($directory.'/Features/*/feature.json') ?: [] as $manifest) {
-            $name = basename(dirname($manifest));
-            $data = json_decode((string) file_get_contents($manifest), true, 512, JSON_THROW_ON_ERROR);
-            $module = $namespace.'\\Features\\'.$name.'\\FeatureModule';
-            if (! is_array($data) || ($data['name'] ?? null) !== $name || ! is_subclass_of($module, FeatureModule::class)) {
-                throw new RuntimeException('Invalid feature manifest');
-            }
-            $modules[] = $module;
-        }
-        return $modules;
-    }
-}
-PHP
 cat > packages/ledger/src/LedgerServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace Example\Ledger;
 use Example\Ledger\Platform\FeatureCatalog;
+use Example\Ledger\Platform\FeatureModule;
+use Example\Ledger\Platform\ExtensionRegistry;
+use Illuminate\Contracts\Foundation\Application;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 final class LedgerServiceProvider extends PackageServiceProvider
 {
+    /** @var list<FeatureModule> */
+    private array $modules = [];
+
     public function configurePackage(Package $package): void
     {
         $package->name('dune-ledger');
     }
     public function packageRegistered(): void
     {
-        foreach (FeatureCatalog::load(__DIR__, __NAMESPACE__) as $module) {
+        $catalog = FeatureCatalog::load(dirname(__DIR__), __NAMESPACE__);
+        $this->app->singleton(ExtensionRegistry::class, fn (Application $app): ExtensionRegistry => new ExtensionRegistry($app, $catalog['extensions']));
+        foreach (array_keys($catalog['features']) as $feature) {
+            $module = __NAMESPACE__.'\\Features\\'.$feature.'\\FeatureModule';
+            if (! is_subclass_of($module, FeatureModule::class)) {
+                throw new RuntimeException('Invalid module.');
+            }
             $instance = new $module;
             $instance->register($this->app);
+            $this->modules[] = $instance;
+        }
+    }
+
+    public function packageBooted(): void
+    {
+        foreach ($this->modules as $module) {
+            $module->boot($this->app);
         }
     }
 }
@@ -145,13 +131,15 @@ namespace Example\Ledger\Features\Billing;
 use Example\Ledger\Features\Billing\Actions\CalculateFee;
 use Example\Ledger\Features\Billing\Api\Fee;
 use Example\Ledger\Platform\FeatureModule as Module;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
 final class FeatureModule implements Module
 {
-    public function register(Container $container): void
+    public function register(Application $app): void
     {
-        $container->bind(Fee::class, CalculateFee::class);
+        $app->bind(Fee::class, CalculateFee::class);
     }
+
+    public function boot(Application $app): void {}
 }
 PHP
 cat > src/QuotesServiceProvider.php <<'PHP'
@@ -224,7 +212,11 @@ cat > phpunit.xml <<'XML'
 </phpunit>
 XML
 
+ln -s vendor/bin/testbench artisan
 composer install --no-interaction --prefer-dist
+vendor/bin/dune scaffold:package packages/ledger/src
+test ! -f packages/ledger/src/Platform/FeatureCatalog.php
+vendor/bin/dune scaffold:package packages/ledger/src --apply
 vendor/bin/dune install
 php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 grep -F 'image: postgres:19' .github/workflows/dune.yml
@@ -275,6 +267,20 @@ test "$(cat ci-marker)" = done
 
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
 DUNE_TEST_PROCESSES=auto vendor/bin/dune tests
+php -r '$file = "composer.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extra"]["dune"]["ci"] = "external"; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
+rm .github/workflows/dune.yml
+vendor/bin/dune sync
+vendor/bin/dune doctor
+test ! -e .github/workflows/dune.yml
+vendor/bin/dune tests:discover discovery-evidence
+vendor/bin/pest --no-tia --fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite --parallel --processes=2 --shard=1/2 --log-junit shard-one.xml
+vendor/bin/pest --no-tia --fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite --parallel --processes=2 --shard=2/2 --log-junit shard-two.xml
+vendor/bin/dune tests:reconcile discovery-evidence shard-one.xml shard-two.xml
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one.xml > missing-shard.log 2>&1; then
+    echo "Dune accepted missing shard evidence" >&2
+    exit 1
+fi
+grep -F '[test-execution]' missing-shard.log
 cp phpunit.xml phpunit.xml.saved
 php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</phpunit>", "<groups><exclude><group>omitted</group></exclude></groups></phpunit>", file_get_contents($file)));'
 if vendor/bin/dune tests > group-selection.log 2>&1; then
