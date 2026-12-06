@@ -273,14 +273,28 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 test ! -e .github/workflows/dune.yml
 vendor/bin/dune tests:discover discovery-evidence
-vendor/bin/pest --no-tia --fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite --parallel --processes=2 --shard=1/2 --log-junit shard-one.xml
-vendor/bin/pest --no-tia --fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite --parallel --processes=2 --shard=2/2 --log-junit shard-two.xml
-vendor/bin/dune tests:reconcile discovery-evidence shard-one.xml shard-two.xml
-if vendor/bin/dune tests:reconcile discovery-evidence shard-one.xml > missing-shard.log 2>&1; then
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 1/2 shard-one
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 2/2 shard-two
+vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one > missing-shard.log 2>&1; then
     echo "Dune accepted missing shard evidence" >&2
     exit 1
 fi
 grep -F '[test-execution]' missing-shard.log
+cp shard-two/receipt.json shard-two/receipt.saved
+php -r '$path = "shard-two/receipt.json"; $receipt = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR); $receipt["status"] = 1; file_put_contents($path, json_encode($receipt, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two > failed-shard.log 2>&1; then
+    echo "Dune accepted failed shard evidence" >&2
+    exit 1
+fi
+grep -F 'Failed shard execution' failed-shard.log
+mv shard-two/receipt.saved shard-two/receipt.json
+printf '\n' >> shard-two/junit.xml
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two > changed-shard.log 2>&1; then
+    echo "Dune accepted modified shard evidence" >&2
+    exit 1
+fi
+grep -F 'digest mismatch' changed-shard.log
 cp phpunit.xml phpunit.xml.saved
 php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</phpunit>", "<groups><exclude><group>omitted</group></exclude></groups></phpunit>", file_get_contents($file)));'
 if vendor/bin/dune tests > group-selection.log 2>&1; then

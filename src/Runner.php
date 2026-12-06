@@ -40,6 +40,9 @@ final readonly class Runner
         if (count($args) === 2 && $args[0] === 'tests:discover') {
             return $this->discoverTo($args[1]);
         }
+        if (count($args) === 4 && $args[0] === 'tests:shard') {
+            return $this->shard($args[1], $args[2], $args[3]);
+        }
         if (count($args) >= 3 && $args[0] === 'tests:reconcile') {
             return $this->reconcile($args[1], array_slice($args, 2));
         }
@@ -77,7 +80,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:reconcile <discovery-directory> <junit-report>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -159,10 +162,7 @@ final readonly class Runner
 
     private function tests(): int
     {
-        $workers = getenv('DUNE_TEST_PROCESSES');
-        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
-            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32 or auto.');
-        }
+        $arguments = $this->testArguments();
         $binary = $this->project->root.'/vendor/bin/pest';
         if (! is_file($binary)) {
             throw new RuntimeException('Missing tool: pest. Run composer install.');
@@ -184,14 +184,7 @@ final readonly class Runner
                 return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
             }
 
-            $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite', '--log-junit', $junit];
-            if ($workers === 'auto') {
-                $arguments[] = '--parallel';
-            } elseif ($workers !== false && (int) $workers > 1) {
-                array_push($arguments, '--parallel', '--processes='.$workers);
-            }
-
-            $result = $this->tool('pest', $arguments);
+            $result = $this->tool('pest', [...$arguments, '--log-junit', $junit]);
             if ($result !== 0) {
                 return $result;
             }
@@ -263,6 +256,32 @@ final readonly class Runner
         return $content;
     }
 
+    /** @return list<string> */
+    private function testArguments(): array
+    {
+        $workers = getenv('DUNE_TEST_PROCESSES');
+        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
+            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32 or auto.');
+        }
+        $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
+        if ($workers === 'auto') {
+            $arguments[] = '--parallel';
+        } elseif ($workers !== false && (int) $workers > 1) {
+            array_push($arguments, '--parallel', '--processes='.$workers);
+        }
+
+        return $arguments;
+    }
+
+    private function evidenceDirectory(string $directory): string
+    {
+        if (file_exists($directory) || is_link($directory) || ! mkdir($directory, 0700)) {
+            throw new RuntimeException('Use a new evidence output directory.');
+        }
+
+        return realpath($directory) ?: throw new RuntimeException('Cannot resolve evidence output.');
+    }
+
     private function discoverTo(string $directory): int
     {
         $inventory = new TestInventory($this->project);
@@ -270,15 +289,55 @@ final readonly class Runner
         if ($errors !== []) {
             return $this->report($errors);
         }
-        if (file_exists($directory) || is_link($directory) || ! mkdir($directory, 0700)) {
-            throw new RuntimeException('Use a new discovery output directory.');
-        }
-        $directory = realpath($directory) ?: throw new RuntimeException('Cannot resolve discovery output.');
+        $directory = $this->evidenceDirectory($directory);
         $xml = $directory.'/discovery.xml';
         $metadata = $this->captureDiscovery($this->project->root.'/vendor/bin/pest', $xml, $directory.'/metadata.json');
         $missing = $inventory->missing($this->readEvidence($xml), $metadata['files']);
 
         return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $missing));
+    }
+
+    private function discoveryDigest(string $directory): string
+    {
+        return hash('sha256', $this->readEvidence($directory.'/discovery.xml')."\0".$this->readEvidence($directory.'/metadata.json'));
+    }
+
+    private function shard(string $discoveryDirectory, string $selection, string $outputDirectory): int
+    {
+        if (preg_match('~^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$~D', $selection, $parts) !== 1 || (int) $parts[1] > (int) $parts[2]) {
+            throw new RuntimeException('Invalid shard selection; use index/total.');
+        }
+        $inventory = new TestInventory($this->project);
+        $errors = $inventory->configurationErrors();
+        if ($errors !== []) {
+            return $this->report($errors);
+        }
+        $metadata = $this->discoveryMetadata($discoveryDirectory.'/metadata.json');
+        $missing = $inventory->missing($this->readEvidence($discoveryDirectory.'/discovery.xml'), $metadata['files']);
+        if ($missing !== []) {
+            return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $missing));
+        }
+        $digest = $this->discoveryDigest($discoveryDirectory);
+        $arguments = $this->testArguments();
+        $directory = $this->evidenceDirectory($outputDirectory);
+        $junit = $directory.'/junit.xml';
+        $status = $this->tool('pest', [...$arguments, '--shard='.$selection, '--log-junit', $junit]);
+        $receipt = [
+            'schema' => 1,
+            'index' => (int) $parts[1],
+            'total' => (int) $parts[2],
+            'status' => $status,
+            'discovery' => $digest,
+            'junit' => is_file($junit) ? hash('sha256', $this->readEvidence($junit)) : null,
+        ];
+        if (file_put_contents($directory.'/receipt.json', json_encode($receipt, JSON_THROW_ON_ERROR)."\n", LOCK_EX) === false) {
+            throw new RuntimeException('Cannot write shard receipt.');
+        }
+        if ($status === 0 && $receipt['junit'] === null) {
+            throw new RuntimeException('Pest did not produce the required shard execution report.');
+        }
+
+        return $status;
     }
 
     /** @param list<string> $reports */
@@ -288,19 +347,32 @@ final readonly class Runner
         $metadata = $this->discoveryMetadata($directory.'/metadata.json');
         $discovery = $this->readEvidence($directory.'/discovery.xml');
         $errors = $inventory->configurationErrors();
-        $paths = [];
+        $digest = $this->discoveryDigest($directory);
         $executions = [];
+        $total = null;
         foreach ($reports as $report) {
-            $content = $this->readEvidence($report);
-            $real = realpath($report) ?: throw new RuntimeException('Cannot resolve execution report.');
-            if (isset($paths[$real])) {
-                throw new RuntimeException('Duplicate execution report: '.$report);
+            $receipt = JsonDocument::decode($this->readEvidence($report.'/receipt.json'), 'shard receipt');
+            $index = $receipt['index'] ?? null;
+            $count = $receipt['total'] ?? null;
+            if (($receipt['schema'] ?? null) !== 1 || ! is_int($index) || ! is_int($count) || $index < 1 || $count < $index || $count > 999999 || ($total !== null && $count !== $total) || isset($executions[$index]) || ($receipt['discovery'] ?? null) !== $digest) {
+                throw new RuntimeException('Invalid, duplicate or mismatched shard receipt: '.$report);
             }
-            $paths[$real] = true;
-            $executions[] = $content;
+            if (($receipt['status'] ?? null) !== 0) {
+                throw new RuntimeException('Failed shard execution: '.$report);
+            }
+            $content = $this->readEvidence($report.'/junit.xml');
+            if (($receipt['junit'] ?? null) !== hash('sha256', $content)) {
+                throw new RuntimeException('Shard execution report digest mismatch: '.$report);
+            }
+            $total = $count;
+            $executions[$index] = $content;
         }
+        if ($total === null || count($executions) !== $total) {
+            $errors[] = '[test-execution] Incomplete shard receipt set.';
+        }
+        ksort($executions);
 
-        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'])), ...$inventory->distributedExecutionErrors($discovery, $executions, $metadata['identities'])]);
+        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'])]);
     }
 
     /** @param list<string> $args */
