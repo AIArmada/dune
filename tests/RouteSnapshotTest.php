@@ -18,5 +18,16 @@ it('detects changed middleware order and route multiplicity', function (): void 
 });
 
 it('rejects malformed route snapshots', function (): void {
-    expect(fn () => RouteSnapshot::compare([['uri' => 'orders']], []))->toThrow(RuntimeException::class);
+    expect(fn () => RouteSnapshot::compare([['uri' => 'orders']], []))->toThrow(RuntimeException::class)
+        ->and(RouteSnapshot::decode('[]'))->toBe([]);
+    foreach ([
+        '{}',
+        '{"0":{"method":"GET","uri":"orders","middleware":[]}}',
+        '[["GET","orders",[]]]',
+        '[{"method":1,"uri":"orders","middleware":[]}]',
+        '[{"method":"GET","uri":"orders","middleware":{}}]',
+        '[{"method":"GET","uri":"orders","middleware":[1]}]',
+    ] as $snapshot) {
+        expect(fn () => RouteSnapshot::decode($snapshot))->toThrow(RuntimeException::class);
+    }
 });

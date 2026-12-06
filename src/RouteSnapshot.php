@@ -22,17 +22,23 @@ final class RouteSnapshot
     /** @return list<array<string, mixed>> */
     public static function decode(string $raw): array
     {
-        $rows = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        $rows = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
         if (! is_array($rows) || ! array_is_list($rows)) {
             throw new RuntimeException('Expected an artisan route:list --json array.');
         }
         $result = [];
         foreach ($rows as $row) {
-            if (! is_array($row) || ! isset($row['method'], $row['uri'], $row['middleware'])) {
+            if (! is_object($row)) {
+                throw new RuntimeException('Invalid route snapshot row.');
+            }
+            $row = get_object_vars($row);
+            if (! isset($row['method'], $row['uri'], $row['middleware'])) {
                 throw new RuntimeException('Invalid route snapshot row.');
             }
             $result[] = ['method' => $row['method'], 'uri' => $row['uri'], 'middleware' => $row['middleware'], 'domain' => $row['domain'] ?? null, 'name' => $row['name'] ?? null];
         }
+
+        self::counts($result);
 
         return $result;
     }

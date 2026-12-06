@@ -202,9 +202,11 @@ final readonly class Runner
             throw new RuntimeException('Existing platform cache detected. Clear it explicitly before cache verification.');
         }
         $result = 0;
+        $platformAttempted = false;
         try {
             $before = $this->captureRoutes($environment);
             if ($platform) {
+                $platformAttempted = true;
                 $result = $this->artisan(['platform:cache'], $environment);
             }
             if ($result === 0) {
@@ -219,12 +221,15 @@ final readonly class Runner
                 $result = $comparison['same'] ? 0 : 1;
             }
         } finally {
-            if ($platform) {
-                $result = max($result, $this->artisan(['platform:clear'], $environment));
-            }
-            foreach ($environment as $file) {
-                if (is_file($file) && ! unlink($file)) {
-                    $result = max($result, 1);
+            try {
+                if ($platformAttempted) {
+                    $result = max($result, $this->artisan(['platform:clear'], $environment));
+                }
+            } finally {
+                foreach ($environment as $file) {
+                    if (is_file($file) && ! unlink($file)) {
+                        $result = max($result, 1);
+                    }
                 }
             }
         }
