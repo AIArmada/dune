@@ -112,7 +112,7 @@ final readonly class TestInventory
     public function missing(string $discovery, array $pestFiles): array
     {
         $document = new DOMDocument;
-        if (! $document->loadXML($discovery, LIBXML_NONET) || $document->documentElement?->localName !== 'testSuite') {
+        if (! $document->loadXML($discovery, LIBXML_NONET) || $document->documentElement?->localName !== 'testSuite' || $document->doctype !== null) {
             throw new RuntimeException('Invalid PHPUnit test discovery document.');
         }
         $discovered = [];

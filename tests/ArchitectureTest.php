@@ -902,3 +902,20 @@ it('verifies duplicate JSON keys after large string values', function (): void {
         ->and(fn () => JsonDocument::decode(substr($document, 0, -1).',"name":"two"}', 'large.json'))
         ->toThrow(RuntimeException::class, 'Duplicate JSON key name');
 });
+
+it('rejects noncanonical source aliases and dangling symlink roots instead of silently omitting them', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $manifest = $project->manifest();
+        $manifest['autoload']['psr-4']['Example\\Alias\\'] = 'app//Features/Billing/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Unsafe PSR-4 source path');
+        $manifest['autoload']['psr-4']['Example\\Alias\\'] = 'dangling/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        symlink($project->root.'/missing', $project->root.'/dangling');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Symlinked PSR-4 source path');
+        unset($manifest['autoload']['psr-4']['Example\\Alias\\']);
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        symlink($project->root.'/missing-tests', $project->root.'/tests');
+        expect(fn () => $project->paths())->toThrow(RuntimeException::class, 'Symlinked auxiliary directory');
+    });
+});

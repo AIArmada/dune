@@ -82,7 +82,7 @@ final readonly class Project
                     throw new RuntimeException('Invalid production autoload '.$kind.': '.$file);
                 }
                 foreach ($values as $value) {
-                    if (! is_string($value) || $value === '' || str_starts_with($value, '/') || str_contains($value, '\\') || str_contains($value, '..') || preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)|[*?]~', $value) === 1) {
+                    if (! is_string($value) || $value === '' || str_starts_with($value, '/') || str_contains($value, '//') || str_contains($value, '\\') || str_contains($value, '..') || preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)|[*?]~', $value) === 1) {
                         throw new RuntimeException('Unsafe production autoload '.$kind.': '.$file);
                     }
                     $entries[] = ['kind' => $kind, 'path' => trim($prefix.$value, '/')];
@@ -105,7 +105,7 @@ final readonly class Project
                     continue;
                 }
                 foreach (is_array($paths) ? $paths : [$paths] as $path) {
-                    if (! is_string($path) || $path === '' || str_starts_with($path, '/') || str_contains($path, '..')) {
+                    if (! is_string($path) || $path === '' || str_starts_with($path, '/') || str_contains($path, '//') || str_contains($path, '..')) {
                         throw new RuntimeException('Unsafe PSR-4 source path: '.$file);
                     }
                     $relative = trim($prefix.$path, '/');
@@ -130,9 +130,12 @@ final readonly class Project
 
                         continue;
                     }
+                    if ($this->hasSymlink($relative)) {
+                        throw new RuntimeException('Symlinked PSR-4 source path: '.$relative);
+                    }
                     if (is_dir($this->root.'/'.$relative)) {
                         $real = realpath($this->root.'/'.$relative);
-                        if ($this->hasSymlink($relative) || $real === false || ! str_starts_with($real, $this->root.'/')) {
+                        if ($real === false || $real !== $this->root.'/'.$relative) {
                             throw new RuntimeException('Source path escapes project: '.$relative);
                         }
                         $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];
@@ -197,6 +200,9 @@ final readonly class Project
     {
         $paths = array_column($this->sources(), 'path');
         foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $path) {
+            if ($this->hasSymlink($path)) {
+                throw new RuntimeException('Symlinked auxiliary directory: '.$path);
+            }
             if (is_dir($this->root.'/'.$path)) {
                 $paths[] = $path;
             }
@@ -206,6 +212,9 @@ final readonly class Project
             $package = substr(dirname($manifest), strlen($this->root) + 1);
             foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $directory) {
                 $path = $package.'/'.$directory;
+                if ($this->hasSymlink($path)) {
+                    throw new RuntimeException('Symlinked auxiliary directory: '.$path);
+                }
                 if (is_dir($this->root.'/'.$path)) {
                     $paths[] = $path;
                 }

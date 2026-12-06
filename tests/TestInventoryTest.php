@@ -21,7 +21,8 @@ it('detects undiscovered monorepo tests and resolves Pest evaluated classes with
         expect($inventory->missing($wrap($root), $map))->toBe(['packages/ledger/tests/WriteTest.php'])
             ->and($inventory->missing($wrap($root.$package), $map))->toBe([])
             ->and($inventory->missing($wrap(''), $map))->toBe(['packages/ledger/tests/WriteTest.php', 'tests/RootTest.php'])
-            ->and($inventory->missing($wrap($package), $map))->toBe(['tests/RootTest.php']);
+            ->and($inventory->missing($wrap($package), $map))->toBe(['tests/RootTest.php'])
+            ->and(fn () => $inventory->missing('<!DOCTYPE testSuite>'.$wrap($root.$package), $map))->toThrow(RuntimeException::class, 'Invalid PHPUnit test discovery document');
     });
 });
 
