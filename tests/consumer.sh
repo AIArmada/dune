@@ -328,6 +328,18 @@ if grep -E '[1-9][0-9]* failed' skipped.log; then
 fi
 rm tests/RuntimeSkipTest.php
 
+find app/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > platform-before-sync.txt
+sha256sum app/Features/Greeting/feature.json app/Features/Greeting/FeatureServiceProvider.php bootstrap/providers.php > feature-before-sync.txt
+vendor/bin/dune scaffold:sync app
+sha256sum -c platform-before-sync.txt
+vendor/bin/dune scaffold:sync app --apply
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+sha256sum -c platform-before-sync.txt
+sha256sum -c feature-before-sync.txt
+vendor/bin/dune check
+
 vendor/bin/dune routes:snapshot > before.json
 vendor/bin/dune cache:check > cache-comparison.json
 grep -F '"same": true' cache-comparison.json
@@ -382,7 +394,7 @@ fi
 grep -F '.dune/phpstan.neon' drift.log
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
-APP_ENV=production composer install --no-dev --no-interaction --prefer-dist
+APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
 php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:cache

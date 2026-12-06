@@ -341,6 +341,18 @@ PHP
     rm tests/ParallelFailureTest.php
 done
 
+find packages/ledger/src/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > package-platform-before-sync.txt
+sha256sum packages/ledger/src/Features/Billing/feature.json packages/ledger/src/Features/Billing/FeatureModule.php packages/ledger/src/LedgerServiceProvider.php > package-feature-before-sync.txt
+vendor/bin/dune scaffold:sync packages/ledger/src
+sha256sum -c package-platform-before-sync.txt
+vendor/bin/dune scaffold:sync packages/ledger/src --apply
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+sha256sum -c package-platform-before-sync.txt
+sha256sum -c package-feature-before-sync.txt
+vendor/bin/dune check
+
 vendor/bin/dune inventory > inventory.json
 php -r '
 $rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);

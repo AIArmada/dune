@@ -141,13 +141,13 @@ it('writes a shard receipt even when Pest leaves empty or missing execution evid
         'discovery/discovery.xml' => '<testSuite><testMethod id="one"/></testSuite>',
         'discovery/metadata.json' => '{"files":{},"identities":{"one":"Example::one"}}',
     ]), function (Project $project) use ($status, $report): void {
-        $executor = new class($status, $report) implements ProcessExecutor
+        $executor = new readonly class($status, $report) implements ProcessExecutor
         {
-            public function __construct(private readonly int $status, private readonly string $report) {}
+            public function __construct(private int $status, private string $report) {}
 
             public function execute(array $command, string $directory, array $environment): int
             {
-                $junit = $command[array_key_last($command)];
+                $junit = array_last($command);
                 if ($this->report === 'empty') {
                     file_put_contents($junit, '');
                 } elseif ($this->report === 'symlink') {
