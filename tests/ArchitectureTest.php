@@ -1004,3 +1004,23 @@ it('generates shallow event checkout with credentials disabled', function (): vo
             ->not->toContain('head.repo.full_name', 'head.ref', 'fetch-depth: 0', 'git checkout --detach');
     });
 });
+
+it('keeps read-through cache and unresolved pivot mutations subject to resource ownership', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"table:invoice_tags":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { Cache::store("billing")->remember("key", 60, static fn (): int => 1); $query->from("invoice_tags")->insert(["invoice_id" => 1, "tag_id" => 2]); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Contracts\\Cache\\Repository; final readonly class Bad { public function run(Repository $cache): void { $cache->remember("key", 60, static fn (): int => 1); $cache->rememberForever("key", static fn (): int => 1); Cache::store("billing")->put("key", 1); } }',
+        'app/Features/Billing/Persistence/Pivot.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Persistence; use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany; final readonly class Pivot { public function run(BelongsToMany $relation): void { $relation->sync([1, 2]); } }',
+    ]), function (Project $project): void {
+        $manifest = $project->manifest('app/Features/Billing/feature.json');
+        $manifest['owns']['table:invoices'][] = 'App\\Features\\Billing\\Persistence\\Pivot';
+        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Persistence/Pivot.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['totals']['file_errors'])->toBe(4)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php', 'Pivot.php')
+            ->and($process->getOutput())->not->toContain('Issue.php');
+    });
+});

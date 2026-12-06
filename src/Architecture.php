@@ -113,7 +113,7 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1) || ($feature !== null && in_array($feature, $catalog?->features ?? [], true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
+        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
         $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
         $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ! array_any($sources, static fn (array $candidate): bool => $candidate['application']));
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);

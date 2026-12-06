@@ -286,7 +286,7 @@ final readonly class Project
         $files = [];
         $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
         $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file): bool {
-            $relative = substr($file->getPathname(), strlen($this->root) + 1);
+            $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
             if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $relative) === 1) {
                 return false;
             }
@@ -299,7 +299,7 @@ final readonly class Project
         $iterator = new RecursiveIteratorIterator($filter);
         foreach ($iterator as $file) {
             if ($file instanceof SplFileInfo && $file->isFile() && $file->getExtension() === 'php' && ! str_ends_with($file->getFilename(), '.blade.php')) {
-                $files[] = substr($file->getPathname(), strlen($this->root) + 1);
+                $files[] = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
             }
         }
         sort($files);

@@ -39,6 +39,7 @@ final readonly class Catalog
                 throw new RuntimeException('Invalid feature directory, missing manifest or module: '.$directory);
             }
             $realFolder = realpath($directory);
+            $realFolder = $realFolder === false ? false : str_replace('\\', '/', $realFolder);
             if ($realFolder === false || ! str_starts_with($realFolder, $project->root.'/') || is_link($directory) || is_link($project->root.'/'.$manifest) || is_link($directory.'/'.$module)) {
                 throw new RuntimeException('Feature files must reside inside the project: '.$manifest);
             }
@@ -59,7 +60,7 @@ final readonly class Catalog
                         throw new RuntimeException('Invalid declared writer in '.$manifest.' for '.$resource);
                     }
                     $writerFile = realpath($directory.'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php');
-                    if ($writerFile === false || ! str_starts_with($writerFile, $realFolder.'/')) {
+                    if ($writerFile === false || ! str_starts_with(str_replace('\\', '/', $writerFile), $realFolder.'/')) {
                         throw new RuntimeException('Writer escapes the owning feature: '.$class);
                     }
                     if (! isset($validated[$class])) {
@@ -84,7 +85,7 @@ final readonly class Catalog
                         throw new RuntimeException('Invalid extension class in '.$manifest);
                     }
                     $extensionFile = realpath($directory.'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php');
-                    if ($extensionFile === false || ! str_starts_with($extensionFile, $realFolder.'/')) {
+                    if ($extensionFile === false || ! str_starts_with(str_replace('\\', '/', $extensionFile), $realFolder.'/')) {
                         throw new RuntimeException('Extension escapes the owning feature: '.$class);
                     }
                     if (! isset($validated[$class])) {
