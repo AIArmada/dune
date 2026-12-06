@@ -661,8 +661,10 @@ it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', functio
         expect($installer->managedFiles()['.github/workflows/dune.yml'])->not->toContain('postgres:19');
         file_put_contents($project->root.'/artisan', '<?php declare(strict_types=1);');
         $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain('image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19', "php-version: '8.5'", 'php vendor/bin/dune doctor', 'run: composer ci', 'Generate disposable application key', "DB_DATABASE: 'dune'")
+        expect($workflow)->toContain('composer run-script --if-defined dune:prepare', 'DUNE_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}', 'DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES', 'image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19', "php-version: '8.5'", 'php vendor/bin/dune doctor', 'run: composer ci', 'Generate disposable application key', "DB_DATABASE: 'dune'")
             ->and($workflow)->not->toContain('postgres:18');
+        expect(strpos($workflow, 'composer run-script --if-defined dune:prepare'))->toBeLessThan(strpos($workflow, 'php vendor/bin/dune doctor'))
+            ->and(strpos($workflow, 'php vendor/bin/dune doctor'))->toBeLessThan(strpos($workflow, 'run: composer ci'));
         file_put_contents($project->root.'/phpunit.xml', '<phpunit><php><env name="DB_DATABASE" value="ilmu360_test" force="true"/></php></phpunit>');
         $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
         expect($workflow)->toContain("DB_DATABASE: 'ilmu360_test'", "POSTGRES_DB: 'ilmu360_test'", 'pg_isready -U dune -d ilmu360_test');

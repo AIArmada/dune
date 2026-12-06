@@ -24,5 +24,9 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: composer install --no-interaction --prefer-dist
+      - name: Prepare consumer CI services
+        run: composer run-script --if-defined dune:prepare
       - run: php bin/dune doctor
       - run: composer ci
+        env:
+          DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES || '1' }}

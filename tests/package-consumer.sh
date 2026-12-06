@@ -28,7 +28,7 @@ cat > composer.json <<'JSON'
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
-    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
+    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "dune:prepare": "@php -r \"file_put_contents('prepare-marker', 'ready');\"", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
@@ -235,6 +235,8 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
+composer run-script --if-defined dune:prepare
+test "$(cat prepare-marker)" = ready
 mkdir bootstrap/cache
 printf '%s\n' '<?php return array();' > bootstrap/cache/generated.php
 vendor/bin/dune doctor
