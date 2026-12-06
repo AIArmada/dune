@@ -189,6 +189,7 @@ it('enforces explicit feature HTTP route groups including nested groups', functi
     duneFixture(duneApp([
         'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["web"])->group(function (): void { Route::prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); });',
         'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => "api", "prefix" => "billing", "as" => "billing."], function (): void { Route::get("/", fn () => "ok"); });',
+        'app/Features/Billing/Routes/named.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(routes: function (): void { Route::get("/", fn () => "ok"); }, attributes: ["middleware" => "api", "prefix" => "billing", "as" => "billing."]);',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($project->root.'/app/Features/Billing/Routes/web.php', '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::get("/", fn () => "bad");');

@@ -87,11 +87,15 @@ final class RouteGroupCheck
         foreach ($methods as $method) {
             $flags |= self::GROUP_KEYS[$method] ?? 0;
         }
-        $arg = $group->args[0] ?? null;
-        if ($arg instanceof Node\Arg && $arg->value instanceof Node\Expr\Array_) {
-            foreach ($arg->value->items as $item) {
-                if ($item->key instanceof Node\Scalar\String_) {
-                    $flags |= self::GROUP_KEYS[$item->key->value] ?? 0;
+        if ($group instanceof Node\Expr\StaticCall) {
+            foreach ($group->args as $index => $arg) {
+                if (! $arg instanceof Node\Arg || $arg->unpack || ($arg->name?->toString() !== 'attributes' && ($index !== 0 || $arg->name !== null)) || ! $arg->value instanceof Node\Expr\Array_) {
+                    continue;
+                }
+                foreach ($arg->value->items as $item) {
+                    if ($item->key instanceof Node\Scalar\String_) {
+                        $flags |= self::GROUP_KEYS[$item->key->value] ?? 0;
+                    }
                 }
             }
         }
