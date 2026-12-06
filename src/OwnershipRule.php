@@ -37,6 +37,8 @@ final class OwnershipRule implements Rule
 
     private readonly string $projectRoot;
 
+    private readonly ?string $applicationDirectory;
+
     /** @var array<string, list<string>> */
     private array $tables = [];
 
@@ -44,6 +46,7 @@ final class OwnershipRule implements Rule
     {
         $project = new Project($projectRoot);
         $this->projectRoot = $project->root;
+        $this->applicationDirectory = $project->applicationDirectory();
         $this->catalogs = new CatalogSet($project);
     }
 
@@ -75,7 +78,9 @@ final class OwnershipRule implements Rule
             return [];
         }
         $relative = substr($file, strlen($this->projectRoot) + 1);
-        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $relative)) {
+        $application = $this->applicationDirectory;
+        $auxiliary = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
+        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $auxiliary)) {
             return [];
         }
         foreach ($this->catalogs->catalogs as $catalog) {
@@ -91,7 +96,7 @@ final class OwnershipRule implements Rule
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
-        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $relative) === 1;
+        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $auxiliary) === 1;
         foreach ($this->catalogs->catalogs as $catalog) {
             if (str_starts_with($relative, $catalog->source['path'].'/')) {
                 $inRuntime = true;
@@ -132,7 +137,7 @@ final class OwnershipRule implements Rule
         }
         $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $connection;
         $schema = in_array($method, $schemaMethods, true) && $schemaReceiver;
-        if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $relative)) {
+        if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary)) {
             return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
         }
         if ($transaction || $schema) {
@@ -151,10 +156,10 @@ final class OwnershipRule implements Rule
 
                 return [];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+            if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Auxiliary database files must delegate transaction boundaries to owning Actions.')->identifier('architecture.transactionOwner')->build()];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
             }
 
@@ -215,10 +220,10 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
-        if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+        if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Auxiliary database files must delegate durable mutations to their owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
-        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
         }
 

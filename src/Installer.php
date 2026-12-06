@@ -44,7 +44,7 @@ final readonly class Installer
         $manifest = $this->project->manifest();
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
-        $laravel = $this->project->isLaravelApplication() || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
+        $laravel = $this->project->applicationDirectory() !== null || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
         $stan = $laravel && ! $this->larastanAutomaticallyIncluded()
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
@@ -127,7 +127,7 @@ YAML;
             $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
             $workflow = str_replace('        run: php '.$binary." ci:prepare\n", '        run: php '.$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
             $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
-            if ($this->project->isLaravelApplication()) {
+            if ($this->project->applicationDirectory() !== null) {
                 $key = <<<'YAML'
       - name: Generate disposable application key
         run: php -r 'echo "APP_KEY=base64:".base64_encode(random_bytes(32)).PHP_EOL;' >> "$GITHUB_ENV"
@@ -145,7 +145,7 @@ YAML;
      */
     private function configurationDirectories(array $projectPaths): array
     {
-        $directories = array_values(array_filter($projectPaths, static fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $path) === 1));
+        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $this->project->auxiliaryPath($path)) === 1));
         foreach ($this->project->sources() as $source) {
             foreach (glob($this->project->root.'/'.$source['path'].'/Features/*/Config', GLOB_ONLYDIR) ?: [] as $directory) {
                 if (preg_match('/^[A-Z][A-Za-z0-9]*$/D', basename(dirname($directory))) !== 1 || ! is_file(dirname($directory).'/feature.json')) {

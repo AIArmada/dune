@@ -105,7 +105,7 @@ final readonly class Runner
             return $this->report($drift);
         }
         $result = $this->process(['composer', 'test']);
-        if ($result === 0 && $this->project->isLaravelApplication()) {
+        if ($result === 0 && $this->project->applicationDirectory() !== null) {
             return $this->cacheCheck();
         }
 
@@ -211,8 +211,9 @@ final readonly class Runner
             array_pop($args);
         }
         $scaffolder = new Scaffolder($this->project);
+        $application = $this->project->applicationDirectory();
         $files = match ($args[0]) {
-            'scaffold:app' => count($args) === 1 && $this->project->isLaravelApplication() ? $scaffolder->platform('app') : throw new RuntimeException('Use scaffold:app in a Laravel application.'),
+            'scaffold:app' => count($args) === 1 && $application !== null ? $scaffolder->platform(ltrim($application.'/app', '/')) : throw new RuntimeException('Use scaffold:app in a Laravel application.'),
             'scaffold:package' => count($args) === 2 ? $scaffolder->platform($args[1]) : throw new RuntimeException('Supply a production package source root.'),
             'scaffold:feature' => count($args) === 3 ? $scaffolder->feature($args[1], $args[2]) : throw new RuntimeException('Supply a source root and feature name.'),
             default => throw new RuntimeException('Unknown scaffold command.'),
@@ -320,8 +321,9 @@ final readonly class Runner
     {
         $prefix = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
         $environment = ['APP_ROUTES_CACHE' => $prefix.'-routes.php', 'APP_CONFIG_CACHE' => $prefix.'-config.php'];
-        $platform = is_file($this->project->root.'/app/Platform/FeatureCatalog.php');
-        if ($platform && is_file($this->project->root.'/bootstrap/cache/platform.php')) {
+        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
+        $platform = is_file($root.'/app/Platform/FeatureCatalog.php');
+        if ($platform && is_file($root.'/bootstrap/cache/platform.php')) {
             throw new RuntimeException('Existing platform cache detected. Clear it explicitly before cache verification.');
         }
         $result = 0;
@@ -366,11 +368,9 @@ final readonly class Runner
      */
     private function captureRoutes(array $environment): array
     {
-        if (! $this->project->isLaravelApplication()) {
-            throw new RuntimeException('This verification command requires a Laravel application.');
-        }
+        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
 
-        return RouteSnapshot::decode($this->executor->capture([PHP_BINARY, 'artisan', 'route:list', '--json'], $this->project->root, $environment));
+        return RouteSnapshot::decode($this->executor->capture([PHP_BINARY, 'artisan', 'route:list', '--json'], $root, $environment));
     }
 
     /**
@@ -379,11 +379,9 @@ final readonly class Runner
      */
     private function artisan(array $args, array $environment): int
     {
-        if (! $this->project->isLaravelApplication()) {
-            throw new RuntimeException('This verification command requires a Laravel application.');
-        }
+        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
 
-        return $this->process([PHP_BINARY, 'artisan', ...$args], $environment);
+        return $this->executor->execute([PHP_BINARY, 'artisan', ...$args], $root, $environment);
     }
 
     /**

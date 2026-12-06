@@ -8,6 +8,7 @@ use AIArmada\Dune\JsonDocument;
 use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\OwnershipRule;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\Scaffolder;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
@@ -1102,7 +1103,7 @@ it('supports externally orchestrated CI without modifying consumer workflows', f
 
 it('previews and generates canonical runtime files without overwriting consumer code', function (): void {
     duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
-        $scaffolder = new \AIArmada\Dune\Scaffolder($project);
+        $scaffolder = new Scaffolder($project);
         $platform = $scaffolder->platform('app');
         expect($scaffolder->plan($platform, false))->toHaveCount(6)
             ->and(is_dir($project->root.'/app/Platform'))->toBeFalse();
@@ -1132,5 +1133,28 @@ it('requires finite manifest-owned configurable table targets in modular package
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return config("ledger.table", "entries"); } }');
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+    });
+});
+
+it('scans an explicitly configured nested Laravel host alongside monorepo packages', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host","ci":"external"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
+        'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',
+        'host/artisan' => '<?php declare(strict_types=1);',
+        'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
+        'host/config/example.php' => '<?php declare(strict_types=1); return ["name" => env("EXAMPLE")];',
+        'host/bootstrap/cache/services.php' => '<?php return [];',
+        'host/tests/HostTest.php' => '<?php declare(strict_types=1);',
+    ], function (Project $project): void {
+        expect($project->applicationDirectory())->toBe('host')
+            ->and(array_column($project->sources(), 'path'))->toContain('host/app', 'packages/ledger/src')
+            ->and($project->paths())->toContain('host/config', 'host/bootstrap', 'host/tests')
+            ->and($project->phpFiles('host/bootstrap'))->toBe([])
+            ->and(new Architecture($project)->check())->toBe([])
+            ->and(new Installer($project)->managedFiles()['.dune/phpstan.neon'])->toContain('host/config');
+        file_put_contents($project->root.'/host/config/example.php', '<?php return [];');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('host/config/example.php:1 [strict-types]');
     });
 });

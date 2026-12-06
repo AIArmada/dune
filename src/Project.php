@@ -65,6 +65,54 @@ final readonly class Project
         return is_file($artisan);
     }
 
+    public function applicationDirectory(): ?string
+    {
+        $manifest = $this->manifest();
+        $extra = $manifest['extra'] ?? [];
+        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
+        $directory = is_array($dune) ? ($dune['application'] ?? null) : null;
+        if ($directory === null) {
+            return $this->isLaravelApplication() ? '' : null;
+        }
+        if (! is_string($directory) || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $directory) !== 1 || in_array(strtolower($directory), ['app', 'src', 'packages', 'tests', 'vendor', 'node_modules', 'bootstrap', 'database', 'config', 'routes', 'storage'], true) || $this->isLaravelApplication() || $this->hasSymlink($directory.'/artisan') || $this->hasSymlink($directory.'/composer.json') || ! is_file($this->root.'/'.$directory.'/artisan') || ! is_file($this->root.'/'.$directory.'/composer.json')) {
+            throw new RuntimeException('Invalid nested Laravel application directory in Composer extra.dune.application.');
+        }
+
+        return $directory;
+    }
+
+    public function applicationPath(): ?string
+    {
+        $directory = $this->applicationDirectory();
+
+        return $directory === null ? null : rtrim($this->root.'/'.$directory, '/');
+    }
+
+    public function auxiliaryPath(string $relative): string
+    {
+        $directory = $this->applicationDirectory();
+        if ($directory !== null && $directory !== '' && str_starts_with($relative, $directory.'/')) {
+            return substr($relative, strlen($directory) + 1);
+        }
+
+        return $relative;
+    }
+
+    /** @return list<string> */
+    private function manifestPaths(): array
+    {
+        $manifests = ['composer.json'];
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $path) {
+            $manifests[] = substr($path, strlen($this->root) + 1);
+        }
+        $application = $this->applicationDirectory();
+        if ($application !== null && $application !== '') {
+            $manifests[] = $application.'/composer.json';
+        }
+
+        return $manifests;
+    }
+
     public function usesExternalCi(): bool
     {
         $manifest = $this->manifest();
@@ -81,10 +129,7 @@ final readonly class Project
     /** @return list<string> */
     public function developmentDependencyErrors(): array
     {
-        $manifests = ['composer.json'];
-        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $path) {
-            $manifests[] = substr($path, strlen($this->root) + 1);
-        }
+        $manifests = $this->manifestPaths();
         $errors = [];
         foreach ($manifests as $path) {
             $require = $this->manifest($path)['require'] ?? [];
@@ -111,10 +156,8 @@ final readonly class Project
     /** @return list<array{namespace: string, path: string, application: bool}> */
     public function sources(): array
     {
-        $manifests = ['composer.json'];
-        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $file) {
-            $manifests[] = substr($file, strlen($this->root) + 1);
-        }
+        $manifests = $this->manifestPaths();
+        $application = $this->applicationDirectory();
         $sources = [];
         $entries = [];
         $databaseMappings = [];
@@ -146,9 +189,9 @@ final readonly class Project
                 if (! is_string($namespace) || $namespace === '') {
                     throw new RuntimeException('Dune requires a nonempty PSR-4 namespace: '.$file);
                 }
-                if ($file === 'composer.json' && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                if (($file === 'composer.json' || ($application !== null && $file === $application.'/composer.json')) && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
-                    if (! is_string($paths) || ! in_array($paths, [$expected, $expected.'/'], true) || $this->hasSymlink($expected)) {
+                    if (! is_string($paths) || ! in_array($paths, [$expected, $expected.'/'], true) || $this->hasSymlink($prefix.$expected)) {
                         throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
                     }
 
@@ -162,7 +205,7 @@ final readonly class Project
                     if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
-                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $relative)) {
+                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $this->auxiliaryPath($relative))) {
                         $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
 
                         continue;
@@ -230,7 +273,8 @@ final readonly class Project
                 }
             }
         }
-        if ($this->isLaravelApplication() && ($namespaces['app'] ?? null) !== 'App') {
+        $applicationSource = $application === null ? null : ltrim($application.'/app', '/');
+        if ($applicationSource !== null && ($namespaces[$applicationSource] ?? null) !== 'App') {
             throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
         }
         foreach ($entries as $entry) {
@@ -258,8 +302,11 @@ final readonly class Project
             }
         }
 
-        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $manifest) {
-            $package = substr(dirname($manifest), strlen($this->root) + 1);
+        foreach ($this->manifestPaths() as $manifest) {
+            if ($manifest === 'composer.json') {
+                continue;
+            }
+            $package = dirname($manifest);
             foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $directory) {
                 $path = $package.'/'.$directory;
                 if ($this->hasSymlink($path)) {
@@ -319,9 +366,11 @@ final readonly class Project
         }
         $files = [];
         $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
-        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file): bool {
+        $application = $this->applicationDirectory();
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($application): bool {
             $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
-            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $relative) === 1) {
+            $local = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
+            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $local) === 1) {
                 return false;
             }
             if ($file->isLink()) {

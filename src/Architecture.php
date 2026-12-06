@@ -109,13 +109,14 @@ final readonly class Architecture
         $finder = new NodeFinder;
         $source = $catalog?->source;
         $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
+        $auxiliary = $this->project->auxiliaryPath($file);
         $namespace = $source['namespace'] ?? '';
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
-        $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
-        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ! array_any($sources, static fn (array $candidate): bool => $candidate['application']));
+        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $auxiliary) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
+        $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $auxiliary) === 1;
+        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ($auxiliary === $file && $this->project->applicationDirectory() !== '' && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && $candidate['path'] === 'app')));
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         if ($feature !== null) {
             $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
@@ -242,7 +243,7 @@ final readonly class Architecture
                 }
                 $otherLocal = substr($target, strlen($targetNamespace) + 1);
                 if ($source === null) {
-                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $file) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\')) {
+                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\')) {
                         $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
                     }
 
