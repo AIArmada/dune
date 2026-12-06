@@ -154,15 +154,20 @@ final readonly class TestInventory
      */
     public function executionErrors(string $discovery, string $execution, array $identities): array
     {
+        return $this->distributedExecutionErrors($discovery, [$execution], $identities);
+    }
+
+    /**
+     * @param  list<string>  $executions
+     * @param  array<string, mixed>  $identities
+     * @return list<string>
+     */
+    public function distributedExecutionErrors(string $discovery, array $executions, array $identities): array
+    {
         $selected = new DOMDocument;
-        $executed = new DOMDocument;
         if (! $selected->loadXML($discovery, LIBXML_NONET) || $selected->documentElement?->localName !== 'testSuite' || $selected->doctype !== null) {
             throw new RuntimeException('Invalid PHPUnit test discovery document.');
         }
-        if (! $executed->loadXML($execution, LIBXML_NONET) || ! in_array($executed->documentElement?->localName, ['testsuites', 'testsuite'], true) || $executed->doctype !== null) {
-            throw new RuntimeException('Invalid PHPUnit execution report.');
-        }
-
         $expected = [];
         $selectedIds = [];
         foreach ($selected->getElementsByTagName('testMethod') as $method) {
@@ -181,14 +186,28 @@ final readonly class TestInventory
         }
 
         $actual = [];
-        foreach ($executed->getElementsByTagName('testcase') as $case) {
-            $class = $case->getAttribute('class');
-            $file = $case->getAttribute('file');
-            $key = $class === '' ? 'phpt:'.(realpath($file) ?: $file) : $class.'::'.$case->getAttribute('name');
-            $actual[$key] = ($actual[$key] ?? 0) + 1;
+        $errors = [];
+        if ($executions === []) {
+            $errors[] = '[test-execution] No execution reports supplied.';
+        }
+        foreach ($executions as $index => $execution) {
+            $executed = new DOMDocument;
+            if (! $executed->loadXML($execution, LIBXML_NONET) || ! in_array($executed->documentElement?->localName, ['testsuites', 'testsuite'], true) || $executed->doctype !== null) {
+                throw new RuntimeException('Invalid PHPUnit execution report.');
+            }
+            foreach ($executed->getElementsByTagName('testcase') as $case) {
+                $class = $case->getAttribute('class');
+                $file = $case->getAttribute('file');
+                $key = $class === '' ? 'phpt:'.(realpath($file) ?: $file) : $class.'::'.$case->getAttribute('name');
+                $actual[$key] = ($actual[$key] ?? 0) + 1;
+                foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {
+                    if ($case->getElementsByTagName($status)->length > 0) {
+                        $errors[] = '[test-execution] Report '.($index + 1).' contains '.$status.' test: '.$key.'.';
+                    }
+                }
+            }
         }
 
-        $errors = [];
         foreach (array_diff_key($identities, $selectedIds) as $id => $key) {
             $errors[] = '[test-execution] Loaded test omitted during discovery: '.$id.'.';
         }

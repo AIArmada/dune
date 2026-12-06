@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform;
+
+use RuntimeException;
+
+final class FeatureCatalog
+{
+    /** @var array<string, array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>}> */
+    private static array $memory = [];
+
+    public static function flushMemory(): void
+    {
+        self::$memory = [];
+    }
+
+    public static function cachePath(string $root): string
+    {
+        return rtrim($root, '/').'/bootstrap/cache/platform.php';
+    }
+
+    /** @return array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} */
+    public static function load(string $root, bool $useCache = true): array
+    {
+        $root = rtrim($root, '/');
+        if (! $useCache) {
+            return self::scan($root);
+        }
+        if (isset(self::$memory[$root])) {
+            return self::$memory[$root];
+        }
+        $file = self::cachePath($root);
+        if (is_link($file)) {
+            throw new RuntimeException('Symlinked platform cache.');
+        }
+        if (is_file($file)) {
+            /** @var mixed $cached */
+            $cached = require $file;
+            if (! is_array($cached) || ! is_array($cached['features'] ?? null) || ! is_array($cached['owners'] ?? null) || ! is_array($cached['writes'] ?? null) || ! is_array($cached['extensions'] ?? null)) {
+                throw new RuntimeException('Invalid platform cache; clear and regenerate it.');
+            }
+
+            /** @var array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} $cached */
+            return self::$memory[$root] = $cached;
+        }
+
+        return self::$memory[$root] = self::scan($root);
+    }
+
+    /** @return array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} */
+    public static function scan(string $root): array
+    {
+        return CatalogScanner::scan(rtrim($root, '/').'/app', 'App', 'FeatureServiceProvider');
+    }
+}

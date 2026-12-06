@@ -22,6 +22,8 @@ use PDO;
 use PDOStatement;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
@@ -37,13 +39,16 @@ final class OwnershipRule implements Rule
 
     private readonly string $projectRoot;
 
-    /** @var array<string, string|null> */
+    private readonly ?string $applicationDirectory;
+
+    /** @var array<string, list<string>> */
     private array $tables = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
     {
         $project = new Project($projectRoot);
         $this->projectRoot = $project->root;
+        $this->applicationDirectory = $project->applicationDirectory();
         $this->catalogs = new CatalogSet($project);
     }
 
@@ -58,7 +63,7 @@ final class OwnershipRule implements Rule
             return [];
         }
         $method = $this->methodName($node, $scope);
-        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'insertorignoreusing', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach', 'updateorfail', 'deleteorfail'];
+        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'insertorignoreusing', 'updateorinsert', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach', 'updateorfail', 'deleteorfail'];
         $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull', 'putmany', 'setmultiple', 'deletemultiple', 'clear', 'persist', 'expire', 'expireat', 'pexpire', 'pexpireat', 'unlink', 'getdel', 'getset', 'hincrby', 'incr', 'decr', 'incrby', 'decrby', 'flushdb', 'flushall', 'rename', 'renamenx', 'restore', 'eval', 'evalsha', 'command', 'pipeline', 'transaction'];
         $schemaMethods = ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'dropalltypes', 'createdatabase', 'dropdatabaseifexists', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'];
         $sqlReads = ['select', 'selectone', 'selectfromwriteconnection', 'selectresultsets', 'scalar', 'cursor'];
@@ -75,7 +80,9 @@ final class OwnershipRule implements Rule
             return [];
         }
         $relative = substr($file, strlen($this->projectRoot) + 1);
-        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $relative)) {
+        $application = $this->applicationDirectory;
+        $auxiliary = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
+        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $auxiliary)) {
             return [];
         }
         foreach ($this->catalogs->catalogs as $catalog) {
@@ -91,7 +98,7 @@ final class OwnershipRule implements Rule
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
-        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $relative) === 1;
+        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $auxiliary) === 1;
         foreach ($this->catalogs->catalogs as $catalog) {
             if (str_starts_with($relative, $catalog->source['path'].'/')) {
                 $inRuntime = true;
@@ -132,7 +139,7 @@ final class OwnershipRule implements Rule
         }
         $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $connection;
         $schema = in_array($method, $schemaMethods, true) && $schemaReceiver;
-        if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $relative)) {
+        if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary)) {
             return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
         }
         if ($transaction || $schema) {
@@ -151,10 +158,10 @@ final class OwnershipRule implements Rule
 
                 return [];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+            if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Auxiliary database files must delegate transaction boundaries to owning Actions.')->identifier('architecture.transactionOwner')->build()];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
             }
 
@@ -167,27 +174,27 @@ final class OwnershipRule implements Rule
         }
         $resource = $this->resource($node, $database, $scope);
         $ambiguous = $resource === '';
-        $resource = $ambiguous ? null : $resource;
-        if ($database && ! $ambiguous && $resource === null) {
+        $resources = $ambiguous || $resource === null ? [] : [$resource];
+        if ($database && ! $ambiguous && $resources === []) {
             $models = $type->getObjectClassNames();
             array_push($models, ...$type->getTemplateType(EloquentBuilder::class, 'TModel')->getObjectClassNames());
             array_push($models, ...$type->getTemplateType(Relation::class, 'TRelatedModel')->getObjectClassNames());
             $targets = [];
             foreach (array_unique($models) as $model) {
                 if ($this->isA(new ObjectType($model), [Model::class])) {
-                    $targets[] = $this->modelTable($model);
+                    $targets[] = $this->modelTables($model);
                 }
             }
             $targets = array_unique($targets, SORT_REGULAR);
             if (count($targets) === 1) {
-                $resource = reset($targets);
+                $resources = reset($targets);
             }
         }
         if ($store && in_array($method, ['eval', 'evalsha', 'command', 'pipeline', 'transaction'], true)) {
-            $resource = null;
+            $resources = [];
         }
         if ($database && in_array($method, ['attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'touchowners', 'push', 'pushquietly', 'settable', 'statement', 'unprepared', 'affectingstatement'], true)) {
-            $resource = null;
+            $resources = [];
         }
         $class = $scope->getClassReflection()?->getName() ?? '';
         foreach ($this->catalogs->catalogs as $catalog) {
@@ -197,25 +204,28 @@ final class OwnershipRule implements Rule
             }
             $local = substr($relative, strlen($path));
             $feature = $catalog->feature($local);
-            $owner = $resource === null ? null : ($this->catalogs->owners[$resource] ?? null);
-            if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+            foreach ($resources as $resource) {
+                $owner = $this->catalogs->owners[$resource] ?? null;
+                if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+                }
             }
             if (! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
-            if ($resource !== null && in_array($resource, $declared, true)) {
+            $unowned = array_values(array_diff($resources, $declared));
+            if ($resources !== [] && $unowned === []) {
                 return [];
             }
 
-            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
-        if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+        if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Auxiliary database files must delegate durable mutations to their owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
-        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
+        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
         }
 
@@ -302,43 +312,55 @@ final class OwnershipRule implements Rule
         return $target;
     }
 
-    private function modelTable(string $model): ?string
+    /** @return list<string> */
+    private function modelTables(string $model): array
     {
         if (array_key_exists($model, $this->tables)) {
             return $this->tables[$model];
         }
-        $this->tables[$model] = null;
+        $this->tables[$model] = [];
         if (! $this->reflectionProvider->hasClass($model)) {
-            return null;
+            return [];
         }
         $reflection = $this->reflectionProvider->getClass($model);
-        foreach (['getTable', 'setTable'] as $method) {
-            if (! $reflection->hasNativeMethod($method) || $reflection->getNativeMethod($method)->getDeclaringClass()->getName() !== Model::class) {
-                return null;
-            }
+        if (! $reflection->hasNativeMethod('getTable') || ! $reflection->hasNativeMethod('setTable') || $reflection->getNativeMethod('setTable')->getDeclaringClass()->getName() !== Model::class) {
+            return [];
         }
+        $getterOwner = $reflection->getNativeMethod('getTable')->getDeclaringClass()->getName();
         $file = $reflection->getFileName();
         if ($file === null || ! is_file($file)) {
-            return null;
+            return [];
         }
         $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
-        $short = substr($model, (int) strrpos($model, '\\') + 1);
-        foreach ((new NodeFinder)->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
-            if ($class->name?->toString() !== $short) {
+        $ast = new NodeTraverser(new NameResolver)->traverse($ast);
+        foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
+            if ($class->name === null || ! isset($class->namespacedName) || $class->namespacedName->toString() !== $model || $class->getMethod('setTable') !== null) {
                 continue;
             }
-            if ($class->getMethod('getTable') !== null || $class->getMethod('setTable') !== null) {
-                return null;
+            $getter = $class->getMethod('getTable');
+            if ($getter !== null && $getterOwner === $model) {
+                foreach ($this->catalogs->catalogs as $catalog) {
+                    if ($catalog->source['application'] || ! str_starts_with($model, $catalog->source['namespace'].'\\')) {
+                        continue;
+                    }
+
+                    return $this->tables[$model] = ConfiguredTable::resources($getter);
+                }
+
+                return [];
+            }
+            if ($getter !== null || $getterOwner !== Model::class) {
+                return [];
             }
             foreach ($class->getProperties() as $property) {
                 foreach ($property->props as $prop) {
                     if ($property->isProtected() && $prop->name->toString() === 'table' && $prop->default instanceof Node\Scalar\String_) {
-                        return $this->tables[$model] = 'table:'.$prop->default->value;
+                        return $this->tables[$model] = ['table:'.$prop->default->value];
                     }
                 }
             }
         }
 
-        return null;
+        return [];
     }
 }

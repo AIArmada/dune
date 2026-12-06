@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\Contracts\ProcessExecutor;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\Runner;
 use AIArmada\Dune\TestInventory;
 
 it('detects undiscovered monorepo tests and resolves Pest evaluated classes without counting helpers', function (): void {
@@ -114,3 +116,61 @@ it('reconciles discovery paths through a symlinked workspace root', function ():
         }
     });
 });
+
+it('reconciles distributed reports and rejects missing, duplicate and failed tests', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discovery = '<testSuite><testMethod id="one"/><testMethod id="two"/></testSuite>';
+        $identities = ['one' => 'Example::one', 'two' => 'Example::two'];
+        $one = '<testcase class="Example" name="one"/>';
+        $two = '<testcase class="Example" name="two"/>';
+        $wrap = static fn (string $body): string => '<testsuites><testsuite>'.$body.'</testsuite></testsuites>';
+        expect($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($two)], $identities))->toBe([])
+            ->and($inventory->distributedExecutionErrors($discovery, [$wrap($one)], $identities))->toContain('[test-execution] Expected 1 execution(s) of Example::two, observed 0.')
+            ->and($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($one.$two)], $identities))->toContain('[test-execution] Expected 1 execution(s) of Example::one, observed 2.');
+        foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {
+            $bad = '<testcase class="Example" name="two"><'.$status.'/></testcase>';
+            expect($inventory->distributedExecutionErrors($discovery, [$wrap($one), $wrap($bad)], $identities))->toContain('[test-execution] Report 2 contains '.$status.' test: Example::two.');
+        }
+    });
+});
+
+it('writes a shard receipt even when Pest leaves empty or missing execution evidence', function (int $status, string $report): void {
+    duneFixture(duneApp([
+        'vendor/bin/pest' => '',
+        'discovery/discovery.xml' => '<testSuite><testMethod id="one"/></testSuite>',
+        'discovery/metadata.json' => '{"files":{},"identities":{"one":"Example::one"}}',
+    ]), function (Project $project) use ($status, $report): void {
+        $executor = new readonly class($status, $report) implements ProcessExecutor
+        {
+            public function __construct(private int $status, private string $report) {}
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $junit = array_last($command);
+                if ($this->report === 'empty') {
+                    file_put_contents($junit, '');
+                } elseif ($this->report === 'symlink') {
+                    symlink($directory.'/discovery/discovery.xml', $junit);
+                }
+
+                return $this->status;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                throw new LogicException('Unexpected capture.');
+            }
+        };
+        $runner = new Runner($project->root, $executor);
+        $args = ['tests:shard', $project->root.'/discovery', '1/1', $project->root.'/shard'];
+        if ($status === 0) {
+            expect(fn () => $runner->run($args))->toThrow(RuntimeException::class, 'required shard execution report');
+        } else {
+            expect($runner->run($args))->toBe($status);
+        }
+        $receipt = $project->manifest('shard/receipt.json');
+        expect($receipt['status'])->toBe($status)
+            ->and($receipt['junit'])->toBeNull();
+    });
+})->with([[1, 'empty'], [1, 'missing'], [1, 'symlink'], [0, 'empty'], [0, 'missing'], [0, 'symlink']]);

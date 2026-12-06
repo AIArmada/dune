@@ -1,0 +1,29 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Platform\Console;
+
+use App\Platform\FeatureCatalog;
+use Illuminate\Console\Command;
+use RuntimeException;
+
+final class ClearCommand extends Command
+{
+    protected $signature = 'platform:clear';
+
+    protected $description = 'Remove the cached Platform feature catalog';
+
+    public function handle(): int
+    {
+        $target = FeatureCatalog::cachePath(base_path());
+        if (is_link($target) || (is_file($target) && ! unlink($target))) {
+            throw new RuntimeException('Unable to clear platform cache safely.');
+        }
+        FeatureCatalog::flushMemory();
+
+        $this->components->info('Platform feature catalog cache cleared.');
+
+        return self::SUCCESS;
+    }
+}

@@ -8,6 +8,7 @@ use AIArmada\Dune\JsonDocument;
 use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\OwnershipRule;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\Scaffolder;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
@@ -1064,5 +1065,176 @@ it('requires auxiliary database files to delegate recognized writes and transact
             ->and($report['totals']['file_errors'])->toBe(3)
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'architecture.transactionOwner', 'BadSeeder.php', 'BadFactory.php')
             ->and($process->getOutput())->not->toContain('GoodSeeder.php', 'seed_initial.php', 'Issue.php');
+    });
+});
+
+it('distinguishes a Testbench artisan symlink from a Laravel application', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","require-dev":{"orchestra/testbench":"^11.0"},"autoload":{"psr-4":{"Example\\\\One\\\\":"packages/one/src/"}}}',
+        'packages/one/composer.json' => '{"name":"example/one","autoload":{"psr-4":{"Example\\\\One\\\\":"src/"}}}',
+        'packages/one/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\One; final class Thing {}',
+    ], function (Project $project): void {
+        symlink('vendor/bin/testbench', $project->root.'/artisan');
+        expect($project->isLaravelApplication())->toBeFalse()
+            ->and($project->sources())->toHaveCount(1)
+            ->and(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('postgres:19')
+            ->not->toContain('Generate disposable application key');
+        unlink($project->root.'/artisan');
+        symlink('untrusted.php', $project->root.'/artisan');
+        expect(fn () => $project->isLaravelApplication())->toThrow(RuntimeException::class, 'Unsupported artisan symlink');
+    });
+});
+
+it('supports externally orchestrated CI without modifying consumer workflows', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"ci":"external"}}}',
+        '.github/workflows/quality.yml' => 'consumer-owned',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect($installer->managedFiles())->not->toHaveKey('.github/workflows/dune.yml');
+        $installer->install();
+        expect($installer->drift())->toBe([])
+            ->and(file_get_contents($project->root.'/.github/workflows/quality.yml'))->toBe('consumer-owned')
+            ->and(is_file($project->root.'/.github/workflows/dune.yml'))->toBeFalse();
+        file_put_contents($project->root.'/.github/workflows/dune.yml', 'obsolete');
+        expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'External CI mode');
+    });
+});
+
+it('previews and generates canonical runtime files without overwriting consumer code', function (): void {
+    duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        $scaffolder = new Scaffolder($project);
+        $platform = $scaffolder->platform('app');
+        expect($scaffolder->plan($platform, false))->toHaveCount(7)
+            ->and(is_dir($project->root.'/app/Platform'))->toBeFalse();
+        expect($scaffolder->plan($platform, true))->toHaveCount(7)
+            ->and($scaffolder->plan($platform, true))->toBe([]);
+        $feature = $scaffolder->feature('app', 'Shipping');
+        expect($scaffolder->plan($feature, true))->toHaveCount(2)
+            ->and(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Platform/FeatureCatalog.php', 'consumer content');
+        expect(fn () => $scaffolder->plan($platform, true))->toThrow(RuntimeException::class, 'Scaffold collision')
+            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
+        expect($scaffolder->plan($platform, false, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
+            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
+        expect($scaffolder->plan($platform, true, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
+            ->and($scaffolder->plan($platform, false, true))->toBe([])
+            ->and(file_get_contents($project->root.'/app/Features/Shipping/feature.json'))->toBe($feature['app/Features/Shipping/feature.json']);
+    });
+});
+
+it('requires finite manifest-owned configurable table targets in modular packages', function (): void {
+    $files = [
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Write {}',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
+    ];
+    duneFixture($files, function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        $file = $project->root.'/src/Features/Ledger/Models/Entry.php';
+        $original = (string) file_get_contents($file);
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { protected $table = "entries"; public function setTable($table) { return $this; } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        file_put_contents($file, $original);
+        file_put_contents($file, str_replace('"custom_entries" => "custom_entries"', '"custom_entries" => "foreign_entries"', (string) file_get_contents($file)));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return config("ledger.table", "entries"); } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+    });
+});
+
+it('scans an explicitly configured nested Laravel host alongside monorepo packages', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host","ci":"external"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
+        'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',
+        'host/artisan' => '<?php declare(strict_types=1);',
+        'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
+        'host/config/example.php' => '<?php declare(strict_types=1); return ["name" => env("EXAMPLE")];',
+        'host/bootstrap/cache/services.php' => '<?php return [];',
+        'host/tests/HostTest.php' => '<?php declare(strict_types=1);',
+    ], function (Project $project): void {
+        expect($project->applicationDirectory())->toBe('host')
+            ->and(array_column($project->sources(), 'path'))->toContain('host/app', 'packages/ledger/src')
+            ->and($project->paths())->toContain('host/config', 'host/bootstrap', 'host/tests')
+            ->and($project->phpFiles('host/bootstrap'))->toBe([])
+            ->and(new Architecture($project)->check())->toBe([])
+            ->and(new Installer($project)->managedFiles()['.dune/phpstan.neon'])->toContain('host/config');
+        file_put_contents($project->root.'/host/config/example.php', '<?php return [];');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('host/config/example.php:1 [strict-types]');
+    });
+});
+
+it('requires a configured model writer to own every possible physical table', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; use Example\Library\Features\Ledger\Models\Entry; final readonly class Write { public function run(Entry $entry): void { $entry->save(); } }',
+        'src/Features/Ledger/Actions/Other.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Other {}',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
+    ], function (Project $project): void {
+        new Installer($project)->install();
+        $command = [PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Actions/Write.php', 'src/Features/Ledger/Models/Entry.php'];
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->getOutput())->not->toContain('architecture.writeOwner');
+        $model = $project->root.'/src/Features/Ledger/Models/Entry.php';
+        $original = (string) file_get_contents($model);
+        file_put_contents($model, str_replace('final class Entry', 'use function Other\\config; final class Entry', $original));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->getOutput())->toContain('architecture.writeOwner');
+        file_put_contents($model, $original);
+        $manifest = $project->manifest('src/Features/Ledger/feature.json');
+        $manifest['owns']['table:custom_entries'] = ['Example\\Library\\Features\\Ledger\\Actions\\Other'];
+        file_put_contents($project->root.'/src/Features/Ledger/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'custom_entries');
+    });
+});
+
+it('scaffolds a focused package provider without introducing a modular platform', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/quotes","autoload":{"psr-4":{"Example\\\\Quotes\\\\":"src/"}}}',
+        'src/Actions/Quote.php' => '<?php declare(strict_types=1); namespace Example\Quotes\Actions; final readonly class Quote {}',
+    ], function (Project $project): void {
+        $scaffolder = new Scaffolder($project);
+        $files = $scaffolder->focusedPackage('src', 'Quotes');
+        expect($scaffolder->plan($files, false))->toBe(['src/QuotesServiceProvider.php' => 'create'])
+            ->and(is_file($project->root.'/src/QuotesServiceProvider.php'))->toBeFalse();
+        $scaffolder->plan($files, true);
+        expect(is_dir($project->root.'/src/Platform'))->toBeFalse()
+            ->and(new Architecture($project)->check())->toBe([]);
+    });
+});
+
+it('accepts canonical nested host database mappings and rejects unrelated or symlinked targets', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host"}},"autoload":{"psr-4":{"Database\\\\Factories\\\\":"host/database/factories/","Database\\\\Seeders\\\\":"host/database/seeders"}}}',
+        'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/","Database\\\\Seeders\\\\":"database/seeders/"}}}',
+        'host/artisan' => '',
+        'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
+        'host/database/factories/ExampleFactory.php' => '<?php declare(strict_types=1); namespace Database\Factories; final class ExampleFactory {}',
+        'host/database/seeders/ExampleSeeder.php' => '<?php declare(strict_types=1); namespace Database\Seeders; final class ExampleSeeder {}',
+    ], function (Project $project): void {
+        expect(array_column($project->sources(), 'path'))->toBe(['host/app'])
+            ->and($project->paths())->toContain('host/database')
+            ->and(new Architecture($project)->check())->toBe([]);
+        $manifest = $project->manifest();
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'other/database/factories/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'host/database/factories/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        rename($project->root.'/host/database/factories', $project->root.'/host/database/moved');
+        symlink('moved', $project->root.'/host/database/factories');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
     });
 });

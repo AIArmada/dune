@@ -41,124 +41,9 @@ PHP
 cat > bootstrap/providers.php <<'PHP'
 <?php
 declare(strict_types=1);
-return [App\Platform\PlatformServiceProvider::class];
+return [];
 PHP
 printf '<?php\n\ndeclare(strict_types=1);\n' > routes/web.php
-cat > app/Platform/FeatureCatalog.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace App\Platform;
-use RuntimeException;
-final class FeatureCatalog
-{
-    /** @var array<string, list<class-string<FeatureModule>>> */
-    private static array $memo = [];
-
-    public static function cachePath(string $root): string
-    {
-        return $root.'/bootstrap/cache/platform.php';
-    }
-
-    /** @return list<class-string<FeatureModule>> */
-    public static function load(string $root): array
-    {
-        if (isset(self::$memo[$root])) {
-            return self::$memo[$root];
-        }
-        $file = self::cachePath($root);
-        if (! is_file($file)) {
-            return self::$memo[$root] = self::scan($root);
-        }
-        $data = require $file;
-        if (! is_array($data) || ! array_is_list($data)) {
-            throw new RuntimeException('Invalid platform cache.');
-        }
-        $providers = [];
-        foreach ($data as $provider) {
-            if (! is_string($provider) || ! is_subclass_of($provider, FeatureModule::class)) {
-                throw new RuntimeException('Invalid cached feature provider.');
-            }
-            $providers[] = $provider;
-        }
-        return self::$memo[$root] = $providers;
-    }
-
-    /** @return list<class-string<FeatureModule>> */
-    public static function scan(string $root): array
-    {
-        $providers = [];
-        foreach (glob($root.'/app/Features/*', GLOB_ONLYDIR) ?: [] as $directory) {
-            $manifest = $directory.'/feature.json';
-            if (! is_file($manifest)) {
-                throw new RuntimeException('Missing feature manifest.');
-            }
-            $data = json_decode((string) file_get_contents($manifest), true, 512, JSON_THROW_ON_ERROR);
-            $name = basename($directory);
-            if (! is_array($data) || ($data['name'] ?? null) !== $name) {
-                throw new RuntimeException('Invalid feature manifest.');
-            }
-            $provider = 'App\\Features\\'.$name.'\\FeatureServiceProvider';
-            if (! is_subclass_of($provider, FeatureModule::class)) {
-                throw new RuntimeException('Invalid feature provider.');
-            }
-            $providers[] = $provider;
-        }
-        return $providers;
-    }
-}
-PHP
-cat > app/Platform/PlatformServiceProvider.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace App\Platform;
-use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\ServiceProvider;
-final class PlatformServiceProvider extends ServiceProvider
-{
-    public function register(): void
-    {
-        foreach (FeatureCatalog::load($this->app->basePath()) as $provider) {
-            $this->app->register($provider);
-        }
-    }
-
-    public function boot(): void
-    {
-        Artisan::command('platform:cache', function (): int {
-            $root = base_path();
-            $data = FeatureCatalog::scan($root);
-            return file_put_contents(FeatureCatalog::cachePath($root), '<?php return '.var_export($data, true).';') === false ? 1 : 0;
-        });
-        Artisan::command('platform:clear', function (): int {
-            $path = FeatureCatalog::cachePath(base_path());
-            return is_file($path) && ! unlink($path) ? 1 : 0;
-        });
-        $this->optimizes(optimize: 'platform:cache', clear: 'platform:clear', key: 'platform');
-    }
-}
-PHP
-cat > app/Platform/FeatureModule.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace App\Platform;
-use Illuminate\Support\ServiceProvider;
-use ReflectionClass;
-abstract class FeatureModule extends ServiceProvider
-{
-    public function boot(): void
-    {
-        $this->loadRoutesFrom(dirname((string) new ReflectionClass($this)->getFileName()).'/Routes/web.php');
-    }
-}
-PHP
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
-cat > app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace App\Features\Greeting;
-use App\Platform\FeatureModule;
-final class FeatureServiceProvider extends FeatureModule {}
-PHP
 cat > app/Features/Greeting/Api/Message.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -307,6 +192,38 @@ No authentication required.
 MD
 touch .env
 composer install --no-interaction --prefer-dist
+vendor/bin/dune scaffold:app
+test ! -f app/Platform/FeatureCatalog.php
+vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature app Greeting --apply
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
+printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
+mkdir -p app/Features/Greeting/Extensions
+cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Extensions;
+final readonly class Welcome
+{
+    public function message(): string
+    {
+        return 'Hello Dune';
+    }
+}
+PHP
+php -r '$file = "app/Features/Greeting/feature.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extensions"] = ["greeting.messages" => ["App\\Features\\Greeting\\Extensions\\Welcome"]]; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR));'
+cat > tests/ExtensionTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Platform\ExtensionRegistry;
+uses(Tests\TestCase::class);
+it('resolves a manifest extension from the generated runtime platform', function (): void {
+    $registry = $this->app->make(ExtensionRegistry::class);
+    $extensions = $registry->resolve('greeting.messages');
+    expect($extensions)->toHaveCount(1)->and($extensions[0]->message())->toBe('Hello Dune');
+});
+PHP
+composer dump-autoload
 vendor/bin/dune install
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
@@ -342,6 +259,14 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer ci
+mkdir -p verify/evidence/greeting
+cat > verify/harness.json <<'JSON'
+{"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","platform:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
+JSON
+vendor/bin/dune verify:run greeting --dry-run
+test ! -f verify/evidence/greeting/tests.xml
+vendor/bin/dune verify:run greeting
+test -s verify/evidence/greeting/tests.xml
 
 mkdir -p app/Features/Greeting/Queries
 cat > app/Features/Greeting/Queries/BadWrite.php <<'PHP'
@@ -403,6 +328,18 @@ if grep -E '[1-9][0-9]* failed' skipped.log; then
 fi
 rm tests/RuntimeSkipTest.php
 
+find app/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > platform-before-sync.txt
+sha256sum app/Features/Greeting/feature.json app/Features/Greeting/FeatureServiceProvider.php bootstrap/providers.php > feature-before-sync.txt
+vendor/bin/dune scaffold:sync app
+sha256sum -c platform-before-sync.txt
+vendor/bin/dune scaffold:sync app --apply
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+sha256sum -c platform-before-sync.txt
+sha256sum -c feature-before-sync.txt
+vendor/bin/dune check
+
 vendor/bin/dune routes:snapshot > before.json
 vendor/bin/dune cache:check > cache-comparison.json
 grep -F '"same": true' cache-comparison.json
@@ -410,6 +347,10 @@ vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
 test ! -e bootstrap/cache/platform.php
 php artisan platform:cache
+mkdir -p relocated/bootstrap/cache
+cp bootstrap/cache/platform.php relocated/bootstrap/cache/platform.php
+php -r 'require "vendor/autoload.php"; $catalog = App\Platform\FeatureCatalog::load(getcwd()."/relocated"); if ($catalog["features"] !== ["Greeting" => "Features/Greeting"]) { exit(1); }'
+rm -r relocated
 mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
 php artisan route:list --json > platform-cached.json
 mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
@@ -451,3 +392,11 @@ if vendor/bin/dune doctor > drift.log 2>&1; then
     exit 1
 fi
 grep -F '.dune/phpstan.neon' drift.log
+
+rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
+APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
+php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+php artisan route:list --json | grep -F 'greeting'
+php artisan platform:cache
+php artisan route:list --json | grep -F 'greeting'
+php artisan platform:clear

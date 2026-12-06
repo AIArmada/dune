@@ -59,58 +59,45 @@ final class FeeFactory
     }
 }
 PHP
-cat > packages/ledger/src/Platform/FeatureModule.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace Example\Ledger\Platform;
-use Illuminate\Contracts\Container\Container;
-interface FeatureModule
-{
-    public function register(Container $container): void;
-}
-PHP
-cat > packages/ledger/src/Platform/FeatureCatalog.php <<'PHP'
-<?php
-declare(strict_types=1);
-namespace Example\Ledger\Platform;
-use RuntimeException;
-final class FeatureCatalog
-{
-    /** @return list<class-string<FeatureModule>> */
-    public static function load(string $directory, string $namespace): array
-    {
-        $modules = [];
-        foreach (glob($directory.'/Features/*/feature.json') ?: [] as $manifest) {
-            $name = basename(dirname($manifest));
-            $data = json_decode((string) file_get_contents($manifest), true, 512, JSON_THROW_ON_ERROR);
-            $module = $namespace.'\\Features\\'.$name.'\\FeatureModule';
-            if (! is_array($data) || ($data['name'] ?? null) !== $name || ! is_subclass_of($module, FeatureModule::class)) {
-                throw new RuntimeException('Invalid feature manifest');
-            }
-            $modules[] = $module;
-        }
-        return $modules;
-    }
-}
-PHP
 cat > packages/ledger/src/LedgerServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace Example\Ledger;
 use Example\Ledger\Platform\FeatureCatalog;
+use Example\Ledger\Platform\FeatureModule;
+use Example\Ledger\Platform\ExtensionRegistry;
+use Illuminate\Contracts\Foundation\Application;
+use RuntimeException;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 final class LedgerServiceProvider extends PackageServiceProvider
 {
+    /** @var list<FeatureModule> */
+    private array $modules = [];
+
     public function configurePackage(Package $package): void
     {
         $package->name('dune-ledger');
     }
     public function packageRegistered(): void
     {
-        foreach (FeatureCatalog::load(__DIR__, __NAMESPACE__) as $module) {
+        $catalog = FeatureCatalog::load(dirname(__DIR__), __NAMESPACE__);
+        $this->app->singleton(ExtensionRegistry::class, fn (Application $app): ExtensionRegistry => new ExtensionRegistry($app, $catalog['extensions']));
+        foreach (array_keys($catalog['features']) as $feature) {
+            $module = __NAMESPACE__.'\\Features\\'.$feature.'\\FeatureModule';
+            if (! is_subclass_of($module, FeatureModule::class)) {
+                throw new RuntimeException('Invalid module.');
+            }
             $instance = new $module;
             $instance->register($this->app);
+            $this->modules[] = $instance;
+        }
+    }
+
+    public function packageBooted(): void
+    {
+        foreach ($this->modules as $module) {
+            $module->boot($this->app);
         }
     }
 }
@@ -145,13 +132,15 @@ namespace Example\Ledger\Features\Billing;
 use Example\Ledger\Features\Billing\Actions\CalculateFee;
 use Example\Ledger\Features\Billing\Api\Fee;
 use Example\Ledger\Platform\FeatureModule as Module;
-use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Foundation\Application;
 final class FeatureModule implements Module
 {
-    public function register(Container $container): void
+    public function register(Application $app): void
     {
-        $container->bind(Fee::class, CalculateFee::class);
+        $app->bind(Fee::class, CalculateFee::class);
     }
+
+    public function boot(Application $app): void {}
 }
 PHP
 cat > src/QuotesServiceProvider.php <<'PHP'
@@ -224,7 +213,11 @@ cat > phpunit.xml <<'XML'
 </phpunit>
 XML
 
+ln -s vendor/bin/testbench artisan
 composer install --no-interaction --prefer-dist
+vendor/bin/dune scaffold:package packages/ledger/src
+test ! -f packages/ledger/src/Platform/FeatureCatalog.php
+vendor/bin/dune scaffold:package packages/ledger/src --apply
 vendor/bin/dune install
 php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 grep -F 'image: postgres:19' .github/workflows/dune.yml
@@ -275,6 +268,34 @@ test "$(cat ci-marker)" = done
 
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
 DUNE_TEST_PROCESSES=auto vendor/bin/dune tests
+php -r '$file = "composer.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extra"]["dune"]["ci"] = "external"; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
+rm .github/workflows/dune.yml
+vendor/bin/dune sync
+vendor/bin/dune doctor
+test ! -e .github/workflows/dune.yml
+vendor/bin/dune tests:discover discovery-evidence
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 1/2 shard-one
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 2/2 shard-two
+vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one > missing-shard.log 2>&1; then
+    echo "Dune accepted missing shard evidence" >&2
+    exit 1
+fi
+grep -F '[test-execution]' missing-shard.log
+cp shard-two/receipt.json shard-two/receipt.saved
+php -r '$path = "shard-two/receipt.json"; $receipt = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR); $receipt["status"] = 1; file_put_contents($path, json_encode($receipt, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two > failed-shard.log 2>&1; then
+    echo "Dune accepted failed shard evidence" >&2
+    exit 1
+fi
+grep -F 'Failed shard execution' failed-shard.log
+mv shard-two/receipt.saved shard-two/receipt.json
+printf '\n' >> shard-two/junit.xml
+if vendor/bin/dune tests:reconcile discovery-evidence shard-one shard-two > changed-shard.log 2>&1; then
+    echo "Dune accepted modified shard evidence" >&2
+    exit 1
+fi
+grep -F 'digest mismatch' changed-shard.log
 cp phpunit.xml phpunit.xml.saved
 php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</phpunit>", "<groups><exclude><group>omitted</group></exclude></groups></phpunit>", file_get_contents($file)));'
 if vendor/bin/dune tests > group-selection.log 2>&1; then
@@ -320,6 +341,18 @@ PHP
     rm tests/ParallelFailureTest.php
 done
 
+find packages/ledger/src/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > package-platform-before-sync.txt
+sha256sum packages/ledger/src/Features/Billing/feature.json packages/ledger/src/Features/Billing/FeatureModule.php packages/ledger/src/LedgerServiceProvider.php > package-feature-before-sync.txt
+vendor/bin/dune scaffold:sync packages/ledger/src
+sha256sum -c package-platform-before-sync.txt
+vendor/bin/dune scaffold:sync packages/ledger/src --apply
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+sha256sum -c package-platform-before-sync.txt
+sha256sum -c package-feature-before-sync.txt
+vendor/bin/dune check
+
 vendor/bin/dune inventory > inventory.json
 php -r '
 $rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);
@@ -342,4 +375,62 @@ if vendor/bin/dune architecture > violation.log 2>&1; then
     exit 1
 fi
 grep -F 'Cross-package feature access' violation.log
-echo 'Testbench monorepo consumer passed.'
+rm src/Actions/Bad.php
+
+mkdir -p host/{app,bootstrap/cache,config,routes,tests,database/factories,database/seeders,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
+cat > host/composer.json <<'JSON'
+{"name":"example/host","require":{"php":"^8.5","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
+JSON
+cat > host/artisan <<'PHP'
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+$app = require __DIR__.'/bootstrap/app.php';
+exit($app->handleCommand(new Symfony\Component\Console\Input\ArgvInput));
+PHP
+cat > host/bootstrap/app.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Foundation\Application;
+return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->withMiddleware()->withExceptions()->create();
+PHP
+printf '<?php\n\ndeclare(strict_types=1);\n' > host/routes/web.php
+printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > host/bootstrap/providers.php
+ln -s ../vendor host/vendor
+php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; $data["autoload"]["psr-4"]["Database\\Factories\\"] = "host/database/factories/"; $data["autoload"]["psr-4"]["Database\\Seeders\\"] = "host/database/seeders/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
+vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature host/app Greeting --apply
+mkdir -p host/app/Features/Greeting/Routes
+cat > host/app/Features/Greeting/Routes/web.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Support\Facades\Route;
+Route::middleware(['web'])->prefix('greeting')->name('greeting.')->group(function (): void {
+    Route::get('/', static fn (): string => 'Hello host')->name('show');
+});
+PHP
+cat > host/tests/HostTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+it('discovers the explicitly configured nested host', function (): void {
+    expect(is_file(dirname(__DIR__).'/app/Features/Greeting/feature.json'))->toBeTrue();
+});
+PHP
+php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</testsuites>", "<testsuite name=\"Host\"><directory>host/tests</directory></testsuite></testsuites>", file_get_contents($file)));'
+composer dump-autoload --no-interaction
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+vendor/bin/dune sync
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune doctor
+vendor/bin/dune inventory > host-inventory.json
+php -r '$rows = json_decode(file_get_contents("host-inventory.json"), true, 512, JSON_THROW_ON_ERROR); if (count($rows) !== 3 || !in_array("host/app", array_column($rows, "path"), true)) { exit(1); }'
+vendor/bin/dune architecture
+vendor/bin/dune tests
+vendor/bin/dune routes:snapshot > host-routes.json
+grep -F 'greeting.show' host-routes.json
+vendor/bin/dune cache:check
+test ! -e host/bootstrap/cache/platform.php
+echo 'Testbench monorepo and nested Laravel host consumer passed.'
