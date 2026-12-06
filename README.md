@@ -1,3 +1,59 @@
 # Dune
 
-Development-only Laravel architectural enforcement and Boost integration.
+Development-only Laravel Dune governance and Boost resources. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. No application scaffolding or runtime service provider is shipped.
+
+## Install
+
+```sh
+composer config repositories.dune vcs https://github.com/AIArmada/dune
+composer require aiarmada/dune:dev-main --dev
+vendor/bin/dune install --dry-run
+vendor/bin/dune install
+php artisan boost:install # Laravel applications with Boost installed
+composer test
+```
+
+Use the main development branch until a release is tagged. Review and commit the managed files and configure the `dune` job as a required check. Use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` after source-layout or dependency changes; do not edit managed files directly. The installer preserves custom Composer test/CI steps after mandatory gates, deduplicates equivalent unfiltered test runners, and retains filtered runs and project-specific wrappers. Other project-specific PHPStan/Rector checks can run separately.
+
+## Commands
+
+| Command (after `vendor/bin/dune`) | Purpose |
+| --- | --- |
+| `doctor` | Verify managed configuration and scripts |
+| `check` / `architecture` / `analyse` | Run mandatory checks or individual architecture/PHPStan checks |
+| `lint` / `format` / `refactor` | Verify or apply tooling |
+| `tests` / `ci` | Strict full-suite execution / complete CI and Laravel cache parity |
+| `ci:prepare` | Run the optional project-owned CI setup hook |
+| `inventory` / `rules` / `coverage` | Discover ownership, rule identifiers and enforcement evidence |
+| `verify:map` | Validate feature-map structure |
+| `routes:snapshot` / `routes:compare before.json after.json` | Verify route identity across conversions |
+| `cache:check` | Verify isolated cached and uncached route identity |
+
+Equivalent `composer dune:<command>` aliases are installed; project-owned aliases such as `arch:check` remain untouched. Run cache verification only in development or CI, with required services available and no existing platform cache.
+
+## Consumer configuration
+
+- Root PSR-4 and local `packages/*/composer.json` roots must be unambiguous. Move test-directory mappings to `autoload-dev`; Dune reports all misplaced PSR-4 test mappings together. Canonical database factories and seeders are scanned as auxiliary files. Production helper/classmap entries must live in scanned source roots.
+- Generated Laravel and Testbench CI uses PostgreSQL 19 with disposable local credentials, the actual server-version assertion, and a database named by the active PHPUnit configuration's consistent safe `DB_DATABASE` declaration (default `dune`). Explicit non-PostgreSQL drivers, nonempty DB_URL and forced host, port or credential overrides incompatible with the disposable service are rejected. Unforced credential defaults may remain for local development. Laravel CI generates an ephemeral application key; define a project-owned Composer `dune:prepare` script for additional CI setup after dependencies are installed and before the mandatory doctor/check/test gates. The script receives `DUNE_POSTGRES_CONTAINER` in generated PostgreSQL CI. Other service containers and credentials remain project responsibilities.
+- Pest discovery requires every conventional `*Test.php` in root/package tests directories to be selected. PHPUnit default-suite/group restrictions and recognizable Pest focus/skip declarations are rejected. Test impact analysis is explicitly disabled for discovery and execution. Successful serial and parallel runs must reconcile their JUnit test identities and dataset counts against loaded and discovered tests using Pest's reporting metadata, in addition to the conventional-file inventory. Serial execution is default; opt into automatic Pest worker allocation with `DUNE_TEST_PROCESSES=auto composer test`, or select 1–32 workers with `DUNE_TEST_PROCESSES=4 composer test`. Set the repository Actions variable `DUNE_TEST_PROCESSES` to `auto` or an explicit count to opt in for generated CI. Isolate worker database and other state before enabling parallel execution. Composer's process timeout is disabled only for managed test/CI entrypoints.
+- Bootstrap cache files are excluded from source checks, Pint and Rector. Larastan is included explicitly unless actually registered by the PHPStan extension installer. Canonical project/package `config` and manifest-backed feature `Config` directories are discovered for Larastan. The same directories may use `env()`; arbitrary consumer PHPStan configuration and extensions are not merged into the mandatory configuration.
+
+## Enforcement and evidence
+
+Use `vendor/bin/dune coverage` for the machine-readable requirement registry, including rule identifiers, tests, enforcement status and limitations. The registry replaces duplicative narrative rule descriptions. Source checks cover feature isolation, public APIs, adapters, manifests, resource ownership, transactions, migrations, route groups, strict types and common footguns. Explicit closure-based route groups must be in the same file as their HTTP routes; attributes must not be literal empty or invalid values. Dynamic values still require runtime verification. Static analysis is conservative: unresolved modular write targets fail closed (including pivot mutations and variable-assigned plain query builders). Declare and write the actual pivot table through an explicit model with a literal protected table or a chained literal `DB::table()` target in its declared writer. For conditional writes, use a model-typed Eloquent `Model::query()` builder or a chained literal `DB::table(...)->when(...)->update(...)` target without retargeting. Model-based write inference requires Laravel's effective getTable/setTable implementations, including inherited and trait methods; custom table resolution must use an explicit provable query target. Root and package auxiliary database files, including seeders and factories, must delegate recognized direct durable mutations and transaction boundaries to owning Actions or Persistence classes. Factory definitions and test fixtures remain supported; canonical migrations retain their exemption. Read-through cache operations also require ownership: use an explicit named `Cache::store()` declared in `feature.json`. Arbitrary dynamic dispatch, SQL semantics, object graphs, business-specific authorization, idempotency and external API contracts still require behavioral evidence.
+
+The Laravel 13 consumer verifies HTTP, real PostgreSQL 19 commit/rollback, invalid ownership, route/config/platform cache parity and Boost publishing. The Testbench 11 / Spatie Package Tools consumer verifies modular discovery, public API dependencies, test selection, serial/parallel failure controls and custom Composer CI. Fixtures are disposable and not shipped. The local runner does not impose a database server.
+
+## Instruction ablation
+
+Repository-only evaluation:
+
+```sh
+php tools/evaluation/run.php prepare /tmp/experiment 5 model-a model-b
+php tools/evaluation/run.php run /tmp/experiment /absolute/path/to/agent-adapter
+php tools/evaluation/run.php score /tmp/experiment
+```
+
+Two repair tasks use randomized neutral IDs, four context arms (none, guideline, skill, both), a shared locked dependency set and sanitized Dune tooling. The executable adapter receives model name and task prompt and starts a fresh agent in its current directory. Use external sandboxing: agents must not access assignments, oracles or other workspaces. Scoring records process exits, elapsed time, context bytes, strict gate and hidden behavior checks. Protected file and tree digests reject changed dependencies, added tests and modified treatment context before and after scoring execution. Evaluation workspaces place PHPUnit/Pest result caches outside the protected dependency tree and initialize Pest’s empty mutation-cache directory before hashing; no dependency paths are excluded from verification. Context bytes are not model token usage. The deterministic smoke workflow proves orchestration only; independent agent efficacy and cross-model judgments have not been collected.
+
+Development: `composer install`, `php bin/dune install`, `composer ci`. Dune's evaluation scripts and executable discovery tooling are included in PHPStan and Rector.

@@ -1,0 +1,321 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use AIArmada\Dune\Contracts\ProcessExecutor;
+use RuntimeException;
+
+final readonly class Runner
+{
+    private Project $project;
+
+    private Installer $installer;
+
+    public function __construct(string $root, private ProcessExecutor $executor)
+    {
+        $this->project = new Project($root);
+        $this->installer = new Installer($this->project);
+    }
+
+    /** @param list<string> $args */
+    public function run(array $args): int
+    {
+        if ($args === [] || $args === ['--help'] || $args === ['help'] || $args === ['-h']) {
+            return $this->usage(0);
+        }
+        if (count($args) === 2 && in_array($args[0], ['install', 'sync'], true) && $args[1] === '--dry-run') {
+            return $this->output($this->installer->changes());
+        }
+        if (count($args) === 3 && $args[0] === 'routes:compare') {
+            $comparison = RouteSnapshot::compare(RouteSnapshot::read($args[1]), RouteSnapshot::read($args[2]));
+            $this->output($comparison);
+
+            return $comparison['same'] ? 0 : 1;
+        }
+        if (count($args) !== 1) {
+            return $this->usage(2);
+        }
+
+        return match ($args[0]) {
+            'install', 'sync' => $this->install(),
+            'doctor' => $this->report($this->installer->drift()),
+            'verify:map' => $this->report(VerificationMap::check($this->project)),
+            'architecture' => $this->report(new Architecture($this->project)->check()),
+            'lint' => $this->lint(),
+            'format' => $this->tool('pint', ['--config=.dune/pint.json']),
+            'analyse' => $this->analyse(),
+            'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
+            'check' => $this->check(),
+            'tests' => $this->tests(),
+            'test', 'ci' => $this->ci(),
+            'ci:prepare' => $this->prepareCi(),
+            'routes:snapshot' => $this->artisan(['route:list', '--json'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
+            'cache:check' => $this->cacheCheck(),
+            'inventory' => $this->output($this->inventory()),
+            'rules' => $this->output(Architecture::RULES),
+            'coverage' => $this->output(json_decode((string) file_get_contents(dirname(__DIR__).'/resources/rule-coverage.json'), true, 512, JSON_THROW_ON_ERROR)),
+            default => throw new RuntimeException('Unknown Dune command: '.$args[0]),
+        };
+    }
+
+    private function usage(int $code): int
+    {
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n");
+
+        return $code;
+    }
+
+    private function install(): int
+    {
+        $this->installer->install();
+        fwrite(STDOUT, "Dune configured. Review and commit the managed files.\n");
+
+        return 0;
+    }
+
+    private function prepareCi(): int
+    {
+        $scripts = $this->project->manifest()['scripts'] ?? [];
+        if (! is_array($scripts)) {
+            throw new RuntimeException('Invalid Composer scripts.');
+        }
+        if (! array_key_exists('dune:prepare', $scripts)) {
+            return 0;
+        }
+
+        return $this->process(['composer', 'run-script', 'dune:prepare']);
+    }
+
+    private function ci(): int
+    {
+        $drift = $this->installer->drift();
+
+        if ($drift !== []) {
+            return $this->report($drift);
+        }
+        $result = $this->process(['composer', 'test']);
+        if ($result === 0 && is_file($this->project->root.'/artisan')) {
+            return $this->cacheCheck();
+        }
+
+        return $result;
+    }
+
+    private function check(): int
+    {
+        $drift = $this->installer->drift();
+        if ($drift !== []) {
+            return $this->report($drift);
+        }
+
+        $results = [$this->report(new Architecture($this->project)->check()), $this->lint(), $this->analyse()];
+
+        if (file_exists($this->project->root.'/verify/feature-map') || $this->project->hasSymlink('verify/feature-map')) {
+            $results[] = $this->report(VerificationMap::check($this->project));
+        }
+
+        return max($results);
+    }
+
+    private function lint(): int
+    {
+        return max($this->tool('pint', ['--test', '-v', '--config=.dune/pint.json']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
+    }
+
+    private function analyse(): int
+    {
+        $paths = [];
+        foreach ($this->project->qualityPaths() as $path) {
+            if (preg_match('~(^|/)tests$~D', $path)) {
+                continue;
+            }
+            if (preg_match('~(^|/)bootstrap$~D', $path)) {
+                array_push($paths, ...$this->project->phpFiles($path));
+
+                continue;
+            }
+            $paths[] = $path;
+        }
+
+        return $this->tool('phpstan', ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths]);
+    }
+
+    private function tests(): int
+    {
+        $workers = getenv('DUNE_TEST_PROCESSES');
+        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
+            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32 or auto.');
+        }
+        $binary = $this->project->root.'/vendor/bin/pest';
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: pest. Run composer install.');
+        }
+        $inventory = new TestInventory($this->project);
+        $selection = $inventory->configurationErrors();
+        if ($selection !== []) {
+            return $this->report($selection);
+        }
+        $prefix = sys_get_temp_dir().'/dune-tests-'.bin2hex(random_bytes(16));
+        $xml = $prefix.'.xml';
+        $map = $prefix.'.json';
+        $junit = $prefix.'.junit.xml';
+        try {
+            $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
+            if (! is_file($xml) || ! is_file($map)) {
+                throw new RuntimeException('Pest did not produce the required test discovery files.');
+            }
+            $discovery = (string) file_get_contents($xml);
+            $metadata = JsonDocument::decode((string) file_get_contents($map), 'Pest test discovery metadata');
+            if (! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
+                throw new RuntimeException('Invalid Pest discovery metadata.');
+            }
+            $missing = $inventory->missing($discovery, $metadata['files']);
+            if ($missing !== []) {
+                return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
+            }
+
+            $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite', '--log-junit', $junit];
+            if ($workers === 'auto') {
+                $arguments[] = '--parallel';
+            } elseif ($workers !== false && (int) $workers > 1) {
+                array_push($arguments, '--parallel', '--processes='.$workers);
+            }
+
+            $result = $this->tool('pest', $arguments);
+            if ($result !== 0) {
+                return $result;
+            }
+            if (! is_file($junit)) {
+                throw new RuntimeException('Pest did not produce the required execution report.');
+            }
+
+            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities']));
+        } finally {
+            foreach ([$xml, $map, $junit] as $file) {
+                if (is_file($file)) {
+                    unlink($file);
+                }
+            }
+        }
+    }
+
+    /** @param list<string> $args */
+    private function tool(string $name, array $args): int
+    {
+        $binary = $this->project->root.'/vendor/bin/'.$name;
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: '.$name.'. Run composer install.');
+        }
+
+        return $this->process([PHP_BINARY, $binary, ...$args]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function inventory(): array
+    {
+        $result = [];
+        foreach (new CatalogSet($this->project)->catalogs as $catalog) {
+            $result[] = [...$catalog->source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $catalog->owners, 'writers' => $catalog->writers];
+        }
+
+        return $result;
+    }
+
+    private function cacheCheck(): int
+    {
+        $prefix = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
+        $environment = ['APP_ROUTES_CACHE' => $prefix.'-routes.php', 'APP_CONFIG_CACHE' => $prefix.'-config.php'];
+        $platform = is_file($this->project->root.'/app/Platform/FeatureCatalog.php');
+        if ($platform && is_file($this->project->root.'/bootstrap/cache/platform.php')) {
+            throw new RuntimeException('Existing platform cache detected. Clear it explicitly before cache verification.');
+        }
+        $result = 0;
+        $platformAttempted = false;
+        try {
+            $before = $this->captureRoutes($environment);
+            if ($platform) {
+                $platformAttempted = true;
+                $result = $this->artisan(['platform:cache'], $environment);
+            }
+            if ($result === 0) {
+                $result = $this->artisan(['config:cache'], $environment);
+            }
+            if ($result === 0) {
+                $result = $this->artisan(['route:cache'], $environment);
+            }
+            if ($result === 0) {
+                $comparison = RouteSnapshot::compare($before, $this->captureRoutes($environment));
+                $this->output($comparison);
+                $result = $comparison['same'] ? 0 : 1;
+            }
+        } finally {
+            try {
+                if ($platformAttempted) {
+                    $result = max($result, $this->artisan(['platform:clear'], $environment));
+                }
+            } finally {
+                foreach ($environment as $file) {
+                    if (is_file($file) && ! unlink($file)) {
+                        $result = max($result, 1);
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, string>  $environment
+     * @return list<array<string, mixed>>
+     */
+    private function captureRoutes(array $environment): array
+    {
+        if (! is_file($this->project->root.'/artisan')) {
+            throw new RuntimeException('This verification command requires a Laravel application.');
+        }
+
+        return RouteSnapshot::decode($this->executor->capture([PHP_BINARY, 'artisan', 'route:list', '--json'], $this->project->root, $environment));
+    }
+
+    /**
+     * @param  list<string>  $args
+     * @param  array<string, string>  $environment
+     */
+    private function artisan(array $args, array $environment): int
+    {
+        if (! is_file($this->project->root.'/artisan')) {
+            throw new RuntimeException('This verification command requires a Laravel application.');
+        }
+
+        return $this->process([PHP_BINARY, 'artisan', ...$args], $environment);
+    }
+
+    /**
+     * @param  list<string>  $command
+     * @param  array<string, string>  $environment
+     */
+    private function process(array $command, array $environment = []): int
+    {
+        return $this->executor->execute($command, $this->project->root, $environment);
+    }
+
+    /** @param list<string> $errors */
+    private function report(array $errors): int
+    {
+        foreach ($errors as $error) {
+            fwrite(STDERR, $error.PHP_EOL);
+        }
+
+        return $errors === [] ? 0 : 1;
+    }
+
+    private function output(mixed $value): int
+    {
+        fwrite(STDOUT, json_encode($value, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL);
+
+        return 0;
+    }
+}

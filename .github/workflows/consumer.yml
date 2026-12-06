@@ -1,0 +1,35 @@
+name: Laravel consumer
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  laravel:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_DB: dune_consumer_test
+          POSTGRES_USER: dune
+          POSTGRES_PASSWORD: dune-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dune -d dune_consumer_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          extensions: pdo_pgsql
+          coverage: none
+      - name: Install and verify real Laravel consumer
+        run: bash tests/consumer.sh
+      - name: Install and verify Testbench package consumer
+        run: bash tests/package-consumer.sh

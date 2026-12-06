@@ -1,0 +1,116 @@
+<?php
+
+declare(strict_types=1);
+
+use AIArmada\Dune\Project;
+use AIArmada\Dune\TestInventory;
+
+it('detects undiscovered monorepo tests and resolves Pest evaluated classes without counting helpers', function (): void {
+    duneFixture(duneApp([
+        'tests/RootTest.php' => '<?php declare(strict_types=1);',
+        'tests/Pest.php' => '<?php declare(strict_types=1);',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Thing {}',
+        'packages/ledger/tests/WriteTest.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $root = '<testClass name="P\\Tests\\RootTest" file="vendor/pest/TestCaseFactory.php(1) : eval() code"><testMethod id="one"/></testClass>';
+        $package = '<testClass name="Tests\\WriteTest" file="packages/ledger/tests/WriteTest.php"><testMethod id="two"/></testClass>';
+        $wrap = static fn (string $content): string => '<testSuite xmlns="https://xml.phpunit.de/testSuite"><tests>'.$content.'</tests></testSuite>';
+        $map = ['P\\Tests\\RootTest' => $project->root.'/tests/RootTest.php'];
+        expect($inventory->missing($wrap($root), $map))->toBe(['packages/ledger/tests/WriteTest.php'])
+            ->and($inventory->missing($wrap($root.$package), $map))->toBe([])
+            ->and($inventory->missing($wrap(''), $map))->toBe(['packages/ledger/tests/WriteTest.php', 'tests/RootTest.php'])
+            ->and($inventory->missing($wrap($package), $map))->toBe(['tests/RootTest.php'])
+            ->and(fn () => $inventory->missing('<!DOCTYPE testSuite>'.$wrap($root.$package), $map))->toThrow(RuntimeException::class, 'Invalid PHPUnit test discovery document');
+    });
+});
+
+it('rejects default suite and group filters while allowing ordinary test suite definitions', function (): void {
+    duneFixture(duneApp([
+        'phpunit.xml.dist' => '<phpunit defaultTestSuite="Unit"><groups><exclude><group>slow</group></exclude></groups></phpunit>',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        expect($inventory->configurationErrors())->toHaveCount(2)
+            ->and(implode("\n", $inventory->configurationErrors()))->toContain('defaultTestSuite', 'PHPUnit groups');
+        file_put_contents($project->root.'/phpunit.xml', '<phpunit><testsuites><testsuite name="Unit"><directory>tests</directory></testsuite></testsuites></phpunit>');
+        expect($inventory->configurationErrors())->toBe([]);
+        file_put_contents($project->root.'/phpunit.xml', '<phpunit><groups><include><group>fast</group></include></groups></phpunit>');
+        expect($inventory->configurationErrors())->toHaveCount(1);
+    });
+});
+
+it('uses the active PHPUnit database declaration and rejects conflicting or unsafe CI targets', function (): void {
+    duneFixture(duneApp([
+        'phpunit.xml.dist' => '<phpunit><php><env name="DB_DATABASE" value="commerce_test"/></php></phpunit>',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        expect($inventory->ciDatabase())->toBe('commerce_test');
+        $file = $project->root.'/phpunit.xml';
+        file_put_contents($file, '<phpunit><php><env name="DB_DATABASE" value="ilmu360_test" force="true"/><server name="DB_DATABASE" value="ilmu360_test"/><env name="DB_CONNECTION" value="pgsql"/><env name="DB_URL" value=""/></php></phpunit>');
+        expect($inventory->ciDatabase())->toBe('ilmu360_test');
+        foreach ([
+            '<env name="DB_DATABASE" value="one"/><server name="DB_DATABASE" value="two"/>' => 'Conflicting DB_DATABASE',
+            '<env name="DB_DATABASE" value="template1"/>' => 'dedicated PostgreSQL CI database',
+            '<env name="DB_DATABASE" value="unsafe;name"/>' => 'safe identifier',
+            '<env name="DB_CONNECTION" value="sqlite"/>' => 'requires DB_CONNECTION=pgsql',
+            '<env name="DB_URL" value="pgsql://external/db"/>' => 'requires an empty DB_URL',
+            '<server name="DB_HOST" value="external.example"/>' => 'Forced DB_HOST conflicts',
+            '<env name="DB_PORT" value="5433" force="1"/>' => 'Forced DB_PORT conflicts',
+            '<env name="DB_USERNAME" value="other" force="true"/>' => 'Forced DB_USERNAME conflicts',
+            '<server name="DB_PASSWORD" value="not-the-ci-password"/>' => 'Forced DB_PASSWORD conflicts',
+        ] as $php => $message) {
+            file_put_contents($file, '<phpunit><php>'.$php.'</php></phpunit>');
+            expect(fn () => $inventory->ciDatabase())->toThrow(RuntimeException::class, $message);
+        }
+        file_put_contents($file, '<phpunit><php><env name="DB_HOST" value="local-dev"/><env name="DB_PASSWORD" value="local-dev-password"/><server name="DB_HOST" value="localhost"/><env name="DB_PORT" value="5432" force="true"/><env name="DB_USERNAME" value="dune" force="true"/><env name="DB_PASSWORD" value="dune-test" force="true"/></php></phpunit>');
+        expect($inventory->ciDatabase())->toBe('dune');
+        file_put_contents($file, '<phpunit><php><env name="DB_PASSWORD" value="do-not-print-this-password" force="true"/></php></phpunit>');
+        try {
+            $inventory->ciDatabase();
+            throw new LogicException('Expected an invalid password override to fail.');
+        } catch (RuntimeException $exception) {
+            expect($exception->getMessage())->toContain('Forced DB_PASSWORD conflicts')
+                ->not->toContain('do-not-print-this-password');
+        }
+    });
+});
+
+it('reconciles exact discovered execution identities including named and numeric datasets', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discovery = '<testSuite><tests><testClass name="P\\Tests\\Example" file="tests/ExampleTest.php"><testMethod id="P\\Tests\\Example::testOne" name="testOne"/><testMethod id="P\\Tests\\Example::testTwo#0" name="testTwo"/><testMethod id="P\\Tests\\Example::testTwo#named" name="testTwo"/></testClass></tests></testSuite>';
+        $identities = [
+            'P\\Tests\\Example::testOne' => 'Tests\\Example::it runs once',
+            'P\\Tests\\Example::testTwo#0' => 'Tests\\Example::it runs with data set #0',
+            'P\\Tests\\Example::testTwo#named' => 'Tests\\Example::it runs with data set "named"',
+        ];
+        $one = '<testcase class="Tests\\Example" name="it runs once"/>';
+        $numeric = '<testcase class="Tests\\Example" name="it runs with data set #0"/>';
+        $named = '<testcase class="Tests\\Example" name="it runs with data set &quot;named&quot;"/>';
+        $wrap = static fn (string $body): string => '<testsuites><testsuite>'.$body.'</testsuite></testsuites>';
+        expect($inventory->executionErrors($discovery, $wrap($one.$numeric.$named), $identities))->toBe([])
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$numeric), $identities))->toHaveCount(2)
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric), $identities))->toContain('[test-execution] Expected 1 execution(s) of Tests\\Example::it runs with data set "named", observed 0.')
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named.'<testcase class="Tests\\Example" name="unexpected"/>'), $identities))->toHaveCount(1)
+            ->and($inventory->executionErrors($discovery, $wrap($one.$numeric.$named), [...$identities, 'P\\Tests\\Example::omitted' => 'Tests\\Example::it was omitted']))->toContain('[test-execution] Loaded test omitted during discovery: P\\Tests\\Example::omitted.')
+            ->and(fn () => $inventory->executionErrors($discovery, $wrap($one), []))->toThrow(RuntimeException::class, 'Missing execution identity')
+            ->and(fn () => $inventory->executionErrors($discovery, '<!DOCTYPE testsuites>'.$wrap($one), $identities))->toThrow(RuntimeException::class, 'Invalid PHPUnit execution report');
+    });
+});
+
+it('reconciles discovery paths through a symlinked workspace root', function (): void {
+    duneFixture(duneApp(['tests/RootTest.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        $alias = $project->root.'-alias';
+        symlink($project->root, $alias);
+        try {
+            $inventory = new TestInventory(new Project($alias));
+            $xml = '<testSuite><tests><testClass name="P\\Tests\\RootTest"><testMethod id="one"/></testClass></tests></testSuite>';
+            expect($inventory->missing($xml, ['P\\Tests\\RootTest' => $alias.'/tests/RootTest.php']))->toBe([]);
+            symlink($project->root.'/tests/RootTest.php', $project->root.'/tests/AliasTest.php');
+            expect(fn () => $inventory->missing($xml, ['P\\Tests\\RootTest' => $alias.'/tests/RootTest.php']))->toThrow(RuntimeException::class, 'Symlinked');
+        } finally {
+            unlink($alias);
+        }
+    });
+});

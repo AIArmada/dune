@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+package="$(cd "$(dirname "$0")/.." && pwd)"
+consumer="$(mktemp -d)"
+trap 'rm -rf "$consumer"' EXIT
+cd "$consumer"
+
+mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/{Platform,Features/Billing/{Actions,Api}}
+printf '%s\n' '<?php declare(strict_types=1); return [];' > bootstrap/providers.php
+
+cat > composer.json <<'JSON'
+{
+    "name": "example/quotes",
+    "require": {
+        "php": "^8.5",
+        "spatie/laravel-package-tools": "^1.0",
+        "example/ledger": "dev-main"
+    },
+    "require-dev": {
+        "aiarmada/dune": "dev-main",
+        "orchestra/testbench": "^11.0"
+    },
+    "repositories": [
+        {"type":"path","url":"packages/ledger","options":{"symlink":true,"versions":{"example/ledger":"dev-main"}}}
+    ],
+    "autoload": {"psr-4": {"Example\\Quotes\\": "src/"}},
+    "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
+    "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
+    "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
+    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "dune:prepare": "@php -r \"file_put_contents('prepare-marker', 'ready');\"", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
+}
+JSON
+composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
+cat > packages/ledger/composer.json <<'JSON'
+{
+    "name": "example/ledger",
+    "require": {"php":"^8.5","spatie/laravel-package-tools":"^1.0"},
+    "autoload": {"psr-4":{"Example\\Ledger\\":"src/","Example\\Ledger\\Database\\Factories\\":"database/factories/"}},
+    "extra":{"laravel":{"providers":["Example\\Ledger\\LedgerServiceProvider"]}}
+}
+JSON
+mkdir -p packages/ledger/database/factories packages/ledger/config
+cat > packages/ledger/config/ledger.php <<'PHP'
+<?php
+declare(strict_types=1);
+return ['currency' => env('DUNE_LEDGER_CURRENCY', 'MYR')];
+PHP
+cat > packages/ledger/database/factories/FeeFactory.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Database\Factories;
+final class FeeFactory
+{
+    /** @return array{subtotal: int} */
+    public function definition(): array
+    {
+        return ['subtotal' => 1000];
+    }
+}
+PHP
+cat > packages/ledger/src/Platform/FeatureModule.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Platform;
+use Illuminate\Contracts\Container\Container;
+interface FeatureModule
+{
+    public function register(Container $container): void;
+}
+PHP
+cat > packages/ledger/src/Platform/FeatureCatalog.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Platform;
+use RuntimeException;
+final class FeatureCatalog
+{
+    /** @return list<class-string<FeatureModule>> */
+    public static function load(string $directory, string $namespace): array
+    {
+        $modules = [];
+        foreach (glob($directory.'/Features/*/feature.json') ?: [] as $manifest) {
+            $name = basename(dirname($manifest));
+            $data = json_decode((string) file_get_contents($manifest), true, 512, JSON_THROW_ON_ERROR);
+            $module = $namespace.'\\Features\\'.$name.'\\FeatureModule';
+            if (! is_array($data) || ($data['name'] ?? null) !== $name || ! is_subclass_of($module, FeatureModule::class)) {
+                throw new RuntimeException('Invalid feature manifest');
+            }
+            $modules[] = $module;
+        }
+        return $modules;
+    }
+}
+PHP
+cat > packages/ledger/src/LedgerServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger;
+use Example\Ledger\Platform\FeatureCatalog;
+use Spatie\LaravelPackageTools\Package;
+use Spatie\LaravelPackageTools\PackageServiceProvider;
+final class LedgerServiceProvider extends PackageServiceProvider
+{
+    public function configurePackage(Package $package): void
+    {
+        $package->name('dune-ledger');
+    }
+    public function packageRegistered(): void
+    {
+        foreach (FeatureCatalog::load(__DIR__, __NAMESPACE__) as $module) {
+            $instance = new $module;
+            $instance->register($this->app);
+        }
+    }
+}
+PHP
+printf '%s\n' '{"schema":1,"name":"Billing","owns":{}}' > packages/ledger/src/Features/Billing/feature.json
+cat > packages/ledger/src/Features/Billing/Api/Fee.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing\Api;
+interface Fee
+{
+    public function calculate(int $subtotal): int;
+}
+PHP
+cat > packages/ledger/src/Features/Billing/Actions/CalculateFee.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing\Actions;
+use Example\Ledger\Features\Billing\Api\Fee;
+final readonly class CalculateFee implements Fee
+{
+    public function calculate(int $subtotal): int
+    {
+        return intdiv($subtotal * 5, 100);
+    }
+}
+PHP
+cat > packages/ledger/src/Features/Billing/FeatureModule.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing;
+use Example\Ledger\Features\Billing\Actions\CalculateFee;
+use Example\Ledger\Features\Billing\Api\Fee;
+use Example\Ledger\Platform\FeatureModule as Module;
+use Illuminate\Contracts\Container\Container;
+final class FeatureModule implements Module
+{
+    public function register(Container $container): void
+    {
+        $container->bind(Fee::class, CalculateFee::class);
+    }
+}
+PHP
+cat > src/QuotesServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Quotes;
+use Spatie\LaravelPackageTools\Package;
+use Spatie\LaravelPackageTools\PackageServiceProvider;
+final class QuotesServiceProvider extends PackageServiceProvider
+{
+    public function configurePackage(Package $package): void
+    {
+        $package->name('dune-quotes');
+    }
+}
+PHP
+cat > src/Data/Quote.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Quotes\Data;
+final readonly class Quote
+{
+    public function __construct(public int $total) {}
+}
+PHP
+cat > src/Actions/GetQuote.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Quotes\Actions;
+use Example\Ledger\Features\Billing\Api\Fee;
+use Example\Quotes\Data\Quote;
+final readonly class GetQuote
+{
+    public function __construct(private Fee $fee) {}
+    public function handle(int $subtotal): Quote
+    {
+        return new Quote($subtotal + $this->fee->calculate($subtotal));
+    }
+}
+PHP
+cat > tests/TestCase.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Tests;
+use Orchestra\Testbench\TestCase as BaseTestCase;
+abstract class TestCase extends BaseTestCase
+{
+    protected function getPackageProviders($app): array
+    {
+        return [
+            \Example\Ledger\LedgerServiceProvider::class,
+            \Example\Quotes\QuotesServiceProvider::class,
+        ];
+    }
+}
+PHP
+cat > tests/QuoteTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Example\Quotes\Actions\GetQuote;
+uses(Tests\TestCase::class);
+it('resolves a package action through a discovered modular dependency', function (): void {
+    expect($this->app->make(GetQuote::class)->handle(1000)->total)->toBe(1050);
+});
+PHP
+cat > phpunit.xml <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="vendor/autoload.php" colors="true">
+    <testsuites><testsuite name="Package"><directory>tests</directory></testsuite></testsuites>
+</phpunit>
+XML
+
+composer install --no-interaction --prefer-dist
+vendor/bin/dune install
+php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
+grep -F 'image: postgres:19' .github/workflows/dune.yml
+grep -F '%currentWorkingDirectory%/packages/ledger/config' .dune/phpstan.neon
+grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+vendor/bin/dune ci:prepare
+test "$(cat prepare-marker)" = ready
+mkdir bootstrap/cache
+printf '%s\n' '<?php return array();' > bootstrap/cache/generated.php
+vendor/bin/dune doctor
+before_cache="$(sha256sum bootstrap/cache/generated.php)"
+composer ci
+test "$(sha256sum bootstrap/cache/generated.php)" = "$before_cache"
+test "$(cat ci-marker)" = done
+
+mkdir -p packages/ledger/tests
+cat > packages/ledger/tests/FeeTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Example\Ledger\Features\Billing\Actions\CalculateFee;
+it('executes the modular package fee test', function (int $subtotal, int $fee): void {
+    expect(new CalculateFee()->calculate($subtotal))->toBe($fee);
+})->with([[1000, 50], 'named' => [100, 5]]);
+PHP
+if vendor/bin/dune tests > omitted-test.log 2>&1; then
+    echo "Dune accepted a suite that omitted package tests" >&2
+    exit 1
+fi
+grep -F 'packages/ledger/tests/FeeTest.php: [test-discovery]' omitted-test.log
+php -r '
+$file = "phpunit.xml";
+$content = str_replace("</testsuites>", "<testsuite name=\"Ledger\"><directory>packages/ledger/tests</directory></testsuite></testsuites>", file_get_contents($file));
+file_put_contents($file, $content);
+'
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+rm ci-marker
+composer ci
+test "$(cat ci-marker)" = done
+
+DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
+DUNE_TEST_PROCESSES=auto vendor/bin/dune tests
+cp phpunit.xml phpunit.xml.saved
+php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</phpunit>", "<groups><exclude><group>omitted</group></exclude></groups></phpunit>", file_get_contents($file)));'
+if vendor/bin/dune tests > group-selection.log 2>&1; then
+    echo "Dune accepted a filtered mandatory test configuration" >&2
+    exit 1
+fi
+grep -F '[test-selection]' group-selection.log
+mv phpunit.xml.saved phpunit.xml
+if DUNE_TEST_PROCESSES=0 vendor/bin/dune tests > invalid-workers.log 2>&1; then
+    echo "Dune accepted an invalid worker count" >&2
+    exit 1
+fi
+grep -F 'DUNE_TEST_PROCESSES must be an integer' invalid-workers.log
+
+for status in skipped incomplete risky; do
+    case "$status" in
+        skipped) body='self::markTestSkipped("parallel negative control");' ;;
+        incomplete) body='self::markTestIncomplete("parallel negative control");' ;;
+        risky) body='strlen("parallel negative control");' ;;
+    esac
+    cat > tests/ParallelFailureTest.php <<PHP
+<?php
+declare(strict_types=1);
+namespace Tests;
+use PHPUnit\\Framework\\TestCase;
+final class ParallelFailureTest extends TestCase
+{
+    public function testNegativeControl(): void
+    {
+        $body
+    }
+}
+PHP
+    if DUNE_TEST_PROCESSES=2 vendor/bin/dune tests > "parallel-$status.log" 2>&1; then
+        echo "Parallel Dune accepted a $status test" >&2
+        exit 1
+    fi
+    grep -i "$status" "parallel-$status.log"
+    if grep -F '[test-discovery]' "parallel-$status.log"; then
+        echo "Parallel negative control did not reach test execution" >&2
+        exit 1
+    fi
+    rm tests/ParallelFailureTest.php
+done
+
+vendor/bin/dune inventory > inventory.json
+php -r '
+$rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);
+if (count($rows) !== 2 || count(array_filter($rows, static fn ($row) => $row["modular"])) !== 1) {
+    exit(1);
+}
+'
+cat > src/Actions/Bad.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Quotes\Actions;
+use Example\Ledger\Features\Billing\Actions\CalculateFee;
+final readonly class Bad
+{
+    public function __construct(private CalculateFee $fee) {}
+}
+PHP
+if vendor/bin/dune architecture > violation.log 2>&1; then
+    echo "Dune accepted a private modular dependency" >&2
+    exit 1
+fi
+grep -F 'Cross-package feature access' violation.log
+echo 'Testbench monorepo consumer passed.'

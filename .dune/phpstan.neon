@@ -1,0 +1,29 @@
+parameters:
+    level: 8
+    reportUnmatchedIgnoredErrors: true
+    ignoreErrors:
+        -
+            identifier: missingType.generics
+            reportUnmatched: false
+
+services:
+    -
+        class: AIArmada\Dune\OwnershipRule
+        arguments:
+            projectRoot: %currentWorkingDirectory%
+        tags:
+            - phpstan.rules.rule
+    -
+        class: AIArmada\Dune\OwnershipCacheMeta
+        arguments:
+            projectRoot: %currentWorkingDirectory%
+        tags:
+            - phpstan.resultCacheMetaExtension
+    -
+        class: AIArmada\Dune\MethodCallableOwnershipRule
+        tags:
+            - phpstan.rules.rule
+    -
+        class: AIArmada\Dune\StaticCallableOwnershipRule
+        tags:
+            - phpstan.rules.rule

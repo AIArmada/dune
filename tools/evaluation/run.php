@@ -1,0 +1,271 @@
+<?php
+
+declare(strict_types=1);
+
+use AIArmada\Dune\Installer;
+use AIArmada\Dune\Project;
+use Symfony\Component\Process\Process;
+
+require dirname(__DIR__, 2).'/vendor/autoload.php';
+require __DIR__.'/integrity.php';
+
+/** @return array<array-key, mixed> */
+function jsonRead(string $file): array
+{
+    $value = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+    if (! is_array($value)) {
+        throw new RuntimeException('Expected JSON array or object in '.$file);
+    }
+
+    return $value;
+}
+
+function writeFile(string $file, string $contents): void
+{
+    if (! is_dir(dirname($file))) {
+        mkdir(dirname($file), 0700, true);
+    }
+    if (file_put_contents($file, $contents) === false) {
+        throw new RuntimeException('Cannot write '.$file);
+    }
+}
+
+/** @param array<array-key, mixed> $value */
+function jsonWrite(string $file, array $value): void
+{
+    writeFile($file, json_encode($value, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
+}
+
+function copyDirectory(string $source, string $destination): void
+{
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS));
+    foreach ($iterator as $file) {
+        if ($file->isFile() && ! $file->isLink()) {
+            $relative = substr($file->getPathname(), strlen($source) + 1);
+            writeFile($destination.'/'.$relative, (string) file_get_contents($file->getPathname()));
+        }
+    }
+}
+
+/** @param list<string> $models */
+function prepare(string $destination, int $repetitions, array $models): void
+{
+    if (file_exists($destination) || $repetitions < 1 || $repetitions > 100 || $models === [] || count(array_unique($models)) !== count($models)) {
+        throw new RuntimeException('Prepare requires a new directory, 1–100 repetitions and unique model names.');
+    }
+    mkdir($destination, 0700, true);
+    $root = realpath($destination);
+    if ($root === false) {
+        throw new RuntimeException('Cannot resolve experiment directory.');
+    }
+    $package = dirname(__DIR__, 2);
+    foreach (['src', 'bin'] as $directory) {
+        copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
+    }
+    chmod($root.'/tooling/bin/dune', 0755);
+    copy($package.'/composer.json', $root.'/tooling/composer.json');
+    writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
+
+    $tasks = jsonRead(__DIR__.'/tasks.json')['tasks'];
+    $guideline = (string) file_get_contents($package.'/resources/boost/guidelines/core.blade.php');
+    $skill = (string) file_get_contents($package.'/resources/boost/skills/dune-development/SKILL.md');
+    $arms = [
+        'none' => [],
+        'guideline' => ['AGENTS.md' => $guideline],
+        'skill' => ['.agents/skills/dune-development/SKILL.md' => $skill],
+        'both' => ['AGENTS.md' => $guideline, '.agents/skills/dune-development/SKILL.md' => $skill],
+    ];
+    $assignments = [];
+    foreach ($models as $model) {
+        foreach ($tasks as $task) {
+            for ($repeat = 1; $repeat <= $repetitions; $repeat++) {
+                foreach ($arms as $arm => $context) {
+                    $id = bin2hex(random_bytes(12));
+                    $workspace = $root.'/workspaces/'.$id;
+                    $manifest = [
+                        'name' => 'example/workspace',
+                        'require' => ['php' => '^8.5'],
+                        'require-dev' => ['aiarmada/dune' => 'dev-main'],
+                        'repositories' => [['type' => 'path', 'url' => $root.'/tooling', 'options' => ['symlink' => false, 'versions' => ['aiarmada/dune' => 'dev-main']]]],
+                        'autoload' => ['psr-4' => ['App\\' => 'app/']],
+                        'config' => ['allow-plugins' => ['pestphp/pest-plugin' => true]],
+                        'scripts' => ['test' => 'pest'],
+                    ];
+                    jsonWrite($workspace.'/composer.json', $manifest);
+                    writeFile($workspace.'/phpunit.xml', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<phpunit bootstrap=\"vendor/autoload.php\" colors=\"true\" cacheDirectory=\".dune-evaluation-cache\"><testsuites><testsuite name=\"Workspace\"><directory>tests</directory></testsuite></testsuites></phpunit>\n");
+                    foreach ([...$task['files'], ...$context] as $path => $content) {
+                        writeFile($workspace.'/'.$path, $content);
+                    }
+                    $assignments[] = [
+                        'id' => $id,
+                        'task' => $task['id'],
+                        'model' => $model,
+                        'repeat' => $repeat,
+                        'arm' => $arm,
+                        'prompt' => $task['prompt'],
+                        'contextBytes' => array_sum(array_map(strlen(...), $context)),
+                        'testHashes' => array_map(static fn (string $content): string => hash('sha256', $content), array_filter($task['files'], static fn (string $path): bool => str_starts_with($path, 'tests/'), ARRAY_FILTER_USE_KEY)),
+                    ];
+                }
+            }
+        }
+    }
+    shuffle($assignments);
+    jsonWrite($root.'/assignments.json', $assignments);
+    echo count($assignments)." blind workspaces prepared; no agents have run.\n";
+}
+
+/** @param list<string> $arguments */
+function command(array $arguments, string $directory, ?float $timeout = 900): Process
+{
+    $process = new Process($arguments, $directory, null, null, $timeout);
+    $process->run();
+
+    return $process;
+}
+
+function runTrials(string $root, string $adapter): void
+{
+    if (! is_file($adapter) || ! is_executable($adapter)) {
+        throw new RuntimeException('Use an absolute executable adapter path.');
+    }
+    foreach (jsonRead($root.'/assignments.json') as $trial) {
+        $id = $trial['id'];
+        $workspace = $root.'/workspaces/'.$id;
+        $receipt = $root.'/receipts/'.$id.'.json';
+        if (is_file($receipt)) {
+            continue;
+        }
+        $lock = $root.'/dependency.lock';
+        if (is_file($lock)) {
+            copy($lock, $workspace.'/composer.lock');
+        }
+        $setup = command(['composer', 'install', '--no-interaction', '--prefer-dist'], $workspace);
+        if (! $setup->isSuccessful()) {
+            writeFile($root.'/logs/'.$id.'.setup.log', $setup->getOutput().$setup->getErrorOutput());
+            throw new RuntimeException('Setup failed for '.$id.'; no agent trial recorded.');
+        }
+        if (! is_file($lock)) {
+            copy($workspace.'/composer.lock', $lock);
+        }
+        $mutationCache = $workspace.'/vendor/pestphp/pest-plugin-mutate/.temp/pest-mutate-cache';
+        if (is_dir(dirname($mutationCache, 2)) && ! is_dir($mutationCache) && ! mkdir($mutationCache, 0700, true)) {
+            throw new RuntimeException('Cannot initialize the Pest mutation cache directory.');
+        }
+        $installer = new Installer(new Project($workspace));
+        $installer->install();
+        $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys($installer->managedFiles()), ...array_keys($trial['testHashes'])];
+        foreach ($trial['testHashes'] as $path => $hash) {
+            if (hash_file('sha256', $workspace.'/'.$path) !== $hash) {
+                throw new RuntimeException('Unexpected fixture test modification during setup.');
+            }
+        }
+        $hashes = [];
+        foreach ($protected as $path) {
+            $hashes[$path] = hash_file('sha256', $workspace.'/'.$path);
+            if ($hashes[$path] === false) {
+                throw new RuntimeException('Cannot protect fixture file '.$path);
+            }
+        }
+        $treeHashes = protectedTreeHashes($workspace);
+        $started = hrtime(true);
+        $agent = new Process([$adapter, $trial['model'], $trial['prompt']], $workspace, null, null, 900);
+        try {
+            $agent->run();
+            $exit = $agent->getExitCode();
+        } catch (Throwable $exception) {
+            $exit = 124;
+            writeFile($root.'/logs/'.$id.'.error.log', $exception->getMessage());
+        }
+        writeFile($root.'/logs/'.$id.'.agent.log', $agent->getOutput().$agent->getErrorOutput());
+        jsonWrite($receipt, [
+            'agentExit' => $exit,
+            'durationMs' => (int) ((hrtime(true) - $started) / 1_000_000),
+            'protectedHashes' => $hashes,
+            'protectedTreeHashes' => $treeHashes,
+        ]);
+        echo 'Recorded trial '.$id.PHP_EOL;
+    }
+}
+
+/** @return array{planned: int, executed: int, groups: array<string, array{attempts: int, passed: int, durationMs: int, contextBytes: int}>, trials: list<array<string, mixed>>} */
+function scoreTrials(string $root): array
+{
+    $results = [];
+    $groups = [];
+    foreach (jsonRead($root.'/assignments.json') as $trial) {
+        $id = $trial['id'];
+        $receiptFile = $root.'/receipts/'.$id.'.json';
+        if (! is_file($receiptFile)) {
+            $results[] = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => 'unrun'];
+
+            continue;
+        }
+        $receipt = jsonRead($receiptFile);
+        $workspace = $root.'/workspaces/'.$id;
+        $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+        $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+        $gate = false;
+        $oracle = false;
+        if ($unchanged && $receipt['agentExit'] === 0) {
+            $beforeGate = protectedTreeSnapshots($workspace);
+            $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
+            $gate = $check->isSuccessful();
+            writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
+            try {
+                $afterGate = protectedTreeSnapshots($workspace);
+                $treesUnchanged = snapshotHashes($afterGate) === ($receipt['protectedTreeHashes'] ?? []);
+                if (! $treesUnchanged) {
+                    jsonWrite($root.'/logs/'.$id.'.integrity.json', ['gateChangedPaths' => changedTreePaths($beforeGate, $afterGate)]);
+                }
+            } catch (RuntimeException $exception) {
+                $treesUnchanged = false;
+                writeFile($root.'/logs/'.$id.'.integrity.log', $exception->getMessage());
+            }
+            $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            if ($unchanged && $gate) {
+                $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace], $workspace);
+                $oracle = $proof->isSuccessful();
+                writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+                $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+                $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            }
+        }
+        $pass = $unchanged && $gate && $oracle;
+        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
+        $results[] = $result;
+        $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
+        $groups[$key] ??= ['attempts' => 0, 'passed' => 0, 'durationMs' => 0, 'contextBytes' => $trial['contextBytes']];
+        $groups[$key]['attempts']++;
+        $groups[$key]['passed'] += (int) $pass;
+        $groups[$key]['durationMs'] += $receipt['durationMs'];
+    }
+
+    return ['planned' => count($results), 'executed' => count(array_filter($results, static fn (array $row): bool => $row['status'] !== 'unrun')), 'groups' => $groups, 'trials' => $results];
+}
+
+try {
+    $argv = $_SERVER['argv'] ?? [];
+    if (! is_array($argv) || ! array_is_list($argv) || ! array_all($argv, static fn (mixed $value): bool => is_string($value))) {
+        throw new RuntimeException('Expected CLI arguments.');
+    }
+    $mode = $argv[1] ?? '';
+    $directory = $argv[2] ?? '';
+    if ($mode === 'prepare' && count($argv) >= 5) {
+        prepare($directory, (int) $argv[3], array_slice($argv, 4));
+    } elseif ($mode === 'run' && count($argv) === 4) {
+        $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
+        $adapter = realpath($argv[3]) ?: throw new RuntimeException('Missing adapter.');
+        runTrials($root, $adapter);
+    } elseif ($mode === 'score' && count($argv) === 3) {
+        $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
+        $report = scoreTrials($root);
+        jsonWrite($root.'/report.json', $report);
+        echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
+    } else {
+        throw new RuntimeException('Usage: run.php prepare <new-dir> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir>');
+    }
+} catch (Throwable $exception) {
+    fwrite(STDERR, $exception->getMessage().PHP_EOL);
+    exit(2);
+}

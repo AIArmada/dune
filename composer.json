@@ -1,0 +1,63 @@
+{
+    "name": "aiarmada/dune",
+    "description": "Executable Laravel Dune architecture governance and Boost guidelines",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.5",
+        "nikic/php-parser": "^5.0",
+        "phpstan/phpstan": "^2.3.5",
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.0",
+        "rector/rector": "^2.0",
+        "pestphp/pest": "^5.3.7",
+        "symfony/process": "^8.1.12"
+    },
+    "autoload": {
+        "psr-4": {
+            "AIArmada\\Dune\\": "src/"
+        }
+    },
+    "bin": [
+        "bin/dune"
+    ],
+    "suggest": {
+        "laravel/boost": "Distributes the Dune guidelines and skills in Laravel applications",
+        "orchestra/testbench": "Boots a Laravel application for package integration tests"
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "dune:check": "@php bin/dune check",
+        "test": [
+            "Composer\\Config::disableProcessTimeout",
+            "@dune:check",
+            "@dune:tests"
+        ],
+        "ci": [
+            "Composer\\Config::disableProcessTimeout",
+            "@dune:ci"
+        ],
+        "dune:ci": "@php bin/dune ci",
+        "dune:architecture": "@php bin/dune architecture",
+        "dune:analyse": "@php bin/dune analyse",
+        "dune:lint": "@php bin/dune lint",
+        "dune:format": "@php bin/dune format",
+        "dune:refactor": "@php bin/dune refactor",
+        "dune:doctor": "@php bin/dune doctor",
+        "dune:sync": "@php bin/dune sync",
+        "dune:inventory": "@php bin/dune inventory",
+        "dune:rules": "@php bin/dune rules",
+        "dune:cache:check": "@php bin/dune cache:check",
+        "dune:routes:snapshot": "@php bin/dune routes:snapshot",
+        "dune:routes:compare": "@php bin/dune routes:compare",
+        "dune:coverage": "@php bin/dune coverage",
+        "dune:verify:map": "@php bin/dune verify:map",
+        "dune:tests": "@php bin/dune tests",
+        "dune:ci:prepare": "@php bin/dune ci:prepare"
+    }
+}

@@ -1,0 +1,316 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use RecursiveCallbackFilterIterator;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+use RuntimeException;
+use SplFileInfo;
+use stdClass;
+
+final readonly class Project
+{
+    public string $root;
+
+    public function __construct(string $root)
+    {
+        $real = realpath($root);
+        if ($real === false || ! is_dir($real)) {
+            throw new RuntimeException('Invalid project directory: '.$root);
+        }
+        $this->root = rtrim(str_replace('\\', '/', $real), '/');
+        if ($this->root === '') {
+            throw new RuntimeException('Use a project directory rather than the filesystem root.');
+        }
+    }
+
+    /** @return array<string, mixed> */
+    public function manifest(string $file = 'composer.json'): array
+    {
+        return JsonDocument::decode($this->readManifest($file), $file);
+    }
+
+    private function readManifest(string $file): string
+    {
+        if ($this->hasSymlink($file)) {
+            throw new RuntimeException('Symlinked JSON document: '.$file);
+        }
+        $contents = file_get_contents($this->root.'/'.$file);
+        if ($contents === false) {
+            throw new RuntimeException('Cannot read JSON document: '.$file);
+        }
+
+        return $contents;
+    }
+
+    public function manifestObject(string $file = 'composer.json'): stdClass
+    {
+        return JsonDocument::decodeObject($this->readManifest($file), $file);
+    }
+
+    /** @return list<string> */
+    public function developmentDependencyErrors(): array
+    {
+        $manifests = ['composer.json'];
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $path) {
+            $manifests[] = substr($path, strlen($this->root) + 1);
+        }
+        $errors = [];
+        foreach ($manifests as $path) {
+            $require = $this->manifest($path)['require'] ?? [];
+            if (is_array($require) && isset($require['aiarmada/dune'])) {
+                $errors[] = $path.' [development-only] Move aiarmada/dune from require to require-dev.';
+            }
+        }
+
+        $lock = $this->root.'/composer.lock';
+        if (is_file($lock)) {
+            $packages = $this->manifest('composer.lock')['packages'] ?? [];
+            if (is_array($packages)) {
+                foreach ($packages as $package) {
+                    if (is_array($package) && ($package['name'] ?? null) === 'aiarmada/dune') {
+                        $errors[] = 'composer.lock [development-only] Dune appears in the resolved production dependency graph.';
+                    }
+                }
+            }
+        }
+
+        return $errors;
+    }
+
+    /** @return list<array{namespace: string, path: string, application: bool}> */
+    public function sources(): array
+    {
+        $manifests = ['composer.json'];
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $file) {
+            $manifests[] = substr($file, strlen($this->root) + 1);
+        }
+        $sources = [];
+        $entries = [];
+        $databaseMappings = [];
+        $testMappings = [];
+        foreach ($manifests as $file) {
+            $manifest = $this->manifest($file);
+            $prefix = $file === 'composer.json' ? '' : dirname($file).'/';
+            $autoload = $manifest['autoload'] ?? [];
+            if (! is_array($autoload) || ! empty($autoload['psr-0'])) {
+                throw new RuntimeException('Production autoload must use PSR-4: '.$file);
+            }
+            foreach (['files', 'classmap'] as $kind) {
+                $values = $autoload[$kind] ?? [];
+                if (! is_array($values) || ! array_is_list($values)) {
+                    throw new RuntimeException('Invalid production autoload '.$kind.': '.$file);
+                }
+                foreach ($values as $value) {
+                    if (! is_string($value) || $value === '' || str_starts_with($value, '/') || str_contains($value, '//') || str_contains($value, '\\') || str_contains($value, '..') || preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)|[*?]~', $value) === 1) {
+                        throw new RuntimeException('Unsafe production autoload '.$kind.': '.$file);
+                    }
+                    $entries[] = ['kind' => $kind, 'path' => trim($prefix.$value, '/')];
+                }
+            }
+            $mappings = $autoload['psr-4'] ?? [];
+            if (! is_array($mappings)) {
+                throw new RuntimeException('Invalid PSR-4 mappings: '.$file);
+            }
+            foreach ($mappings as $namespace => $paths) {
+                if (! is_string($namespace) || $namespace === '') {
+                    throw new RuntimeException('Dune requires a nonempty PSR-4 namespace: '.$file);
+                }
+                if ($file === 'composer.json' && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                    $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
+                    if (! is_string($paths) || ! in_array($paths, [$expected, $expected.'/'], true) || $this->hasSymlink($expected)) {
+                        throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
+                    }
+
+                    continue;
+                }
+                foreach (is_array($paths) ? $paths : [$paths] as $path) {
+                    if (! is_string($path) || $path === '' || str_starts_with($path, '/') || str_contains($path, '//') || str_contains($path, '..')) {
+                        throw new RuntimeException('Unsafe PSR-4 source path: '.$file);
+                    }
+                    $relative = trim($prefix.$path, '/');
+                    if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
+                        throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
+                    }
+                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $relative)) {
+                        $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
+
+                        continue;
+                    }
+                    if (preg_match('~^(.+)\\\\Database\\\\(Factories|Seeders)\\\\$~D', $namespace, $databaseMatch) === 1) {
+                        $directory = 'database/'.strtolower($databaseMatch[2]);
+                        if (! preg_match('~^(packages/[^/]+/)?'.preg_quote($directory, '~').'$~D', $relative, $location) || $this->hasSymlink($relative)) {
+                            throw new RuntimeException('Noncanonical package database namespace mapping: '.$namespace);
+                        }
+                        $package = $location[1] ?? '';
+                        if (! is_file($this->root.'/'.$package.'composer.json') || $this->hasSymlink($package.'composer.json')) {
+                            throw new RuntimeException('Database namespace has no local package manifest: '.$namespace);
+                        }
+                        $databaseMappings[] = ['namespace' => $databaseMatch[1], 'package' => $package];
+
+                        continue;
+                    }
+                    if ($this->hasSymlink($relative)) {
+                        throw new RuntimeException('Symlinked PSR-4 source path: '.$relative);
+                    }
+                    if (is_dir($this->root.'/'.$relative)) {
+                        $real = realpath($this->root.'/'.$relative);
+                        if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
+                            throw new RuntimeException('Source path escapes project: '.$relative);
+                        }
+                        $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];
+                    }
+                }
+            }
+        }
+        if ($testMappings !== []) {
+            sort($testMappings);
+
+            throw new RuntimeException(implode(PHP_EOL, $testMappings));
+        }
+        if ($sources === []) {
+            throw new RuntimeException('No PSR-4 production source directories found.');
+        }
+
+        $sources = array_values(array_unique($sources, SORT_REGULAR));
+        foreach ($databaseMappings as $mapping) {
+            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && ($mapping['package'] === '' ? ! str_starts_with($source['path'], 'packages/') : str_starts_with($source['path'], $mapping['package'])));
+            if (! $covered) {
+                throw new RuntimeException('Database namespace has no matching capability source: '.$mapping['namespace']);
+            }
+        }
+        $namespaces = [];
+        foreach ($sources as $source) {
+            $path = $source['path'];
+            if (isset($namespaces[$path]) && $namespaces[$path] !== $source['namespace']) {
+                throw new RuntimeException('Conflicting PSR-4 namespaces for source path: '.$path);
+            }
+            $namespaces[$path] = $source['namespace'];
+        }
+        foreach ($namespaces as $path => $namespace) {
+            foreach ($namespaces as $otherPath => $otherNamespace) {
+                if ($path === $otherPath) {
+                    continue;
+                }
+                if (str_starts_with($path, $otherPath.'/')) {
+                    throw new RuntimeException('Overlapping PSR-4 source roots: '.$otherPath.' and '.$path);
+                }
+                if (strcasecmp($namespace, $otherNamespace) === 0) {
+                    throw new RuntimeException('Ambiguous PSR-4 namespace across source roots: '.$namespace);
+                }
+            }
+        }
+        if (is_file($this->root.'/artisan') && ($namespaces['app'] ?? null) !== 'App') {
+            throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
+        }
+        foreach ($entries as $entry) {
+            $path = $entry['path'];
+            $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
+            if (! $covered || $this->hasSymlink($path) || str_ends_with($path, '.blade.php') || ($entry['kind'] === 'files' && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php'))) || ($entry['kind'] === 'classmap' && ! is_dir($this->root.'/'.$path) && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php')))) {
+                throw new RuntimeException('Production autoload '.$entry['kind'].' entry must be inside a scanned PSR-4 source root: '.$path);
+            }
+        }
+        usort($sources, static fn (array $left, array $right): int => strlen($right['path']) <=> strlen($left['path']));
+
+        return $sources;
+    }
+
+    /** @return list<string> */
+    public function paths(): array
+    {
+        $paths = array_column($this->sources(), 'path');
+        foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $path) {
+            if ($this->hasSymlink($path)) {
+                throw new RuntimeException('Symlinked auxiliary directory: '.$path);
+            }
+            if (is_dir($this->root.'/'.$path)) {
+                $paths[] = $path;
+            }
+        }
+
+        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $manifest) {
+            $package = substr(dirname($manifest), strlen($this->root) + 1);
+            foreach (['config', 'routes', 'database', 'bootstrap', 'tests'] as $directory) {
+                $path = $package.'/'.$directory;
+                if ($this->hasSymlink($path)) {
+                    throw new RuntimeException('Symlinked auxiliary directory: '.$path);
+                }
+                if (is_dir($this->root.'/'.$path)) {
+                    $paths[] = $path;
+                }
+            }
+        }
+
+        return array_values(array_unique($paths));
+    }
+
+    /** @return list<string> */
+    public function qualityPaths(): array
+    {
+        $paths = $this->paths();
+        if (($this->manifest()['name'] ?? null) === 'aiarmada/dune') {
+            foreach (['tools/evaluation', 'bin'] as $path) {
+                if ($this->hasSymlink($path)) {
+                    throw new RuntimeException('Symlinked tooling directory: '.$path);
+                }
+                if (is_dir($this->root.'/'.$path)) {
+                    $paths[] = $path;
+                }
+            }
+            if ($this->hasSymlink('bin/dune')) {
+                throw new RuntimeException('Symlinked Dune executable.');
+            }
+            if (is_file($this->root.'/bin/dune')) {
+                $paths[] = 'bin/dune';
+            }
+        }
+
+        return $paths;
+    }
+
+    public function hasSymlink(string $path): bool
+    {
+        $current = $this->root;
+        foreach (explode('/', $path) as $segment) {
+            $current .= '/'.$segment;
+            if (is_link($current)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string> */
+    public function phpFiles(string $path): array
+    {
+        if ($this->hasSymlink($path)) {
+            throw new RuntimeException('Symlinked source directory: '.$path);
+        }
+        $files = [];
+        $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file): bool {
+            $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
+            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $relative) === 1) {
+                return false;
+            }
+            if ($file->isLink()) {
+                throw new RuntimeException('Symlinked source entry: '.$relative);
+            }
+
+            return true;
+        });
+        $iterator = new RecursiveIteratorIterator($filter);
+        foreach ($iterator as $file) {
+            if ($file instanceof SplFileInfo && $file->isFile() && $file->getExtension() === 'php' && ! str_ends_with($file->getFilename(), '.blade.php')) {
+                $files[] = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
+            }
+        }
+        sort($files);
+
+        return $files;
+    }
+}

@@ -1,0 +1,395 @@
+{
+  "source": "Laravel Dune archive 2026-11-22 and DUNE UNIVERSAL v1.2",
+  "statusDefinitions": {
+    "enforced": "The specified narrow mechanical property has a check and regression coverage.",
+    "partial": "A check implements part of the requirement; read its limitation.",
+    "judgment": "Project-specific verification or human judgment is required.",
+    "pending": "Executable work or empirical evidence still required."
+  },
+  "rules": [
+    {
+      "id": "feature-manifest",
+      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest",
+      "requirement": "Feature identity, local manifests, module class, valid resource writers and extension declarations",
+      "status": "enforced",
+      "enforcement": [
+        "manifest",
+        "namespace-path"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Declared modules, writers and extensions must be concrete classes at matching paths. Manifest keys must be unique. Overridden application feature boot starts with parent::boot(). Runtime discovery is tested separately."
+    },
+    {
+      "id": "feature-isolation",
+      "source": ".ai/rules/features.md § Models Stay Private & Explicit",
+      "requirement": "Feature-to-feature access restricted to owning Api",
+      "status": "partial",
+      "enforcement": [
+        "feature-private"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/package-consumer.sh"
+      ],
+      "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof."
+    },
+    {
+      "id": "single-writer",
+      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest; DUNE-UNIVERSAL-SPEC.md § 2",
+      "requirement": "Unique resource owner and explicit named mutation classes",
+      "status": "partial",
+      "enforcement": [
+        "manifest",
+        "architecture.writeOwner"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Known Laravel/Redis mutations require a provable owned target; ambiguous targets, unpacking, raw/pivot/multi-model writes, opaque Redis commands, dynamic dispatch on typed durable receivers, direct PDO and captured mutation callables fail closed. Constant method and named target arguments and class-string receivers are resolved. Cache writes, including remember and rememberForever, require a provable named store, for example Cache::store targeting a store declared in feature.json. Pivot writes must use an explicit owned pivot Model with a literal protected table or a chained literal DB::table target in a declared writer for the pivot table; parent-table ownership does not authorize relation mutations. Variable-assigned Eloquent Model::query builders retain model type; unresolved variable-assigned plain query builders fail closed. For conditional writes, use the model-typed builder or a chained literal DB::table(...)->when(...)->update(...) target without retargeting. Raw DB::statement mutations remain unresolved in modular features. Workspace roots are canonicalized without permitting internal symlinks; analysis outside the canonical root is not attributed to local ownership. Logical ownership spans discovered roots; focused packages cannot write a declared foreign resource. Canonical migration paths alone are exempt. Root/package auxiliary database files delegate recognized durable mutations and transactions to owning Actions/Persistence; factory definitions and test fixtures remain supported. Model table inference rejects effective getTable/setTable overrides, including inherited and trait-provided implementations. Manifest ownership changes invalidate PHPStan's result cache. Mixed receivers, indirect calls and separately installed vendor packages remain outside proof."
+    },
+    {
+      "id": "action-shape",
+      "source": ".ai/rules/features.md § Concrete Actions by Default",
+      "requirement": "Concrete final readonly Actions",
+      "status": "enforced",
+      "enforcement": [
+        "action-shape"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Whether an abstraction is redundant depends on its use."
+    },
+    {
+      "id": "action-transactions",
+      "source": ".ai/rules/features.md § Concrete Actions by Default",
+      "requirement": "Action-owned transactions, authorization and idempotency",
+      "status": "partial",
+      "enforcement": [
+        "architecture.transactionOwner"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Recognized Laravel connection transaction methods belong in Actions. PostgreSQL 19 fixture proves one owned commit and rollback. Transaction necessity, authorization, idempotency and arbitrary business correctness require behavioral tests."
+    },
+    {
+      "id": "models",
+      "source": ".ai/rules/features.md § Models Stay Private & Explicit; .ai/skills/laravel-dune-package/references/package-architecture.md",
+      "requirement": "Explicit model table and declared owner; package config-backed getTable allowed",
+      "status": "partial",
+      "enforcement": [
+        "model-table"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Application feature models require literal owned tables and cannot override getTable/setTable; package configuration-backed getters require consumer proof."
+    },
+    {
+      "id": "observers-and-entrypoints",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Observers, jobs, HTTP, console, Livewire and Filament delegate mutations",
+      "status": "partial",
+      "enforcement": [
+        "architecture.writeOwner"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Direct recognized durable writes fail; delegation quality and business complexity need review."
+    },
+    {
+      "id": "routes",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Feature route groups explicitly declare middleware, URI prefixes and names",
+      "status": "partial",
+      "enforcement": [
+        "route-group"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Recognized HTTP Route facade calls, including the global alias, require owning Routes paths and explicit nested group context with nonempty, type-appropriate literal attributes. Dynamic attribute values require runtime evidence. Deferred non-group closures cannot inherit group flags. Closure-based grouping in the same route file is required; grouping a separately included route file does not prove exclusive grouped registration. Dynamic router expressions and Artisan console registrations are outside this check."
+    },
+    {
+      "id": "extensions",
+      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
+      "requirement": "Extension slots and local registered classes",
+      "status": "partial",
+      "enforcement": [
+        "manifest"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Registration is checked; branching and discovery completeness remain contextual."
+    },
+    {
+      "id": "public-api",
+      "source": ".ai/rules/api-contracts.md",
+      "requirement": "Immutable API/contract shapes and no framework or internal dependencies",
+      "status": "partial",
+      "enforcement": [
+        "api-shape",
+        "api-leak"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Known mutable PHP/Carbon values, framework/HTTP/SDK types, internal project types and fully qualified PHPDoc references are checked. Arbitrary third-party mutability and nested object graphs remain outside proof."
+    },
+    {
+      "id": "platform",
+      "source": ".ai/rules/platform-core.md",
+      "requirement": "Platform, Host and Shared do not depend on concrete Features; Host is isolated",
+      "status": "partial",
+      "enforcement": [
+        "layer-direction"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Static feature dependencies and manual module wiring in root bootstrap/config and package providers are rejected. Dynamic registration and runtime performance need integration evidence."
+    },
+    {
+      "id": "platform-cache",
+      "source": ".ai/rules/platform-core.md",
+      "requirement": "Memoized FeatureCatalog and platform cache compatibility",
+      "status": "partial",
+      "enforcement": [
+        "cache:check"
+      ],
+      "evidence": [
+        "tests/consumer.sh",
+        "tests/CacheCheckTest.php"
+      ],
+      "limitation": "Laravel CI verifies isolated route/config/platform caches, compares route identities and cleans generated files; fixture covers optimize lifecycle. Generated bootstrap caches are excluded from analysis, Pint and Rector. Production memoization and arbitrary runtime behavior need consumer proof."
+    },
+    {
+      "id": "host-adapters",
+      "source": ".ai/rules/host-boundaries.md",
+      "requirement": "External SDK/HTTP/filesystem/process boundaries and pure injected contracts",
+      "status": "partial",
+      "enforcement": [
+        "layer-direction",
+        "api-leak"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Recognized SDK, HTTP, filesystem, native network/process calls and injected runtime types are restricted to application Host or package Host/Drivers. Features, Actions, Platform and shared boundaries cannot import other roots' concrete adapters; public contract bindings remain permitted in providers. Longest matching PSR-4 namespace wins. Arbitrary vendors and semantic contract completeness need review."
+    },
+    {
+      "id": "host-parsing",
+      "source": ".ai/rules/host-boundaries.md; .ai/rules/api-contracts.md",
+      "requirement": "Parse once into typed boundary DTOs; avoid vendor payload leaks",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Semantic validation and redundant defensive checks cannot be proven generally."
+    },
+    {
+      "id": "package-host",
+      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md",
+      "requirement": "Reusable packages never depend on App or mutate host globals",
+      "status": "partial",
+      "enforcement": [
+        "package-host"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/package-consumer.sh"
+      ],
+      "limitation": "Known host global mutations and App references are rejected in package runtime source, config, routes, database and bootstrap; tests are not runtime. Dynamic calls remain outside proof."
+    },
+    {
+      "id": "php-strict",
+      "source": ".ai/skills/laravel-dune/assets/starter/tests/Arch/ArchitectureTest.php",
+      "requirement": "Strict scalar types across production source",
+      "status": "enforced",
+      "enforcement": [
+        "strict-types"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Strict scalar types are required in scanned production source, including root/package configuration, routes, bootstrap and database files and feature migrations. Tests are excluded from this check."
+    },
+    {
+      "id": "footguns",
+      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
+      "requirement": "Sleep, debug helpers, env outside config, unguard and service locator restrictions",
+      "status": "partial",
+      "enforcement": [
+        "banned-footgun",
+        "architecture.rawSql"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Known helper and callable-string shortcuts are checked throughout scanned runtime and auxiliary files; static service-locator and injected container dependencies are checked in Actions. env() is allowed only in canonical config; application models cannot disable mass assignment with empty guarded arrays. Recognized raw SQL APIs require constant templates; obvious leading mutations disguised as reads fail. Computed indirect calls, complex CTEs, stored functions and opaque raw expressions remain outside proof."
+    },
+    {
+      "id": "comments",
+      "source": ".ai/rules/verification-and-hygiene.md § Comment-Sicko Policy",
+      "requirement": "Reject narrative and suppression comments while preserving permitted categories",
+      "status": "partial",
+      "enforcement": [
+        "comment-hygiene",
+        "no-suppression"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Token checks recognize permitted tags, not the truth of a vendor constraint; independent review is required."
+    },
+    {
+      "id": "no-legacy",
+      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
+      "requirement": "Delete legacy aliases, wrappers and leftovers rather than maintaining compatibility",
+      "status": "partial",
+      "enforcement": [
+        "banned-footgun"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "class_alias is rejected; semantic wrappers, dead files and redundant abstractions need reachability and intent analysis."
+    },
+    {
+      "id": "toolchain",
+      "source": ".ai/rules/verification-and-hygiene.md § Proof Before Done; user requirement",
+      "requirement": "PHPStan level 8, sole generics exception, Pint, Rector and mandatory Pest/CI",
+      "status": "partial",
+      "enforcement": [
+        "dune:check",
+        "doctor"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh",
+        "tests/TestInventoryTest.php",
+        "tests/package-consumer.sh"
+      ],
+      "limitation": "Managed files enforce PHP 8.5, Pest 5.3.7+, PHPStan 2.3 level 8 with only the generics exception, Pint and Rector. Doctor precedes Composer CI; custom steps remain after mandatory gates and project-owned architecture aliases are preserved. Identical single-step full-suite aliases are deduplicated; filtered, multi-step and executable wrappers remain. Test/CI process timeout is disabled; opt-in parallelism uses automatic Pest worker allocation or 1–32 explicitly selected workers with consumer-owned state isolation. Test impact analysis is explicitly disabled in discovery and execution. Selected-test XML and Pest original metadata require every conventional test file; successful execution reconciles loaded and discovered method/dataset identities using Pest reporting metadata with JUnit results; default-suite/group filters, recognizable focus/skip declarations, skipped/incomplete/risky/empty suites fail. Arbitrary custom plugins and semantic coverage are outside proof. Production autoload requires unambiguous nonoverlapping PSR-4 roots; files/classmaps must stay inside them; canonical database factories/seeders are auxiliary, test mappings belong in autoload-dev. Unsafe paths, symlinked JSON and PSR-0 fail. Dry-run is non-mutating; bootstrap cache exclusions are stable and Larastan inclusion checks actual extension registration; canonical project/package config and manifest-backed feature Config directories are discovered without importing arbitrary consumer PHPStan configuration; env is allowed in canonical project/package and manifest-backed feature Config files. Installer preserves JSON object/array shapes. Generated workflows use shallow event checkout, testing the PR merge commit or push SHA without persistent credentials. Generated Laravel/Testbench CI verifies PostgreSQL 19, provisions the declared safe test database, clears DB_URL, rejects incompatible forced connection overrides without exposing values, and generates a disposable app key for Laravel. Generated CI runs an optional project-owned dune:prepare script before doctor, with the PostgreSQL container ID when applicable, and accepts a repository Actions variable for worker allocation. Additional service containers, runtime connections, repository required checks, CI permissions and job limits remain consumer responsibilities."
+    },
+    {
+      "id": "conversion-routes",
+      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "requirement": "Preserve route signatures across conversions",
+      "status": "enforced",
+      "enforcement": [
+        "routes:snapshot",
+        "routes:compare"
+      ],
+      "evidence": [
+        "tests/RouteSnapshotTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Identity includes domain, methods, URI, name, middleware order and multiplicity; controller relocation is intentionally allowed."
+    },
+    {
+      "id": "conversion-runtime",
+      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "requirement": "Factories, policies, morph maps, job/listener registration and migrations preserve behavior",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Consumer-specific integration and data inspection required; no compatibility shims or backfills generated."
+    },
+    {
+      "id": "feature-map",
+      "source": ".ai/skills/laravel-dune-verify/SKILL.md § 3; DUNE-UNIVERSAL-SPEC.md § 6",
+      "requirement": "Four-H2 feature map structure",
+      "status": "enforced",
+      "enforcement": [
+        "feature-map",
+        "verify:map"
+      ],
+      "evidence": [
+        "tests/VerificationMapTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Verifies structure, not completeness of capability inventory or journey evidence."
+    },
+    {
+      "id": "verification-harness",
+      "source": ".ai/skills/laravel-dune-verify/SKILL.md §§ 2,4",
+      "requirement": "Launch/doctor/drive/evidence/cleanup and read-only second-view proof",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "App-specific harness; consumer.sh proves a narrow HTTP journey and disposable cleanup only."
+    },
+    {
+      "id": "boost",
+      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md; official Boost third-party convention",
+      "requirement": "Ship minimal guidelines and on-demand skills",
+      "status": "partial",
+      "enforcement": [
+        "resources/boost"
+      ],
+      "evidence": [
+        "tests/BoostResourcesTest.php",
+        "tests/consumer.sh"
+      ],
+      "limitation": "Context size and real Boost discovery are verified; independent agent utility is unmeasured."
+    },
+    {
+      "id": "ratchet-and-exceptions",
+      "source": "DUNE-UNIVERSAL-SPEC.md § 5.1; .ai/skills/laravel-dune/references/tooling.md",
+      "requirement": "Ratcheting adoption and scoped approved expiry-dated exceptions",
+      "status": "judgment",
+      "enforcement": [],
+      "evidence": [],
+      "limitation": "Strict clean baseline deliberately omits suppression and legacy allowances; exceptions require explicit policy approval."
+    },
+    {
+      "id": "empirical-guidelines",
+      "source": "DUNE-UNIVERSAL-SPEC.md § 9.4",
+      "requirement": "Blind evaluation of retained guidelines and skills",
+      "status": "pending",
+      "enforcement": [
+        "tools/evaluation/run.php"
+      ],
+      "evidence": [
+        "tests/EvaluationTest.php",
+        "tests/evaluation-smoke.sh"
+      ],
+      "limitation": "Randomized four-arm model-matrix harness with executable acceptance checks and protected dependency/test/context tree digests. Protected files reject symlink substitutions; integrity is rechecked after gate and oracle execution. Evaluation scripts and executable discovery tooling are included in Dune's PHPStan and Rector checks. External isolation is mandatory. No independent agent trials or cross-model subjective judgments; deterministic fixtures prove orchestration only."
+    },
+    {
+      "id": "development-only",
+      "source": "User requirement: development-only Laravel governance package",
+      "requirement": "Dune is installed in require-dev and not imported by consuming production source",
+      "status": "partial",
+      "enforcement": [
+        "development-only"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Direct and transitive resolved production dependencies plus static runtime imports in scanned source and auxiliary files are checked; dynamic imports remain outside proof."
+    },
+    {
+      "id": "schema-mutation",
+      "source": "Dune single-writer and migration separation; strict runtime schema integrity",
+      "requirement": "Recognized Laravel schema mutations run only in migrations",
+      "status": "partial",
+      "enforcement": [
+        "architecture.schemaMutation"
+      ],
+      "evidence": [
+        "tests/ArchitectureTest.php"
+      ],
+      "limitation": "Known Laravel Schema facade and builder mutations and leading raw SQL CREATE, ALTER, DROP and COMMENT ON statements are covered in scanned runtime and auxiliary database files outside canonical migrations. Opaque typed durable calls in auxiliary database files are also rejected; arbitrary SQL and external adapters remain outside proof."
+    }
+  ]
+}

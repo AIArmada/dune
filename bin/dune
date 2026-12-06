@@ -1,0 +1,23 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+require $_composer_autoload_path ?? dirname(__DIR__).'/vendor/autoload.php';
+
+use AIArmada\Dune\Drivers\ProcessRunner;
+use AIArmada\Dune\Runner;
+
+try {
+    $argv = $_SERVER['argv'] ?? [];
+    if (! is_array($argv) || ! array_is_list($argv) || ! array_all($argv, static fn (mixed $value): bool => is_string($value))) {
+        throw new RuntimeException('Expected CLI arguments.');
+    }
+    exit(new Runner(getcwd() ?: throw new RuntimeException('Cannot determine working directory.'), new ProcessRunner)->run(array_slice($argv, 1)));
+} catch (ParseError $exception) {
+    fwrite(STDERR, $exception->getFile().':'.$exception->getLine().' '.$exception->getMessage().PHP_EOL);
+    exit(2);
+} catch (Throwable $exception) {
+    fwrite(STDERR, $exception->getMessage().PHP_EOL);
+    exit(2);
+}
