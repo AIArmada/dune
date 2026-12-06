@@ -1115,6 +1115,11 @@ it('previews and generates canonical runtime files without overwriting consumer 
         file_put_contents($project->root.'/app/Platform/FeatureCatalog.php', 'consumer content');
         expect(fn () => $scaffolder->plan($platform, true))->toThrow(RuntimeException::class, 'Scaffold collision')
             ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
+        expect($scaffolder->plan($platform, false, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
+            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
+        expect($scaffolder->plan($platform, true, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
+            ->and($scaffolder->plan($platform, false, true))->toBe([])
+            ->and(file_get_contents($project->root.'/app/Features/Shipping/feature.json'))->toBe($feature['app/Features/Shipping/feature.json']);
     });
 });
 
@@ -1180,5 +1185,20 @@ it('requires a configured model writer to own every possible physical table', fu
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'custom_entries');
+    });
+});
+
+it('scaffolds a focused package provider without introducing a modular platform', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/quotes","autoload":{"psr-4":{"Example\\\\Quotes\\\\":"src/"}}}',
+        'src/Actions/Quote.php' => '<?php declare(strict_types=1); namespace Example\Quotes\Actions; final readonly class Quote {}',
+    ], function (Project $project): void {
+        $scaffolder = new Scaffolder($project);
+        $files = $scaffolder->focusedPackage('src', 'Quotes');
+        expect($scaffolder->plan($files, false))->toBe(['src/QuotesServiceProvider.php' => 'create'])
+            ->and(is_file($project->root.'/src/QuotesServiceProvider.php'))->toBeFalse();
+        $scaffolder->plan($files, true);
+        expect(is_dir($project->root.'/src/Platform'))->toBeFalse()
+            ->and(new Architecture($project)->check())->toBe([]);
     });
 });

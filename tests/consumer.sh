@@ -259,6 +259,14 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer ci
+mkdir -p verify/evidence/greeting
+cat > verify/harness.json <<'JSON'
+{"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","platform:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
+JSON
+vendor/bin/dune verify:run greeting --dry-run
+test ! -f verify/evidence/greeting/tests.xml
+vendor/bin/dune verify:run greeting
+test -s verify/evidence/greeting/tests.xml
 
 mkdir -p app/Features/Greeting/Queries
 cat > app/Features/Greeting/Queries/BadWrite.php <<'PHP'

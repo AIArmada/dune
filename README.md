@@ -25,7 +25,9 @@ Use the main development branch until a release is tagged. Review and commit the
 | `tests` / `ci` | Strict full-suite execution / complete CI and Laravel cache parity |
 | `ci:prepare` | Run the optional project-owned CI setup hook |
 | `inventory` / `rules` / `coverage` | Discover ownership, rule identifiers and enforcement evidence |
-| `verify:map` | Validate feature-map structure |
+| `verify:map` / `verify:run <journey>` | Validate feature-map structure / execute declared verification journey |
+| `tests:discover` / `tests:reconcile` | Capture full test inventory and reconcile distributed reports |
+| `scaffold:app` / `scaffold:package` / `scaffold:focused` / `scaffold:feature` / `scaffold:sync` | Preview or apply canonical consumer source generation |
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify route identity across conversions |
 | `cache:check` | Verify isolated cached and uncached route identity |
 
@@ -44,7 +46,7 @@ For distributed CI, run `vendor/bin/dune tests:discover <new-directory>` in a fu
 
 ## Runtime scaffolding
 
-Preview `vendor/bin/dune scaffold:app`, `vendor/bin/dune scaffold:package src` or `vendor/bin/dune scaffold:feature app Orders`; repeat with `--apply` to create files. Use the actual PSR-4 source path for a package in a monorepo. Register the generated application PlatformServiceProvider once in bootstrap/providers.php. Package service providers must register and boot their discovered modules; generated package Platform files have no host-global mutations. The scaffolder refuses conflicting existing files, rather than silently overwriting consumer code. Runtime templates are consumer-owned generated files and have no dependency on Dune's dev tooling.
+Preview `vendor/bin/dune scaffold:app`, `vendor/bin/dune scaffold:package src` or `vendor/bin/dune scaffold:feature app Orders`; repeat with `--apply` to create files. Use the actual PSR-4 source path for a package in a monorepo. Register the generated application PlatformServiceProvider once in bootstrap/providers.php. Package service providers must register and boot their discovered modules; generated package Platform files have no host-global mutations. For a focused package without modular features, preview `vendor/bin/dune scaffold:focused src Quotes`, apply and register its generated provider through Composer package discovery if needed. The initial scaffolder refuses conflicting existing files. To adopt a newer canonical Platform implementation, preview `vendor/bin/dune scaffold:sync <source-root>`; review the listed canonical paths, then explicitly apply with `--apply`, run formatting/refactoring and all quality gates, and commit the reviewed changes. Synchronization replaces only the known Platform template files, never feature manifests, feature modules, consumer provider registrations or arbitrary files. Do not independently maintain generic Platform implementations. Runtime templates are consumer-owned generated files and have no dependency on Dune's dev tooling. Build production artifacts from a clean checkout without development-generated Laravel package/service caches.
 
 ## Runtime journey verification
 

@@ -36,6 +36,19 @@ final readonly class Scaffolder
     }
 
     /** @return array<string, string> */
+    public function focusedPackage(string $sourcePath, string $name): array
+    {
+        $source = $this->source($sourcePath);
+        if ($source['application'] || ! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name)) {
+            throw new RuntimeException('Focused package scaffolding requires a package root and PascalCase provider name.');
+        }
+        $class = $name.'ServiceProvider';
+        $contents = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$source['namespace'].";\n\nuse Illuminate\\Support\\ServiceProvider;\n\nfinal class ".$class." extends ServiceProvider {}\n";
+
+        return [$sourcePath.'/'.$class.'.php' => $contents];
+    }
+
+    /** @return array<string, string> */
     public function feature(string $sourcePath, string $name): array
     {
         $source = $this->source($sourcePath);
@@ -64,7 +77,7 @@ final readonly class Scaffolder
      * @param  array<string, string>  $files
      * @return array<string, string>
      */
-    public function plan(array $files, bool $apply): array
+    public function plan(array $files, bool $apply, bool $replace = false): array
     {
         $changes = [];
         foreach ($files as $path => $content) {
@@ -76,9 +89,16 @@ final readonly class Scaffolder
                 throw new RuntimeException('Refusing symlinked scaffold path: '.$path);
             }
             if (file_exists($target)) {
-                if (! is_file($target) || file_get_contents($target) !== $content) {
+                if (! is_file($target)) {
+                    throw new RuntimeException('Scaffold collision: '.$path);
+                }
+                if (file_get_contents($target) === $content) {
+                    continue;
+                }
+                if (! $replace) {
                     throw new RuntimeException('Scaffold collision: '.$path.'. Review the existing implementation explicitly.');
                 }
+                $changes[$path] = 'replace';
 
                 continue;
             }
@@ -95,6 +115,20 @@ final readonly class Scaffolder
                 $parent = dirname($target);
                 if (! is_dir($parent) && ! mkdir($parent, 0775, true)) {
                     throw new RuntimeException('Cannot create scaffold directory: '.$parent);
+                }
+                if ($changes[$path] === 'replace') {
+                    $temporary = $target.'.'.bin2hex(random_bytes(16)).'.tmp';
+                    try {
+                        if (file_put_contents($temporary, $files[$path], LOCK_EX) !== strlen($files[$path]) || ! rename($temporary, $target)) {
+                            throw new RuntimeException('Cannot replace scaffold file: '.$path);
+                        }
+                    } finally {
+                        if (is_file($temporary)) {
+                            unlink($temporary);
+                        }
+                    }
+
+                    continue;
                 }
                 $handle = fopen($target, 'x');
                 if ($handle === false) {
