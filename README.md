@@ -23,6 +23,7 @@ The VCS branch is the unpublished development version. Review and commit the man
 | `check` / `architecture` / `analyse` | Run mandatory checks or individual architecture/PHPStan checks |
 | `lint` / `format` / `refactor` | Verify or apply tooling |
 | `tests` / `ci` | Strict full-suite execution / complete CI and Laravel cache parity |
+| `ci:prepare` | Run the optional project-owned CI setup hook |
 | `inventory` / `rules` / `coverage` | Discover ownership, rule identifiers and enforcement evidence |
 | `verify:map` | Validate feature-map structure |
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify route identity across conversions |

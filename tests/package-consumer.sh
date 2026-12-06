@@ -235,7 +235,7 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
-composer run-script --if-defined dune:prepare
+vendor/bin/dune ci:prepare
 test "$(cat prepare-marker)" = ready
 mkdir bootstrap/cache
 printf '%s\n' '<?php return array();' > bootstrap/cache/generated.php

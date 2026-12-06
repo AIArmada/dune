@@ -25,7 +25,7 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - name: Prepare consumer CI services
-        run: composer run-script --if-defined dune:prepare
+        run: php bin/dune ci:prepare
       - run: php bin/dune doctor
       - run: composer ci
         env:

@@ -30,7 +30,7 @@ final readonly class Installer
     public function managedScripts(): array
     {
         $scripts = [];
-        foreach (['check', 'tests', 'ci', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
+        foreach (['check', 'tests', 'ci', 'ci:prepare', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
             $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
         }
 
@@ -77,7 +77,7 @@ final readonly class Installer
         }
         $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
         $binary = $this->binary();
-        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          fetch-depth: 0\n          persist-credentials: false\n      - name: Verify checkout\n        env:\n          EXPECTED_SHA: \${{ github.event.pull_request.head.sha || github.sha }}\n        run: |\n          git checkout --detach \"\$EXPECTED_SHA\"\n          test \"\$(git rev-parse HEAD)\" = \"\$EXPECTED_SHA\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: composer run-script --if-defined dune:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
+        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          fetch-depth: 0\n          persist-credentials: false\n      - name: Verify checkout\n        env:\n          EXPECTED_SHA: \${{ github.event.pull_request.head.sha || github.sha }}\n        run: |\n          git checkout --detach \"\$EXPECTED_SHA\"\n          test \"\$(git rev-parse HEAD)\" = \"\$EXPECTED_SHA\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
 
         if ($laravel) {
             $service = <<<'YAML'
@@ -116,7 +116,7 @@ YAML;
             $database = new TestInventory($this->project)->ciDatabase();
             $service = str_replace('__DUNE_DATABASE__', $database, $service);
             $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
-            $workflow = str_replace("        run: composer run-script --if-defined dune:prepare\n", "        run: composer run-script --if-defined dune:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
+            $workflow = str_replace("        run: php ".$binary." ci:prepare\n", "        run: php ".$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
             $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
             if (is_file($root.'/artisan')) {
                 $key = <<<'YAML'

@@ -50,6 +50,7 @@ final readonly class Runner
             'check' => $this->check(),
             'tests' => $this->tests(),
             'test', 'ci' => $this->ci(),
+            'ci:prepare' => $this->prepareCi(),
             'routes:snapshot' => $this->artisan(['route:list', '--json'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
             'cache:check' => $this->cacheCheck(),
             'inventory' => $this->output($this->inventory()),
@@ -61,7 +62,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune routes:compare <before> <after>\n");
 
         return $code;
     }
@@ -72,6 +73,19 @@ final readonly class Runner
         fwrite(STDOUT, "Dune configured. Review and commit the managed files.\n");
 
         return 0;
+    }
+
+    private function prepareCi(): int
+    {
+        $scripts = $this->project->manifest()['scripts'] ?? [];
+        if (! is_array($scripts)) {
+            throw new RuntimeException('Invalid Composer scripts.');
+        }
+        if (! array_key_exists('dune:prepare', $scripts)) {
+            return 0;
+        }
+
+        return $this->process(['composer', 'run-script', 'dune:prepare']);
     }
 
     private function ci(): int

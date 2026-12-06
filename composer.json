@@ -57,6 +57,7 @@
         "dune:routes:compare": "@php bin/dune routes:compare",
         "dune:coverage": "@php bin/dune coverage",
         "dune:verify:map": "@php bin/dune verify:map",
-        "dune:tests": "@php bin/dune tests"
+        "dune:tests": "@php bin/dune tests",
+        "dune:ci:prepare": "@php bin/dune ci:prepare"
     }
 }
