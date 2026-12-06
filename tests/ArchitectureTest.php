@@ -1134,6 +1134,10 @@ it('requires finite manifest-owned configurable table targets in modular package
     duneFixture($files, function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         $file = $project->root.'/src/Features/Ledger/Models/Entry.php';
+        $original = (string) file_get_contents($file);
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { protected $table = "entries"; public function setTable($table) { return $this; } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        file_put_contents($file, $original);
         file_put_contents($file, str_replace('"custom_entries" => "custom_entries"', '"custom_entries" => "foreign_entries"', (string) file_get_contents($file)));
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return config("ledger.table", "entries"); } }');
@@ -1178,6 +1182,14 @@ it('requires a configured model writer to own every possible physical table', fu
         $process = new Process($command, $project->root);
         $process->run();
         expect($process->getOutput())->not->toContain('architecture.writeOwner');
+        $model = $project->root.'/src/Features/Ledger/Models/Entry.php';
+        $original = (string) file_get_contents($model);
+        file_put_contents($model, str_replace('final class Entry', 'use function Other\\config; final class Entry', $original));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->getOutput())->toContain('architecture.writeOwner');
+        file_put_contents($model, $original);
         $manifest = $project->manifest('src/Features/Ledger/feature.json');
         $manifest['owns']['table:custom_entries'] = ['Example\\Library\\Features\\Ledger\\Actions\\Other'];
         file_put_contents($project->root.'/src/Features/Ledger/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
@@ -1200,5 +1212,29 @@ it('scaffolds a focused package provider without introducing a modular platform'
         $scaffolder->plan($files, true);
         expect(is_dir($project->root.'/src/Platform'))->toBeFalse()
             ->and(new Architecture($project)->check())->toBe([]);
+    });
+});
+
+it('accepts canonical nested host database mappings and rejects unrelated or symlinked targets', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host"}},"autoload":{"psr-4":{"Database\\\\Factories\\\\":"host/database/factories/","Database\\\\Seeders\\\\":"host/database/seeders"}}}',
+        'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/","Database\\\\Seeders\\\\":"database/seeders/"}}}',
+        'host/artisan' => '',
+        'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
+        'host/database/factories/ExampleFactory.php' => '<?php declare(strict_types=1); namespace Database\Factories; final class ExampleFactory {}',
+        'host/database/seeders/ExampleSeeder.php' => '<?php declare(strict_types=1); namespace Database\Seeders; final class ExampleSeeder {}',
+    ], function (Project $project): void {
+        expect(array_column($project->sources(), 'path'))->toBe(['host/app'])
+            ->and($project->paths())->toContain('host/database')
+            ->and(new Architecture($project)->check())->toBe([]);
+        $manifest = $project->manifest();
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'other/database/factories/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'host/database/factories/';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        rename($project->root.'/host/database/factories', $project->root.'/host/database/moved');
+        symlink('moved', $project->root.'/host/database/factories');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
     });
 });

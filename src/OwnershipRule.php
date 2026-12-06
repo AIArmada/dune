@@ -22,6 +22,8 @@ use PDO;
 use PDOStatement;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ReflectionProvider;
@@ -330,9 +332,9 @@ final class OwnershipRule implements Rule
             return [];
         }
         $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
-        $short = substr($model, (int) strrpos($model, '\\') + 1);
-        foreach ((new NodeFinder)->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
-            if ($class->name?->toString() !== $short || $class->getMethod('setTable') !== null) {
+        $ast = new NodeTraverser(new NameResolver)->traverse($ast);
+        foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
+            if ($class->name === null || ! isset($class->namespacedName) || $class->namespacedName->toString() !== $model || $class->getMethod('setTable') !== null) {
                 continue;
             }
             $getter = $class->getMethod('getTable');

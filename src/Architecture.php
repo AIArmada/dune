@@ -192,8 +192,8 @@ final readonly class Architecture
                             }
                         } elseif ($table === null && $getter === null) {
                             $report('model-table', $class->getStartLine(), 'Package models must declare a literal protected table or override getTable() using package configuration.');
-                        } elseif ($table !== null && $feature !== null && ($catalog->owners['table:'.$table] ?? null) !== $feature) {
-                            $report('model-table', $class->getStartLine(), 'Register the literal table with the owning feature.');
+                        } elseif ($table !== null && $feature !== null && ($class->getMethod('setTable') !== null || ($catalog->owners['table:'.$table] ?? null) !== $feature)) {
+                            $report('model-table', $class->getStartLine(), 'Register the literal table with the owning feature without overriding setTable().');
                         }
                     } elseif ($table === null || ($catalog->owners['table:'.$table] ?? null) !== $feature || $class->getMethod('getTable') !== null || $class->getMethod('setTable') !== null) {
                         $report('model-table', $class->getStartLine(), 'Declare a protected literal table owned by this feature.');

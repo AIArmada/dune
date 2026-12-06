@@ -6,6 +6,7 @@ namespace App\Platform\Console;
 
 use App\Platform\FeatureCatalog;
 use Illuminate\Console\Command;
+use RuntimeException;
 
 final class CacheCommand extends Command
 {
@@ -22,11 +23,11 @@ final class CacheCommand extends Command
 
         $payload = "<?php\n\nreturn ".var_export($catalog, true).";\n";
         if (is_link($target)) {
-            throw new \RuntimeException('Symlinked platform cache.');
+            throw new RuntimeException('Symlinked platform cache.');
         }
         try {
             if (file_put_contents($temp, $payload, LOCK_EX) !== strlen($payload) || ! rename($temp, $target)) {
-                throw new \RuntimeException('Unable to write platform cache.');
+                throw new RuntimeException('Unable to write platform cache.');
             }
         } finally {
             if (is_file($temp)) {

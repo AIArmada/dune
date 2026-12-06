@@ -335,6 +335,10 @@ vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
 test ! -e bootstrap/cache/platform.php
 php artisan platform:cache
+mkdir -p relocated/bootstrap/cache
+cp bootstrap/cache/platform.php relocated/bootstrap/cache/platform.php
+php -r 'require "vendor/autoload.php"; $catalog = App\Platform\FeatureCatalog::load(getcwd()."/relocated"); if ($catalog["features"] !== ["Greeting" => "Features/Greeting"]) { exit(1); }'
+rm -r relocated
 mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
 php artisan route:list --json > platform-cached.json
 mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json

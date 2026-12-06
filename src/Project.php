@@ -194,7 +194,11 @@ final readonly class Project
                 }
                 if (($file === 'composer.json' || ($application !== null && $file === $application.'/composer.json')) && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
-                    if (! is_string($paths) || ! in_array($paths, [$expected, $expected.'/'], true) || $this->hasSymlink($prefix.$expected)) {
+                    $allowed = [$expected, $expected.'/'];
+                    if ($file === 'composer.json' && $application !== null && $application !== '') {
+                        array_push($allowed, $application.'/'.$expected, $application.'/'.$expected.'/');
+                    }
+                    if (! is_string($paths) || ! in_array($paths, $allowed, true) || $this->hasSymlink($prefix.rtrim($paths, '/'))) {
                         throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
                     }
 

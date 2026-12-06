@@ -365,7 +365,7 @@ fi
 grep -F 'Cross-package feature access' violation.log
 rm src/Actions/Bad.php
 
-mkdir -p host/{app,bootstrap/cache,config,routes,tests,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
+mkdir -p host/{app,bootstrap/cache,config,routes,tests,database/factories,database/seeders,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
 cat > host/composer.json <<'JSON'
 {"name":"example/host","require":{"php":"^8.5","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
 JSON
@@ -386,7 +386,7 @@ PHP
 printf '<?php\n\ndeclare(strict_types=1);\n' > host/routes/web.php
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > host/bootstrap/providers.php
 ln -s ../vendor host/vendor
-php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
+php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; $data["autoload"]["psr-4"]["Database\\Factories\\"] = "host/database/factories/"; $data["autoload"]["psr-4"]["Database\\Seeders\\"] = "host/database/seeders/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
 vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature host/app Greeting --apply
 mkdir -p host/app/Features/Greeting/Routes

@@ -6,6 +6,7 @@ namespace App\Platform\Console;
 
 use App\Platform\FeatureCatalog;
 use Illuminate\Console\Command;
+use RuntimeException;
 
 final class ClearCommand extends Command
 {
@@ -17,7 +18,7 @@ final class ClearCommand extends Command
     {
         $target = FeatureCatalog::cachePath(base_path());
         if (is_link($target) || (is_file($target) && ! unlink($target))) {
-            throw new \RuntimeException('Unable to clear platform cache safely.');
+            throw new RuntimeException('Unable to clear platform cache safely.');
         }
         FeatureCatalog::flushMemory();
 

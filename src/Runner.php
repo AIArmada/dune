@@ -328,7 +328,7 @@ final readonly class Runner
             'total' => (int) $parts[2],
             'status' => $status,
             'discovery' => $digest,
-            'junit' => is_file($junit) ? hash('sha256', $this->readEvidence($junit)) : null,
+            'junit' => is_file($junit) && ! is_link($junit) && filesize($junit) > 0 ? hash('sha256', $this->readEvidence($junit)) : null,
         ];
         if (file_put_contents($directory.'/receipt.json', json_encode($receipt, JSON_THROW_ON_ERROR)."\n", LOCK_EX) === false) {
             throw new RuntimeException('Cannot write shard receipt.');

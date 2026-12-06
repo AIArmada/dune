@@ -37,7 +37,7 @@ final class CatalogScanner
             if (! is_array($data) || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($data['owns'] ?? null)) {
                 throw new RuntimeException('Invalid feature manifest: '.$manifest);
             }
-            $features[$name] = $folder;
+            $features[$name] = 'Features/'.$name;
             foreach ($data['owns'] as $resource => $classes) {
                 if (! is_string($resource) || ! preg_match('/^(table|store):[A-Za-z0-9_.:-]+$/D', $resource) || isset($owners[$resource]) || ! is_array($classes) || ! array_is_list($classes) || $classes === []) {
                     throw new RuntimeException('Invalid or duplicate resource: '.$manifest);
