@@ -1,6 +1,6 @@
 # Dune
 
-Development-only Laravel Dune governance and Boost resources. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. No application scaffolding or runtime service provider is shipped.
+Development-only Laravel Dune governance and Boost resources. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. Canonical runtime scaffolding templates are generated into consumer source; no runtime dependency or auto-discovered service provider is shipped.
 
 ## Install
 
@@ -41,6 +41,10 @@ Equivalent `composer dune:<command>` aliases are installed; project-owned aliase
 - Bootstrap cache files are excluded from source checks, Pint and Rector. Larastan is included explicitly unless actually registered by the PHPStan extension installer. Canonical project/package `config` and manifest-backed feature `Config` directories are discovered for Larastan. The same directories may use `env()`; arbitrary consumer PHPStan configuration and extensions are not merged into the mandatory configuration.
 
 For distributed CI, run `vendor/bin/dune tests:discover <new-directory>` in a full discovery job and publish both evidence files. Execute each shard with strict Pest failure flags, no TIA and its own JUnit report. Require every shard's successful exit in CI, then run `vendor/bin/dune tests:reconcile <discovery-directory> <report>...` on all reports at the same revision and equivalent project path. The reconciliation detects missing, duplicate and unexpected identities, and failed/skipped test cases. CI must separately require every shard to succeed; XML alone cannot attest to process exit or artifact provenance.
+
+## Runtime scaffolding
+
+Preview `vendor/bin/dune scaffold:app`, `vendor/bin/dune scaffold:package src` or `vendor/bin/dune scaffold:feature app Orders`; repeat with `--apply` to create files. Use the actual PSR-4 source path for a package in a monorepo. Register the generated application PlatformServiceProvider once in bootstrap/providers.php. Package service providers must register and boot their discovered modules; generated package Platform files have no host-global mutations. The scaffolder refuses conflicting existing files, rather than silently overwriting consumer code. Runtime templates are consumer-owned generated files and have no dependency on Dune's dev tooling.
 
 ## Enforcement and evidence
 

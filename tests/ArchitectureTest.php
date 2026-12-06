@@ -1099,3 +1099,20 @@ it('supports externally orchestrated CI without modifying consumer workflows', f
         expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'External CI mode');
     });
 });
+
+it('previews and generates canonical runtime files without overwriting consumer code', function (): void {
+    duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        $scaffolder = new \AIArmada\Dune\Scaffolder($project);
+        $platform = $scaffolder->platform('app');
+        expect($scaffolder->plan($platform, false))->toHaveCount(6)
+            ->and(is_dir($project->root.'/app/Platform'))->toBeFalse();
+        expect($scaffolder->plan($platform, true))->toHaveCount(6)
+            ->and($scaffolder->plan($platform, true))->toBe([]);
+        $feature = $scaffolder->feature('app', 'Shipping');
+        expect($scaffolder->plan($feature, true))->toHaveCount(2)
+            ->and(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Platform/FeatureCatalog.php', 'consumer content');
+        expect(fn () => $scaffolder->plan($platform, true))->toThrow(RuntimeException::class, 'Scaffold collision')
+            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
+    });
+});

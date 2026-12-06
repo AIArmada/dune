@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use RuntimeException;
+
+final readonly class Scaffolder
+{
+    public function __construct(private Project $project) {}
+
+    /** @return array<string, string> */
+    public function platform(string $sourcePath): array
+    {
+        $source = $this->source($sourcePath);
+        $kind = $source['application'] ? 'app' : 'package';
+        $templates = ['FeatureCatalog.php', 'FeatureModule.php', 'ExtensionRegistry.php'];
+        if ($source['application']) {
+            array_push($templates, 'PlatformServiceProvider.php', 'Console/CacheCommand.php', 'Console/ClearCommand.php');
+        }
+        $files = [];
+        foreach ($templates as $template) {
+            $contents = file_get_contents(dirname(__DIR__).'/resources/scaffold/'.$kind.'/'.$template.'.stub');
+            if ($contents === false) {
+                throw new RuntimeException('Missing Dune scaffold template: '.$template);
+            }
+            $files[$sourcePath.'/Platform/'.$template] = str_replace('__PACKAGE_NAMESPACE__', $source['namespace'], $contents);
+        }
+
+        return $files;
+    }
+
+    /** @return array<string, string> */
+    public function feature(string $sourcePath, string $name): array
+    {
+        $source = $this->source($sourcePath);
+        if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name)) {
+            throw new RuntimeException('Feature names must be PascalCase.');
+        }
+        $namespace = $source['namespace'].'\\Features\\'.$name;
+        $directory = $sourcePath.'/Features/'.$name;
+        $contract = $source['namespace'].'\\Platform\\FeatureModule';
+        $header = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$namespace.";\n\n";
+        if ($source['application']) {
+            $module = $header.'use '.$contract.";\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n";
+            $file = 'FeatureServiceProvider.php';
+        } else {
+            $module = $header.'use '.$contract." as FeatureModuleContract;\nuse Illuminate\\Contracts\\Foundation\\Application;\n\nfinal class FeatureModule implements FeatureModuleContract\n{\n    public function register(Application \$app): void {}\n\n    public function boot(Application \$app): void {}\n}\n";
+            $file = 'FeatureModule.php';
+        }
+
+        return [
+            $directory.'/feature.json' => json_encode(['schema' => 1, 'name' => $name, 'owns' => (object) [], 'extensions' => (object) []], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n",
+            $directory.'/'.$file => $module,
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $files
+     * @return array<string, string>
+     */
+    public function plan(array $files, bool $apply): array
+    {
+        $changes = [];
+        foreach ($files as $path => $content) {
+            $target = $this->project->root.'/'.$path;
+            if ($this->project->hasSymlink($path)) {
+                throw new RuntimeException('Refusing symlinked scaffold path: '.$path);
+            }
+            if (file_exists($target)) {
+                if (! is_file($target) || file_get_contents($target) !== $content) {
+                    throw new RuntimeException('Scaffold collision: '.$path.'. Review the existing implementation explicitly.');
+                }
+
+                continue;
+            }
+            for ($parent = dirname($target); $parent !== $this->project->root; $parent = dirname($parent)) {
+                if (file_exists($parent) && ! is_dir($parent)) {
+                    throw new RuntimeException('Scaffold parent is not a directory: '.$parent);
+                }
+            }
+            $changes[$path] = 'create';
+        }
+        if ($apply) {
+            foreach (array_keys($changes) as $path) {
+                $target = $this->project->root.'/'.$path;
+                $parent = dirname($target);
+                if (! is_dir($parent) && ! mkdir($parent, 0775, true)) {
+                    throw new RuntimeException('Cannot create scaffold directory: '.$parent);
+                }
+                $handle = fopen($target, 'x');
+                if ($handle === false) {
+                    throw new RuntimeException('Cannot create scaffold file: '.$path);
+                }
+                try {
+                    if (fwrite($handle, $files[$path]) !== strlen($files[$path])) {
+                        throw new RuntimeException('Cannot write complete scaffold file: '.$path);
+                    }
+                } finally {
+                    fclose($handle);
+                }
+            }
+        }
+
+        return $changes;
+    }
+
+    /** @return array{namespace: string, path: string, application: bool} */
+    private function source(string $path): array
+    {
+        foreach ($this->project->sources() as $source) {
+            if ($source['path'] === $path) {
+                return $source;
+            }
+        }
+
+        throw new RuntimeException('Unknown production source root: '.$path);
+    }
+}

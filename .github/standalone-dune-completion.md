@@ -85,7 +85,7 @@ The downstream Commerce audit is the motivating integration case, not a framewor
 | 1 | In progress | Testbench artisan classification and negative regression added; nested host support pending. |
 | 2 | Pending | |
 | 3 | In progress | External CI mode and distributed JUnit identity reconciliation implemented; workflow evidence, artifact provenance and fixture verification pending. |
-| 4 | Pending | |
+| 4 | In progress | Preview/apply platform and feature scaffolding; provider wiring, runtime validation, synchronization and consumer proofs pending. |
 | 5 | Pending | |
 | 6 | Pending | |
 
