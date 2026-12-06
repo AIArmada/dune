@@ -134,7 +134,11 @@ final readonly class TestInventory
                 continue;
             }
             foreach ($this->project->phpFiles($path) as $file) {
-                if (str_ends_with($file, 'Test.php') && ! isset($discovered[$this->project->root.'/'.$file])) {
+                if (! str_ends_with($file, 'Test.php')) {
+                    continue;
+                }
+                $real = realpath($this->project->root.'/'.$file);
+                if ($real === false || ! isset($discovered[$real])) {
                     $missing[] = $file;
                 }
             }

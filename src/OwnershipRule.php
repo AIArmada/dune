@@ -35,12 +35,16 @@ final class OwnershipRule implements Rule
 {
     private readonly CatalogSet $catalogs;
 
+    private readonly string $projectRoot;
+
     /** @var array<string, string|null> */
     private array $tables = [];
 
-    public function __construct(private readonly ReflectionProvider $reflectionProvider, private readonly string $projectRoot)
+    public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
     {
-        $this->catalogs = new CatalogSet(new Project($projectRoot));
+        $project = new Project($projectRoot);
+        $this->projectRoot = $project->root;
+        $this->catalogs = new CatalogSet($project);
     }
 
     public function getNodeType(): string
@@ -66,7 +70,10 @@ final class OwnershipRule implements Rule
         $type = $node instanceof Node\Expr\StaticCall
             ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class)->getObjectTypeOrClassStringObjectType())
             : $scope->getType($node->var);
-        $file = str_replace('\\', '/', $scope->getFile());
+        $file = str_replace('\\', '/', realpath($scope->getFile()) ?: $scope->getFile());
+        if (! str_starts_with($file, $this->projectRoot.'/')) {
+            return [];
+        }
         $relative = substr($file, strlen($this->projectRoot) + 1);
         if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $relative)) {
             return [];

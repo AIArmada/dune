@@ -113,14 +113,14 @@ final readonly class Architecture
         $feature = $catalog?->feature($relative);
         $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        $configuration = $source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1;
+        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $file) === 1) || ($feature !== null && in_array($feature, $catalog?->features ?? [], true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
         $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $file) === 1;
         $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ! array_any($sources, static fn (array $candidate): bool => $candidate['application']));
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         if ($feature !== null) {
             $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
             foreach (RouteGroupCheck::violations($ast, $insideRoutes) as $line) {
-                $report('route-group', $line, $insideRoutes ? 'Place the HTTP route inside explicit Route middleware, prefix and name groups.' : 'Register feature HTTP routes in the owning feature Routes directory.');
+                $report('route-group', $line, $insideRoutes ? 'Place the HTTP route inside closure-based Route middleware, prefix and name groups in the same file.' : 'Register feature HTTP routes in the owning feature Routes directory.');
             }
         }
         $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
@@ -345,7 +345,7 @@ final readonly class Architecture
             $comment = $token[1];
             if (preg_match('/@phpstan-ignore|@psalm-suppress|phpcs:ignore|@(?:skip|incomplete)\b/i', $comment)) {
                 $report('no-suppression', $token[2], 'Fix the diagnostic instead of suppressing it.');
-            } elseif ($source !== null && ! preg_match('/@(?:license|copyright|param|return|var|template|implements|extends|property|method)\b|SPDX-License-Identifier|prettier-ignore|https:\/\/(?:github\.com|[^ ]+\/rfc)/i', $comment) && ! ($public && $token[0] === T_DOC_COMMENT)) {
+            } elseif ($source !== null && ! preg_match('/@(?:license|copyright|param|return|var|template|implements|extends|property|method|throws|mixin|use|deprecated|phpstan-(?:type|import-type|assert(?:-if-(?:true|false))?|param|return|var|template(?:-covariant|-contravariant)?))\b|SPDX-License-Identifier|prettier-ignore|https:\/\/(?:github\.com|[^ ]+\/rfc)/i', $comment) && ! ($public && $token[0] === T_DOC_COMMENT)) {
                 $report('comment-hygiene', $token[2], 'Replace narrative comments with types, tests or explicit external references.');
             }
         }

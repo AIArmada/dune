@@ -9,13 +9,31 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
+use stdClass;
 
 final readonly class Project
 {
-    public function __construct(public string $root) {}
+    public string $root;
+
+    public function __construct(string $root)
+    {
+        $real = realpath($root);
+        if ($real === false || ! is_dir($real)) {
+            throw new RuntimeException('Invalid project directory: '.$root);
+        }
+        $this->root = rtrim(str_replace('\\', '/', $real), '/');
+        if ($this->root === '') {
+            throw new RuntimeException('Use a project directory rather than the filesystem root.');
+        }
+    }
 
     /** @return array<string, mixed> */
     public function manifest(string $file = 'composer.json'): array
+    {
+        return JsonDocument::decode($this->readManifest($file), $file);
+    }
+
+    private function readManifest(string $file): string
     {
         if ($this->hasSymlink($file)) {
             throw new RuntimeException('Symlinked JSON document: '.$file);
@@ -25,7 +43,12 @@ final readonly class Project
             throw new RuntimeException('Cannot read JSON document: '.$file);
         }
 
-        return JsonDocument::decode($contents, $file);
+        return $contents;
+    }
+
+    public function manifestObject(string $file = 'composer.json'): stdClass
+    {
+        return JsonDocument::decodeObject($this->readManifest($file), $file);
     }
 
     /** @return list<string> */
@@ -135,7 +158,7 @@ final readonly class Project
                     }
                     if (is_dir($this->root.'/'.$relative)) {
                         $real = realpath($this->root.'/'.$relative);
-                        if ($real === false || $real !== $this->root.'/'.$relative) {
+                        if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
                             throw new RuntimeException('Source path escapes project: '.$relative);
                         }
                         $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];

@@ -948,3 +948,59 @@ it('includes Dune evaluation tooling in quality paths without expanding consumer
             ->and(new Installer($project)->managedFiles()['.dune/rector.php'])->toContain('/../tools/evaluation');
     });
 });
+
+it('canonicalizes an aliased project root without accepting internal symlinks', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $alias = $project->root.'-alias';
+        symlink($project->root, $alias);
+        try {
+            $aliased = new Project($alias.'/');
+            expect($aliased->root)->toBe($project->root)
+                ->and($aliased->sources())->toBe($project->sources())
+                ->and(new Architecture($aliased)->check())->toBe([]);
+            symlink($project->root.'/app/Features/Billing/Actions/Issue.php', $project->root.'/app/Features/Billing/Actions/Alias.php');
+            expect(fn () => new Architecture($aliased)->check())->toThrow(RuntimeException::class, 'Symlinked');
+        } finally {
+            unlink($alias);
+        }
+    });
+    expect(fn () => new Project(sys_get_temp_dir().'/missing-'.bin2hex(random_bytes(8))))->toThrow(RuntimeException::class, 'Invalid project directory');
+});
+
+it('preserves JSON object and array shapes when installing Composer scripts', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"require-dev":{},"extra":{"empty":{},"list":[{},[]]},"config":{"platform":{}},"scripts":{}}',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        $manifest = $project->manifestObject();
+        expect($manifest->{'require-dev'})->toBeInstanceOf(stdClass::class)
+            ->and($manifest->extra->empty)->toBeInstanceOf(stdClass::class)
+            ->and($manifest->extra->list[0])->toBeInstanceOf(stdClass::class)
+            ->and($manifest->extra->list[1])->toBe([])
+            ->and($manifest->config->platform)->toBeInstanceOf(stdClass::class)
+            ->and($installer->drift())->toBe([]);
+        expect(fn () => JsonDocument::decodeObject('{"extra":{"a":{},"a":[]}}', 'duplicate.json'))->toThrow(RuntimeException::class, 'Duplicate JSON key');
+    });
+});
+
+it('accepts contract annotations and manifest-backed feature configuration without permitting suppressions', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Config/billing.php' => '<?php declare(strict_types=1); return ["enabled" => env("BILLING_ENABLED")];',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; /** @phpstan-type Payload array{id: int} */ final readonly class Issue { /** @throws \\RuntimeException */ public function handle(): void {} }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; /** @mixin \\Illuminate\\Database\\Eloquent\\Builder */ final class Invoice { /** @use \\Illuminate\\Database\\Eloquent\\Factories\\HasFactory<\\Database\\Factories\\InvoiceFactory> */ protected $table = "invoices"; }',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->not->toContain('[comment-hygiene]', '[banned-footgun]');
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { /** @throws \\RuntimeException @phpstan-ignore-next-line */ public function handle(): void { env("BILLING_ENABLED"); } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]', '[banned-footgun]');
+    });
+});
+
+it('generates shallow event checkout with credentials disabled', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $workflow = new Installer($project)->managedFiles()['.github/workflows/dune.yml'];
+        expect($workflow)->toContain("uses: actions/checkout@v6\n        with:\n          persist-credentials: false")
+            ->not->toContain('head.repo.full_name', 'head.ref', 'fetch-depth: 0', 'git checkout --detach');
+    });
+});

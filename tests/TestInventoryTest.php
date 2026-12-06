@@ -98,3 +98,19 @@ it('reconciles exact discovered execution identities including named and numeric
             ->and(fn () => $inventory->executionErrors($discovery, '<!DOCTYPE testsuites>'.$wrap($one), $identities))->toThrow(RuntimeException::class, 'Invalid PHPUnit execution report');
     });
 });
+
+it('reconciles discovery paths through a symlinked workspace root', function (): void {
+    duneFixture(duneApp(['tests/RootTest.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        $alias = $project->root.'-alias';
+        symlink($project->root, $alias);
+        try {
+            $inventory = new TestInventory(new Project($alias));
+            $xml = '<testSuite><tests><testClass name="P\\Tests\\RootTest"><testMethod id="one"/></testClass></tests></testSuite>';
+            expect($inventory->missing($xml, ['P\\Tests\\RootTest' => $alias.'/tests/RootTest.php']))->toBe([]);
+            symlink($project->root.'/tests/RootTest.php', $project->root.'/tests/AliasTest.php');
+            expect(fn () => $inventory->missing($xml, ['P\\Tests\\RootTest' => $alias.'/tests/RootTest.php']))->toThrow(RuntimeException::class, 'Symlinked');
+        } finally {
+            unlink($alias);
+        }
+    });
+});

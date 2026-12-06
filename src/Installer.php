@@ -8,6 +8,7 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 use RuntimeException;
+use stdClass;
 
 final readonly class Installer
 {
@@ -77,7 +78,7 @@ final readonly class Installer
         }
         $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
         $binary = $this->binary();
-        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          repository: \${{ github.event.pull_request.head.repo.full_name || github.repository }}\n          ref: \${{ github.event.pull_request.head.ref || github.ref_name }}\n          fetch-depth: 0\n          persist-credentials: false\n      - name: Verify checkout\n        env:\n          EXPECTED_SHA: \${{ github.event.pull_request.head.sha || github.sha }}\n        run: |\n          git checkout --detach \"\$EXPECTED_SHA\"\n          test \"\$(git rev-parse HEAD)\" = \"\$EXPECTED_SHA\"\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
+        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
 
         if ($laravel) {
             $service = <<<'YAML'
@@ -190,11 +191,12 @@ YAML;
         if ($errors !== []) {
             throw new RuntimeException(implode(PHP_EOL, $errors));
         }
-        $manifest = $this->project->manifest();
-        $scripts = $manifest['scripts'] ?? [];
-        if (! is_array($scripts)) {
+        $manifest = $this->project->manifestObject();
+        $scriptObject = $manifest->scripts ?? new stdClass;
+        if (! $scriptObject instanceof stdClass) {
             throw new RuntimeException('Invalid Composer scripts.');
         }
+        $scripts = get_object_vars($scriptObject);
         $existing = $scripts['test'] ?? ['pest'];
         $existing = is_array($existing) ? $existing : [$existing];
         $scripts = array_replace($scripts, $this->managedScripts());
@@ -204,7 +206,7 @@ YAML;
         $ci = is_array($ci) ? $ci : [$ci];
         $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, [...self::CI_GATE, '@php '.$this->binary().' ci'], true)));
         $scripts['ci'] = [...self::CI_GATE, ...$ci];
-        $manifest['scripts'] = $scripts;
+        $manifest->scripts = (object) $scripts;
         $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles()];
         foreach (array_keys($files) as $path) {
             if ($this->project->hasSymlink($path)) {

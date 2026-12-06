@@ -5,14 +5,27 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use RuntimeException;
+use stdClass;
 
 final class JsonDocument
 {
     /** @return array<string, mixed> */
     public static function decode(string $json, string $file): array
     {
+        self::decodeObject($json, $file);
+
         $value = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        if (! is_array($value) || ! str_starts_with(ltrim($json), '{')) {
+        if (! is_array($value)) {
+            throw new RuntimeException('Expected JSON object: '.$file);
+        }
+
+        return $value;
+    }
+
+    public static function decodeObject(string $json, string $file): stdClass
+    {
+        $value = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        if (! $value instanceof stdClass) {
             throw new RuntimeException('Expected JSON object: '.$file);
         }
 
