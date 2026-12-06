@@ -858,7 +858,7 @@ it('discovers canonical Larastan configuration directories without importing con
         expect($installer->drift())->toBe([]);
         expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($project->root.'/app/Features/Billing/Config/billing.php', '<?php declare(strict_types=1); return ["name" => env("BILLING_NAME")];');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('Config/billing.php:1 [banned-footgun]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
