@@ -369,7 +369,8 @@ if vendor/bin/dune doctor > drift.log 2>&1; then
 fi
 grep -F '.dune/phpstan.neon' drift.log
 
-composer install --no-dev --no-interaction --prefer-dist
+rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
+APP_ENV=production composer install --no-dev --no-interaction --prefer-dist
 php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:cache

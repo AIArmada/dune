@@ -1158,3 +1158,27 @@ it('scans an explicitly configured nested Laravel host alongside monorepo packag
         expect(implode("\n", new Architecture($project)->check()))->toContain('host/config/example.php:1 [strict-types]');
     });
 });
+
+it('requires a configured model writer to own every possible physical table', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; use Example\Library\Features\Ledger\Models\Entry; final readonly class Write { public function run(Entry $entry): void { $entry->save(); } }',
+        'src/Features/Ledger/Actions/Other.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Other {}',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
+    ], function (Project $project): void {
+        new Installer($project)->install();
+        $command = [PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Actions/Write.php', 'src/Features/Ledger/Models/Entry.php'];
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->getOutput())->not->toContain('architecture.writeOwner');
+        $manifest = $project->manifest('src/Features/Ledger/feature.json');
+        $manifest['owns']['table:custom_entries'] = ['Example\\Library\\Features\\Ledger\\Actions\\Other'];
+        file_put_contents($project->root.'/src/Features/Ledger/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        $process = new Process($command, $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'custom_entries');
+    });
+});
