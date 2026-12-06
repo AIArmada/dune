@@ -194,10 +194,20 @@ function scoreTrials(string $root): array
         $gate = false;
         $oracle = false;
         if ($unchanged && $receipt['agentExit'] === 0) {
+            $beforeGate = protectedTreeSnapshots($workspace);
             $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
             $gate = $check->isSuccessful();
             writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
-            $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+            try {
+                $afterGate = protectedTreeSnapshots($workspace);
+                $treesUnchanged = snapshotHashes($afterGate) === ($receipt['protectedTreeHashes'] ?? []);
+                if (! $treesUnchanged) {
+                    jsonWrite($root.'/logs/'.$id.'.integrity.json', ['gateChangedPaths' => changedTreePaths($beforeGate, $afterGate)]);
+                }
+            } catch (RuntimeException $exception) {
+                $treesUnchanged = false;
+                writeFile($root.'/logs/'.$id.'.integrity.log', $exception->getMessage());
+            }
             $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
             if ($unchanged && $gate) {
                 $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace], $workspace);

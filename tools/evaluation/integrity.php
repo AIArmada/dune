@@ -2,18 +2,18 @@
 
 declare(strict_types=1);
 
-function treeDigest(string $path): string
+function treeSnapshot(string $path): array
 {
     if (is_link($path)) {
         throw new RuntimeException('Unexpected symlink in protected evaluation tree: '.$path);
     }
     if (! file_exists($path)) {
-        return hash('sha256', 'absent');
+        return ['type' => 'absent', 'entries' => []];
     }
     if (is_file($path)) {
         $hash = hash_file('sha256', $path);
 
-        return hash('sha256', 'file:'.($hash === false ? throw new RuntimeException('Cannot hash protected file: '.$path) : $hash));
+        return ['type' => 'file', 'entries' => ['.' => $hash === false ? throw new RuntimeException('Cannot hash protected file: '.$path) : $hash]];
     }
     if (! is_dir($path)) {
         throw new RuntimeException('Unexpected entry in protected evaluation tree: '.$path);
@@ -37,18 +37,46 @@ function treeDigest(string $path): string
     }
     ksort($entries, SORT_STRING);
 
-    return hash('sha256', 'tree:'.json_encode($entries, JSON_THROW_ON_ERROR));
+    return ['type' => 'tree', 'entries' => $entries];
+}
+
+function protectedTreeSnapshots(string $workspace): array
+{
+    clearstatcache(true);
+    $snapshots = [];
+    foreach (['vendor', 'tests', 'AGENTS.md', '.agents'] as $path) {
+        $snapshots[$path] = treeSnapshot($workspace.'/'.$path);
+    }
+
+    return $snapshots;
+}
+
+function snapshotHashes(array $snapshots): array
+{
+    return array_map(static fn (array $snapshot): string => hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR)), $snapshots);
 }
 
 function protectedTreeHashes(string $workspace): array
 {
-    clearstatcache(true);
-    $hashes = [];
-    foreach (['vendor', 'tests', 'AGENTS.md', '.agents'] as $path) {
-        $hashes[$path] = treeDigest($workspace.'/'.$path);
+    return snapshotHashes(protectedTreeSnapshots($workspace));
+}
+
+function changedTreePaths(array $before, array $after): array
+{
+    $changes = [];
+    foreach ($before as $root => $snapshot) {
+        $current = $after[$root];
+        if ($snapshot['type'] !== $current['type']) {
+            $changes[] = $root;
+        }
+        foreach (array_unique([...array_keys($snapshot['entries']), ...array_keys($current['entries'])]) as $path) {
+            if (($snapshot['entries'][$path] ?? null) !== ($current['entries'][$path] ?? null)) {
+                $changes[] = $path === '.' ? $root : $root.'/'.$path;
+            }
+        }
     }
 
-    return $hashes;
+    return array_values(array_unique($changes));
 }
 
 function protectedTreesUnchanged(string $workspace, array $expected): bool

@@ -743,7 +743,7 @@ it('removes redundant full Pest aliases without dropping filtered runs or custom
         $installer->install();
         $scripts = $project->manifest()['scripts'];
         expect($scripts['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@filtered', '@wrapper', '@custom', '@cycle-a'])
-            ->and($scripts['test:pest'])->toBe('pest --parallel')
+            ->and($scripts['test:pest'])->toBe('pest --parallel --no-tia')
             ->and($scripts['custom'])->toBe(['pest', 'php verify.php'])
             ->and($installer->changes())->toBe([]);
     });
