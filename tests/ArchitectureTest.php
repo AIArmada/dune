@@ -416,15 +416,16 @@ it('invalidates PHPStan ownership metadata when only the manifest changes', func
 it('enforces action-owned transaction boundaries and migration-only schema mutations', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Issue { public function run(ConnectionInterface $db): void { $db->transaction(static fn (): int => 1); } }',
-        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\Builder; final readonly class Bad { public function run(ConnectionInterface $db, Builder $schema): void { $db->transaction(static fn (): int => 1); $schema->drop("invoices"); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\PostgresBuilder; final readonly class Bad { public function run(ConnectionInterface $db, PostgresBuilder $schema): void { $db->transaction(static fn (): int => 1); $schema->drop("invoices"); $schema->dropAllTypes(); $schema->createDatabase("unowned"); $schema->dropDatabaseIfExists("unowned"); } }',
+        'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Schema\\Builder; function seed_schema(Builder $schema): void { $schema->drop("invoices"); }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'database/seeders/BadSeeder.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
-            ->and($report['totals']['file_errors'])->toBe(2)
-            ->and($process->getOutput())->toContain('architecture.transactionOwner', 'architecture.schemaMutation');
+            ->and($report['totals']['file_errors'])->toBe(6)
+            ->and($process->getOutput())->toContain('architecture.transactionOwner', 'architecture.schemaMutation', 'auxiliary database files');
     });
 });
 
