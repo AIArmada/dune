@@ -67,6 +67,7 @@ use Example\Ledger\Platform\FeatureCatalog;
 use Example\Ledger\Platform\FeatureModule;
 use Example\Ledger\Platform\ExtensionRegistry;
 use Illuminate\Contracts\Foundation\Application;
+use RuntimeException;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 final class LedgerServiceProvider extends PackageServiceProvider
@@ -362,4 +363,62 @@ if vendor/bin/dune architecture > violation.log 2>&1; then
     exit 1
 fi
 grep -F 'Cross-package feature access' violation.log
-echo 'Testbench monorepo consumer passed.'
+rm src/Actions/Bad.php
+
+mkdir -p host/{app,bootstrap/cache,config,routes,tests,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
+cat > host/composer.json <<'JSON'
+{"name":"example/host","require":{"php":"^8.5","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
+JSON
+cat > host/artisan <<'PHP'
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+$app = require __DIR__.'/bootstrap/app.php';
+exit($app->handleCommand(new Symfony\Component\Console\Input\ArgvInput));
+PHP
+cat > host/bootstrap/app.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Foundation\Application;
+return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->withMiddleware()->withExceptions()->create();
+PHP
+printf '<?php\n\ndeclare(strict_types=1);\n' > host/routes/web.php
+printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > host/bootstrap/providers.php
+ln -s ../vendor host/vendor
+php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
+vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature host/app Greeting --apply
+mkdir -p host/app/Features/Greeting/Routes
+cat > host/app/Features/Greeting/Routes/web.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Support\Facades\Route;
+Route::middleware(['web'])->prefix('greeting')->name('greeting.')->group(function (): void {
+    Route::get('/', static fn (): string => 'Hello host')->name('show');
+});
+PHP
+cat > host/tests/HostTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+it('discovers the explicitly configured nested host', function (): void {
+    expect(is_file(dirname(__DIR__).'/app/Features/Greeting/feature.json'))->toBeTrue();
+});
+PHP
+php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</testsuites>", "<testsuite name=\"Host\"><directory>host/tests</directory></testsuite></testsuites>", file_get_contents($file)));'
+composer dump-autoload --no-interaction
+export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
+vendor/bin/dune sync
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune doctor
+vendor/bin/dune inventory > host-inventory.json
+php -r '$rows = json_decode(file_get_contents("host-inventory.json"), true, 512, JSON_THROW_ON_ERROR); if (count($rows) !== 3 || !in_array("host/app", array_column($rows, "path"), true)) { exit(1); }'
+vendor/bin/dune architecture
+vendor/bin/dune tests
+vendor/bin/dune routes:snapshot > host-routes.json
+grep -F 'greeting.show' host-routes.json
+vendor/bin/dune cache:check
+test ! -e host/bootstrap/cache/platform.php
+echo 'Testbench monorepo and nested Laravel host consumer passed.'
