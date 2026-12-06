@@ -875,3 +875,21 @@ it('rejects raw SQL schema mutations and opaque durable calls outside migrations
             ->and($process->getOutput())->not->toContain('create_state.php');
     });
 });
+
+it('enforces strict scalar types and prohibited debug helpers throughout auxiliary production files', function (): void {
+    duneFixture(duneApp([
+        'config/bad.php' => '<?php return [];',
+        'routes/web.php' => '<?php declare(strict_types=1); dd("debug");',
+        'bootstrap/app.php' => '<?php dump("debug");',
+        'database/migrations/2026_01_01_000000_create_invoices.php' => '<?php return null;',
+        'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_lines.php' => '<?php return null;',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Ledger.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Ledger {}',
+        'packages/ledger/config/bad.php' => '<?php return [];',
+        'tests/ExampleTest.php' => '<?php it("a fixture", function (): void {});',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('config/bad.php:1 [strict-types]', 'routes/web.php:1 [banned-footgun]', 'bootstrap/app.php:1 [strict-types]', 'bootstrap/app.php:1 [banned-footgun]', 'database/migrations/2026_01_01_000000_create_invoices.php:1 [strict-types]', 'Billing/Database/Migrations/2026_01_01_000000_create_lines.php:1 [strict-types]', 'packages/ledger/config/bad.php:1 [strict-types]')
+            ->not->toContain('ExampleTest.php', 'Ledger.php');
+    });
+});

@@ -124,7 +124,7 @@ final readonly class Architecture
             }
         }
         $model = preg_match('~^(Features/[^/]+/)?Models/~', $relative) === 1 && ($feature !== null || ($source !== null && ! $source['application']));
-        if ($source !== null && ! preg_match('~^(?:Features/[^/]+/)?Database/Migrations/~', $relative)) {
+        if ($runtime) {
             $strict = $finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Declare_ && array_any($node->declares, static fn (Node\DeclareItem $item): bool => $item->key->toString() === 'strict_types' && $item->value instanceof Node\Scalar\Int_ && $item->value->value === 1));
             if ($strict === null) {
                 $report('strict-types', 1, 'Add declare(strict_types=1) to the production file.');
@@ -315,7 +315,7 @@ final readonly class Architecture
             if ($source !== null && ! $externalBoundary && in_array($name, ['exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'curl_exec', 'curl_multi_exec'], true)) {
                 $report('layer-direction', $call->getStartLine(), 'Move native process or network execution into Host or Drivers.');
             }
-            if (($source !== null && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! $configuration) || ($action && in_array($name, ['app', 'resolve'], true))) {
+            if (($runtime && in_array($name, ['sleep', 'usleep', 'time_nanosleep', 'time_sleep_until', 'dd', 'dump', 'ray', 'var_dump', 'class_alias'], true)) || ($name === 'env' && ! $configuration) || ($action && in_array($name, ['app', 'resolve'], true))) {
                 $report('banned-footgun', $call->getStartLine(), 'Replace '.$name.'() with an explicit dependency or supported runtime mechanism.');
             }
         }

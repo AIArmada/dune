@@ -219,7 +219,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Feature migration files are excluded from class-layout strictness."
+      "limitation": "Strict scalar types are required in scanned production source, including root/package configuration, routes, bootstrap and database files and feature migrations. Tests are excluded from this check."
     },
     {
       "id": "footguns",
@@ -234,7 +234,7 @@
         "tests/ArchitectureTest.php",
         "tests/consumer.sh"
       ],
-      "limitation": "Known helper, callable-string, static service-locator and injected container dependencies are checked. env() is allowed only in canonical config; application models cannot disable mass assignment with empty guarded arrays. Recognized raw SQL APIs require constant templates; obvious leading mutations disguised as reads fail. Computed indirect calls, complex CTEs, stored functions and opaque raw expressions remain outside proof."
+      "limitation": "Known helper and callable-string shortcuts are checked throughout scanned runtime and auxiliary files; static service-locator and injected container dependencies are checked in Actions. env() is allowed only in canonical config; application models cannot disable mass assignment with empty guarded arrays. Recognized raw SQL APIs require constant templates; obvious leading mutations disguised as reads fail. Computed indirect calls, complex CTEs, stored functions and opaque raw expressions remain outside proof."
     },
     {
       "id": "comments",
