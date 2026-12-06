@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use AIArmada\Dune\Architecture;
 use AIArmada\Dune\Installer;
+use AIArmada\Dune\JsonDocument;
 use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\OwnershipRule;
 use AIArmada\Dune\Project;
@@ -892,4 +893,12 @@ it('enforces strict scalar types and prohibited debug helpers throughout auxilia
         expect($errors)->toContain('config/bad.php:1 [strict-types]', 'routes/web.php:1 [banned-footgun]', 'bootstrap/app.php:1 [strict-types]', 'bootstrap/app.php:1 [banned-footgun]', 'database/migrations/2026_01_01_000000_create_invoices.php:1 [strict-types]', 'Billing/Database/Migrations/2026_01_01_000000_create_lines.php:1 [strict-types]', 'packages/ledger/config/bad.php:1 [strict-types]')
             ->not->toContain('ExampleTest.php', 'Ledger.php');
     });
+});
+
+it('verifies duplicate JSON keys after large string values', function (): void {
+    $large = str_repeat('a', 1_000_000);
+    $document = json_encode(['value' => $large, 'name' => 'one'], JSON_THROW_ON_ERROR);
+    expect(JsonDocument::decode($document, 'large.json'))->toBe(['value' => $large, 'name' => 'one'])
+        ->and(fn () => JsonDocument::decode(substr($document, 0, -1).',"name":"two"}', 'large.json'))
+        ->toThrow(RuntimeException::class, 'Duplicate JSON key name');
 });

@@ -17,7 +17,9 @@ final class JsonDocument
         }
 
         $stack = [];
-        preg_match_all('~"(?:[^"\\\\]|\\\\.)*"|[{}\[\]:,]~s', $json, $matches);
+        if (preg_match_all('~"(?:[^"\\\\]++|\\\\.)*+"|[{}\[\]:,]~s', $json, $matches) === false) {
+            throw new RuntimeException('Cannot verify JSON keys in '.$file.': '.preg_last_error_msg());
+        }
         $tokens = $matches[0];
         foreach ($tokens as $index => $token) {
             if ($token === '{' || $token === '[') {
