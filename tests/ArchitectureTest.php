@@ -475,10 +475,10 @@ it('fails closed on unknown durable resource dispatch and direct PDO execution w
 
 it('requires feature HTTP route registration in Routes and rejects deferred ungrouped registrations', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { parent::boot(); Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { parent::boot(); Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
         'app/Features/Billing/Routes/admin.php' => '<?php declare(strict_types=1); \\Route::get("/admin", fn () => "bad");',
-        'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { register_later(function (): void { Route::get("/later", fn () => "bad"); }); });',
-        'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); \\Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { \\Route::get("/", fn () => "ok"); });',
+        'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { register_later(function (): void { Route::get("/later", fn () => "bad"); }); });',
+        'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); \\Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { \\Route::get("/", fn () => "ok"); });',
     ]), function (Project $project): void {
         $errors = new Architecture($project)->check();
         expect($errors)->toHaveCount(3)
