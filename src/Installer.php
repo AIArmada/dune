@@ -116,7 +116,7 @@ YAML;
             $database = new TestInventory($this->project)->ciDatabase();
             $service = str_replace('__DUNE_DATABASE__', $database, $service);
             $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
-            $workflow = str_replace("        run: php ".$binary." ci:prepare\n", "        run: php ".$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
+            $workflow = str_replace('        run: php '.$binary." ci:prepare\n", '        run: php '.$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
             $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
             if (is_file($root.'/artisan')) {
                 $key = <<<'YAML'
