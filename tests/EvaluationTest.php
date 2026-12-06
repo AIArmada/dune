@@ -18,7 +18,8 @@ it('prepares balanced neutral trials without claiming agent performance', functi
             $workspace = $root.'/workspaces/'.$trial['id'];
             expect($trial['id'])->toMatch('/^[a-f0-9]{24}$/')
                 ->and(is_file($workspace.'/AGENTS.md'))->toBe(in_array($trial['arm'], ['guideline', 'both'], true))
-                ->and(is_file($workspace.'/.agents/skills/dune-development/SKILL.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true));
+                ->and(is_file($workspace.'/.agents/skills/dune-development/SKILL.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true))
+                ->and(file_get_contents($workspace.'/phpunit.xml'))->toContain('cacheDirectory=".dune-evaluation-cache"');
         }
         expect(is_dir($root.'/tooling/tools/evaluation'))->toBeFalse()
             ->and(is_dir($root.'/tooling/resources/boost'))->toBeFalse();

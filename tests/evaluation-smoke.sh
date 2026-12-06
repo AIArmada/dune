@@ -25,7 +25,7 @@ php tools/evaluation/run.php run "$experiment" "$(pwd)/tests/evaluation-fixture-
 php tools/evaluation/run.php score "$experiment"
 php -r '
 $report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($report["planned"] !== 2 || $report["executed"] !== 2 || array_any($report["trials"], static fn ($trial) => $trial["model"] !== "fixture-only" || $trial["status"] !== "pass")) {
+if ($report["planned"] !== 2 || $report["executed"] !== 2 || array_any($report["trials"], static fn ($trial) => $trial["model"] !== "fixture-only" || $trial["status"] !== "pass" || $trial["protectedTreesUnchanged"] !== true || $trial["protectedFilesUnchanged"] !== true)) {
     exit(1);
 }
 echo "Fixture-only orchestration passed; no independent agent results collected.\n";

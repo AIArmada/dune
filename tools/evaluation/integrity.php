@@ -42,6 +42,7 @@ function treeDigest(string $path): string
 
 function protectedTreeHashes(string $workspace): array
 {
+    clearstatcache(true);
     $hashes = [];
     foreach (['vendor', 'tests', 'AGENTS.md', '.agents'] as $path) {
         $hashes[$path] = treeDigest($workspace.'/'.$path);
@@ -61,6 +62,7 @@ function protectedTreesUnchanged(string $workspace, array $expected): bool
 
 function protectedFilesUnchanged(string $workspace, array $expected): bool
 {
+    clearstatcache(true);
     if ($expected === []) {
         return false;
     }

@@ -84,7 +84,7 @@ function prepare(string $destination, int $repetitions, array $models): void
                         'scripts' => ['test' => 'pest'],
                     ];
                     jsonWrite($workspace.'/composer.json', $manifest);
-                    writeFile($workspace.'/phpunit.xml', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<phpunit bootstrap=\"vendor/autoload.php\" colors=\"true\"><testsuites><testsuite name=\"Workspace\"><directory>tests</directory></testsuite></testsuites></phpunit>\n");
+                    writeFile($workspace.'/phpunit.xml', "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<phpunit bootstrap=\"vendor/autoload.php\" colors=\"true\" cacheDirectory=\".dune-evaluation-cache\"><testsuites><testsuite name=\"Workspace\"><directory>tests</directory></testsuite></testsuites></phpunit>\n");
                     foreach ([...$task['files'], ...$context] as $path => $content) {
                         writeFile($workspace.'/'.$path, $content);
                     }
