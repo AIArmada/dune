@@ -9,5 +9,7 @@ return RectorConfig::configure()
         __DIR__.'/../src',
         __DIR__.'/../tests',
         __DIR__.'/../tools/evaluation',
+        __DIR__.'/../bin',
+        __DIR__.'/../bin/dune',
     ])
     ->withPhpSets();

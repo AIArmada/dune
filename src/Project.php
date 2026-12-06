@@ -252,12 +252,19 @@ final readonly class Project
     {
         $paths = $this->paths();
         if (($this->manifest()['name'] ?? null) === 'aiarmada/dune') {
-            $path = 'tools/evaluation';
-            if ($this->hasSymlink($path)) {
-                throw new RuntimeException('Symlinked evaluation directory: '.$path);
+            foreach (['tools/evaluation', 'bin'] as $path) {
+                if ($this->hasSymlink($path)) {
+                    throw new RuntimeException('Symlinked tooling directory: '.$path);
+                }
+                if (is_dir($this->root.'/'.$path)) {
+                    $paths[] = $path;
+                }
             }
-            if (is_dir($this->root.'/'.$path)) {
-                $paths[] = $path;
+            if ($this->hasSymlink('bin/dune')) {
+                throw new RuntimeException('Symlinked Dune executable.');
+            }
+            if (is_file($this->root.'/bin/dune')) {
+                $paths[] = 'bin/dune';
             }
         }
 

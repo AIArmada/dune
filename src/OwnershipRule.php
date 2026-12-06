@@ -151,6 +151,9 @@ final class OwnershipRule implements Rule
 
                 return [];
             }
+            if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+                return [RuleErrorBuilder::message('Auxiliary database files must delegate transaction boundaries to owning Actions.')->identifier('architecture.transactionOwner')->build()];
+            }
             if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
                 return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
             }
@@ -209,6 +212,9 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Unregistered durable mutation'.($resource === null ? ' of an unresolved resource' : ' of '.$resource).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
+        if (preg_match('~^(?:packages/[^/]+/)?database/~', $relative) === 1) {
+            return [RuleErrorBuilder::message('Auxiliary database files must delegate durable mutations to their owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+        }
         if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $relative) === 1) {
             return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
         }
@@ -305,7 +311,13 @@ final class OwnershipRule implements Rule
         if (! $this->reflectionProvider->hasClass($model)) {
             return null;
         }
-        $file = $this->reflectionProvider->getClass($model)->getFileName();
+        $reflection = $this->reflectionProvider->getClass($model);
+        foreach (['getTable', 'setTable'] as $method) {
+            if (! $reflection->hasNativeMethod($method) || $reflection->getNativeMethod($method)->getDeclaringClass()->getName() !== Model::class) {
+                return null;
+            }
+        }
+        $file = $reflection->getFileName();
         if ($file === null || ! is_file($file)) {
             return null;
         }

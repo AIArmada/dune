@@ -937,15 +937,15 @@ it('rejects explicitly empty or invalid route group attributes while retaining d
     });
 });
 
-it('includes Dune evaluation tooling in quality paths without expanding consumer production paths', function (): void {
-    duneFixture(duneApp(['tools/evaluation/run.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
-        expect($project->qualityPaths())->not->toContain('tools/evaluation');
+it('includes Dune evaluation and executable tooling in quality paths without expanding consumer production paths', function (): void {
+    duneFixture(duneApp(['tools/evaluation/run.php' => '<?php declare(strict_types=1);', 'bin/dune' => '<?php declare(strict_types=1);', 'bin/test-discovery.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        expect($project->qualityPaths())->not->toContain('tools/evaluation', 'bin', 'bin/dune');
         $manifest = $project->manifest();
         $manifest['name'] = 'aiarmada/dune';
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect($project->qualityPaths())->toContain('tools/evaluation')
-            ->and($project->paths())->not->toContain('tools/evaluation')
-            ->and(new Installer($project)->managedFiles()['.dune/rector.php'])->toContain('/../tools/evaluation');
+        expect($project->qualityPaths())->toContain('tools/evaluation', 'bin', 'bin/dune')
+            ->and($project->paths())->not->toContain('tools/evaluation', 'bin', 'bin/dune')
+            ->and(new Installer($project)->managedFiles()['.dune/rector.php'])->toContain('/../tools/evaluation', '/../bin', '/../bin/dune');
     });
 });
 
@@ -1022,5 +1022,47 @@ it('keeps read-through cache and unresolved pivot mutations subject to resource 
         expect($report['totals']['file_errors'])->toBe(4)
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php', 'Pivot.php')
             ->and($process->getOutput())->not->toContain('Issue.php');
+    });
+});
+
+it('requires effective Laravel table accessors for inferred model write ownership', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/CustomBase.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class CustomBase extends \\Illuminate\\Database\\Eloquent\\Model { public function getTable(): string { return "other"; } }',
+        'app/Features/Billing/Models/InheritedInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class InheritedInvoice extends CustomBase { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/CustomTable.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait CustomTable { public function getTable(): string { return "other"; } }',
+        'app/Features/Billing/Models/TraitInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class TraitInvoice extends \\Illuminate\\Database\\Eloquent\\Model { use CustomTable; protected $table = "invoices"; }',
+        'app/Features/Billing/Models/SetterBase.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class SetterBase extends \\Illuminate\\Database\\Eloquent\\Model { public function setTable($table) { return parent::setTable("other"); } }',
+        'app/Features/Billing/Models/SetterInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class SetterInvoice extends SetterBase { protected $table = "invoices"; }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\{Invoice,InheritedInvoice,TraitInvoice,SetterInvoice}; final readonly class Issue { public function run(Invoice $valid, InheritedInvoice $inherited, TraitInvoice $trait, SetterInvoice $setter): void { $valid->save(); $inherited->save(); $trait->save(); $setter->save(); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner']);
+    });
+});
+
+it('requires auxiliary database files to delegate recognized writes and transactions without blocking owned actions or migrations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'database/seeders/GoodSeeder.php' => '<?php declare(strict_types=1); use App\\Features\\Billing\\Actions\\Issue; use Illuminate\\Database\\Query\\Builder; function seed_owned(Issue $issue, Builder $query): void { $issue->run($query); }',
+        'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; function seed_direct(ConnectionInterface $db, Builder $query): void { $query->from("invoices")->insert(["id" => 1]); $db->transaction(static fn (): int => 1); }',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Actions/Record.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; final readonly class Record {}',
+        'packages/ledger/database/factories/BadFactory.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Query\\Builder; function factory_direct(Builder $query): void { $query->from("invoices")->delete(); }',
+        'database/migrations/2026_01_01_000000_seed_initial.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->table("invoices")->insert(["id" => 1]); };',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database', 'packages/ledger/database'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($report['totals']['file_errors'])->toBe(3)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'architecture.transactionOwner', 'BadSeeder.php', 'BadFactory.php')
+            ->and($process->getOutput())->not->toContain('GoodSeeder.php', 'seed_initial.php', 'Issue.php');
     });
 });

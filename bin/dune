@@ -9,6 +9,10 @@ use AIArmada\Dune\Drivers\ProcessRunner;
 use AIArmada\Dune\Runner;
 
 try {
+    $argv = $_SERVER['argv'] ?? [];
+    if (! is_array($argv) || ! array_is_list($argv) || ! array_all($argv, static fn (mixed $value): bool => is_string($value))) {
+        throw new RuntimeException('Expected CLI arguments.');
+    }
     exit((new Runner(getcwd() ?: throw new RuntimeException('Cannot determine working directory.'), new ProcessRunner))->run(array_slice($argv, 1)));
 } catch (ParseError $exception) {
     fwrite(STDERR, $exception->getFile().':'.$exception->getLine().' '.$exception->getMessage().PHP_EOL);
