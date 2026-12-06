@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+/** @return array{type: string, entries: array<string, string>} */
 function treeSnapshot(string $path): array
 {
     if (is_link($path)) {
@@ -40,6 +41,11 @@ function treeSnapshot(string $path): array
     return ['type' => 'tree', 'entries' => $entries];
 }
 
+/**
+ * @return array<string, array{type: string, entries: array<string, string>}>
+ *
+ * @phpstan-impure
+ */
 function protectedTreeSnapshots(string $workspace): array
 {
     clearstatcache(true);
@@ -51,16 +57,30 @@ function protectedTreeSnapshots(string $workspace): array
     return $snapshots;
 }
 
+/**
+ * @param  array<string, array{type: string, entries: array<string, string>}>  $snapshots
+ * @return array<string, string>
+ */
 function snapshotHashes(array $snapshots): array
 {
     return array_map(static fn (array $snapshot): string => hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR)), $snapshots);
 }
 
+/**
+ * @return array<string, string>
+ *
+ * @phpstan-impure
+ */
 function protectedTreeHashes(string $workspace): array
 {
     return snapshotHashes(protectedTreeSnapshots($workspace));
 }
 
+/**
+ * @param  array<string, array{type: string, entries: array<string, string>}>  $before
+ * @param  array<string, array{type: string, entries: array<string, string>}>  $after
+ * @return list<string>
+ */
 function changedTreePaths(array $before, array $after): array
 {
     $changes = [];
@@ -79,6 +99,11 @@ function changedTreePaths(array $before, array $after): array
     return array_values(array_unique($changes));
 }
 
+/**
+ * @param array<array-key, mixed> $expected
+ *
+ * @phpstan-impure
+ */
 function protectedTreesUnchanged(string $workspace, array $expected): bool
 {
     try {
@@ -88,6 +113,11 @@ function protectedTreesUnchanged(string $workspace, array $expected): bool
     }
 }
 
+/**
+ * @param array<array-key, mixed> $expected
+ *
+ * @phpstan-impure
+ */
 function protectedFilesUnchanged(string $workspace, array $expected): bool
 {
     clearstatcache(true);

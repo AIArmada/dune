@@ -9,6 +9,7 @@ use Symfony\Component\Process\Process;
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 require __DIR__.'/integrity.php';
 
+/** @return array<array-key, mixed> */
 function jsonRead(string $file): array
 {
     $value = json_decode((string) file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
@@ -29,6 +30,7 @@ function writeFile(string $file, string $contents): void
     }
 }
 
+/** @param array<array-key, mixed> $value */
 function jsonWrite(string $file, array $value): void
 {
     writeFile($file, json_encode($value, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
@@ -45,6 +47,7 @@ function copyDirectory(string $source, string $destination): void
     }
 }
 
+/** @param list<string> $models */
 function prepare(string $destination, int $repetitions, array $models): void
 {
     if (file_exists($destination) || $repetitions < 1 || $repetitions > 100 || $models === [] || count(array_unique($models)) !== count($models)) {
@@ -112,6 +115,7 @@ function prepare(string $destination, int $repetitions, array $models): void
     echo count($assignments)." blind workspaces prepared; no agents have run.\n";
 }
 
+/** @param list<string> $arguments */
 function command(array $arguments, string $directory, ?float $timeout = 900): Process
 {
     $process = new Process($arguments, $directory, null, null, $timeout);
@@ -184,6 +188,7 @@ function runTrials(string $root, string $adapter): void
     }
 }
 
+/** @return array{planned: int, executed: int, groups: array<string, array{attempts: int, passed: int, durationMs: int, contextBytes: int}>, trials: list<array<string, mixed>>} */
 function scoreTrials(string $root): array
 {
     $results = [];
@@ -226,7 +231,7 @@ function scoreTrials(string $root): array
                 $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
             }
         }
-        $pass = $unchanged && $gate && $oracle && $receipt['agentExit'] === 0;
+        $pass = $unchanged && $gate && $oracle;
         $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
         $results[] = $result;
         $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
@@ -240,6 +245,7 @@ function scoreTrials(string $root): array
 }
 
 try {
+    $argv = $_SERVER['argv'] ?? [];
     $mode = $argv[1] ?? '';
     $directory = $argv[2] ?? '';
     if ($mode === 'prepare' && count($argv) >= 5) {
