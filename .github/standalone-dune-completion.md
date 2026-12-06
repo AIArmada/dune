@@ -81,12 +81,12 @@ The downstream Commerce audit is the motivating integration case, not a framewor
 
 | Wave | State | Evidence |
 | --- | --- | --- |
-| 0 | Pending | Read-only initial audit; detailed variant parity and CI baseline pending |
+| 0 | In progress | All fourteen checker variants inspected; see original-framework-parity.md. Baseline Dune, consumer and evaluation runs passed at 063329ea0a. |
 | 1 | In progress | Testbench classification and explicit nested host discovery added; integration fixture and latest CI pending. |
 | 2 | In progress | Finite allow-listed config-backed table targets and fail-closed AST/PHPStan enforcement implemented; integration tests and broader ownership parity pending. |
 | 3 | In progress | External CI mode and distributed JUnit identity reconciliation implemented; workflow evidence, artifact provenance and fixture verification pending. |
 | 4 | In progress | Preview/apply platform and feature scaffolding; provider wiring, runtime validation, synchronization and consumer proofs pending. |
-| 5 | Pending | |
+| 5 | In progress | Added generic journey plan/run command and concise adoption, conversion and correction guidance; runtime fixture evidence pending. |
 | 6 | Pending | |
 
 Keep this ledger current as implementation proceeds. Remove or archive the temporary execution ledger at final closeout if durable documentation supersedes it.
