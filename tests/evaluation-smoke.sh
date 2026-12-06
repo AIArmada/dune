@@ -22,6 +22,14 @@ file_put_contents($file, json_encode($trials, JSON_THROW_ON_ERROR));
 ' "$experiment"
 
 php tools/evaluation/run.php run "$experiment" "$(pwd)/tests/evaluation-fixture-adapter.php"
+php -r '
+$root = $argv[1];
+foreach (json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR) as $trial) {
+    if (!is_dir($root."/workspaces/".$trial["id"]."/vendor/pestphp/pest-plugin-mutate/.temp/pest-mutate-cache")) {
+        exit(1);
+    }
+}
+' "$experiment"
 php tools/evaluation/run.php score "$experiment"
 php -r '
 $report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);

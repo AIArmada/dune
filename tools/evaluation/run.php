@@ -139,6 +139,10 @@ function runTrials(string $root, string $adapter): void
         if (! is_file($lock)) {
             copy($workspace.'/composer.lock', $lock);
         }
+        $mutationCache = $workspace.'/vendor/pestphp/pest-plugin-mutate/.temp/pest-mutate-cache';
+        if (is_dir(dirname($mutationCache, 2)) && ! is_dir($mutationCache) && ! mkdir($mutationCache, 0700, true)) {
+            throw new RuntimeException('Cannot initialize the Pest mutation cache directory.');
+        }
         $installer = new Installer(new Project($workspace));
         $installer->install();
         $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys($installer->managedFiles()), ...array_keys($trial['testHashes'])];
