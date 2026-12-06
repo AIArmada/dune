@@ -96,7 +96,7 @@ final readonly class Runner
             return $this->report($drift);
         }
         $result = $this->process(['composer', 'test']);
-        if ($result === 0 && is_file($this->project->root.'/artisan')) {
+        if ($result === 0 && $this->project->isLaravelApplication()) {
             return $this->cacheCheck();
         }
 
@@ -273,7 +273,7 @@ final readonly class Runner
      */
     private function captureRoutes(array $environment): array
     {
-        if (! is_file($this->project->root.'/artisan')) {
+        if (! $this->project->isLaravelApplication()) {
             throw new RuntimeException('This verification command requires a Laravel application.');
         }
 
@@ -286,7 +286,7 @@ final readonly class Runner
      */
     private function artisan(array $args, array $environment): int
     {
-        if (! is_file($this->project->root.'/artisan')) {
+        if (! $this->project->isLaravelApplication()) {
             throw new RuntimeException('This verification command requires a Laravel application.');
         }
 

@@ -41,11 +41,10 @@ final readonly class Installer
     /** @return array<string, string> */
     public function managedFiles(): array
     {
-        $root = $this->project->root;
         $manifest = $this->project->manifest();
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
-        $laravel = is_file($root.'/artisan') || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
+        $laravel = $this->project->isLaravelApplication() || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
         $stan = $laravel && ! $this->larastanAutomaticallyIncluded()
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
@@ -77,6 +76,15 @@ final readonly class Installer
             $rector = str_replace('    ->withPhpSets();', '    ->withSkip(['.implode(', ', $skip)."])\n    ->withPhpSets();", $rector);
         }
         $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+        $files = ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint];
+        if ($this->project->usesExternalCi()) {
+            if ($this->project->hasSymlink('.github/workflows/dune.yml') || is_file($this->project->root.'/.github/workflows/dune.yml')) {
+                throw new RuntimeException('External CI mode requires removing the managed .github/workflows/dune.yml workflow. Preserve consumer-owned workflows separately.');
+            }
+
+            return $files;
+        }
+
         $binary = $this->binary();
         $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
 
@@ -119,7 +127,7 @@ YAML;
             $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
             $workflow = str_replace('        run: php '.$binary." ci:prepare\n", '        run: php '.$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
             $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
-            if (is_file($root.'/artisan')) {
+            if ($this->project->isLaravelApplication()) {
                 $key = <<<'YAML'
       - name: Generate disposable application key
         run: php -r 'echo "APP_KEY=base64:".base64_encode(random_bytes(32)).PHP_EOL;' >> "$GITHUB_ENV"
@@ -128,7 +136,7 @@ YAML;
             }
         }
 
-        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint, '.github/workflows/dune.yml' => $workflow];
+        return [...$files, '.github/workflows/dune.yml' => $workflow];
     }
 
     /**

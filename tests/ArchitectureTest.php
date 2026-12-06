@@ -1066,3 +1066,36 @@ it('requires auxiliary database files to delegate recognized writes and transact
             ->and($process->getOutput())->not->toContain('GoodSeeder.php', 'seed_initial.php', 'Issue.php');
     });
 });
+
+it('distinguishes a Testbench artisan symlink from a Laravel application', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/monorepo","require-dev":{"orchestra/testbench":"^11.0"},"autoload":{"psr-4":{"Example\\\\One\\\\":"packages/one/src/"}}}',
+        'packages/one/composer.json' => '{"name":"example/one","autoload":{"psr-4":{"Example\\\\One\\\\":"src/"}}}',
+        'packages/one/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\One; final class Thing {}',
+    ], function (Project $project): void {
+        symlink('vendor/bin/testbench', $project->root.'/artisan');
+        expect($project->isLaravelApplication())->toBeFalse()
+            ->and($project->sources())->toHaveCount(1)
+            ->and(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('postgres:19')
+            ->not->toContain('Generate disposable application key');
+        unlink($project->root.'/artisan');
+        symlink('untrusted.php', $project->root.'/artisan');
+        expect(fn () => $project->isLaravelApplication())->toThrow(RuntimeException::class, 'Unsupported artisan symlink');
+    });
+});
+
+it('supports externally orchestrated CI without modifying consumer workflows', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"ci":"external"}}}',
+        '.github/workflows/quality.yml' => 'consumer-owned',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect($installer->managedFiles())->not->toHaveKey('.github/workflows/dune.yml');
+        $installer->install();
+        expect($installer->drift())->toBe([])
+            ->and(file_get_contents($project->root.'/.github/workflows/quality.yml'))->toBe('consumer-owned')
+            ->and(is_file($project->root.'/.github/workflows/dune.yml'))->toBeFalse();
+        file_put_contents($project->root.'/.github/workflows/dune.yml', 'obsolete');
+        expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'External CI mode');
+    });
+});

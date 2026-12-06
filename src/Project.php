@@ -51,6 +51,33 @@ final readonly class Project
         return JsonDocument::decodeObject($this->readManifest($file), $file);
     }
 
+    public function isLaravelApplication(): bool
+    {
+        $artisan = $this->root.'/artisan';
+        if (is_link($artisan)) {
+            if (readlink($artisan) !== 'vendor/bin/testbench') {
+                throw new RuntimeException('Unsupported artisan symlink; use the canonical Testbench entrypoint or a real Laravel application.');
+            }
+
+            return false;
+        }
+
+        return is_file($artisan);
+    }
+
+    public function usesExternalCi(): bool
+    {
+        $manifest = $this->manifest();
+        $extra = $manifest['extra'] ?? [];
+        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
+        $mode = is_array($dune) ? ($dune['ci'] ?? 'managed') : null;
+        if (! in_array($mode, ['managed', 'external'], true)) {
+            throw new RuntimeException('Composer extra.dune.ci must be managed or external.');
+        }
+
+        return $mode === 'external';
+    }
+
     /** @return list<string> */
     public function developmentDependencyErrors(): array
     {
@@ -203,7 +230,7 @@ final readonly class Project
                 }
             }
         }
-        if (is_file($this->root.'/artisan') && ($namespaces['app'] ?? null) !== 'App') {
+        if ($this->isLaravelApplication() && ($namespaces['app'] ?? null) !== 'App') {
             throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
         }
         foreach ($entries as $entry) {
