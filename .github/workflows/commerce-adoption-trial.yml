@@ -1,0 +1,34 @@
+name: Commerce adoption trial
+on:
+  push:
+    branches: [audit/commerce-adoption-trial]
+permissions:
+  contents: read
+jobs:
+  source-trial:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - uses: actions/checkout@v6
+        with:
+          repository: AIArmada/commerce
+          ref: 9d81c4696d922adf5cedccfedf473a03a3afa57f
+          path: adoption-consumer
+          persist-credentials: false
+      - name: Trial against disposable consumer checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/dune-adoption"
+          php .github/commerce-adoption-trial.php adoption-consumer "$RUNNER_TEMP/dune-adoption" 
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: adoption-trial
+          path: ${{ runner.temp }}/dune-adoption
