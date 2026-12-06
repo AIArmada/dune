@@ -104,3 +104,25 @@ The completion ledger is a documentation-only follow-up to the verified implemen
 - Distributed evidence hashes bind reports to discovery and detect corruption, not malicious artifact forgery. External CI must ensure trusted artifacts, matching source revision and equivalent checkout paths.
 - Canonical Platform synchronization requires explicit review and apply; consumer-owned feature modules and provider registration are not overwritten.
 - No Commerce-specific adoption, migration or deletion has occurred in this upstream PR. The downstream cutover must be proven on its own exact revision.
+
+
+## Final hardening and real monorepo adoption trial
+
+Verified implementation revision: `d17f4381f3b202f9661570ab08ec1a283e348f49e421eb749ae2c34a1ebc0259`.
+
+- All five audit findings remediated, including failed-shard receipts, nested database mappings, command documentation, AST/PHPStan parity, relocatable cache.
+- [Dune core CI](https://github.com/AIArmada/dune/actions/runs/47686420579): 108 tests and 789 assertions; PHPStan, Pint, Rector and Pest passed.
+- [Laravel and Testbench consumer CI](https://github.com/AIArmada/dune/actions/runs/47686420822): canonical Platform dry-run leaves sources unchanged; apply followed by Pint/Rector/Pint produces byte-identical Platform files for both applications and packages; feature manifests, modules and provider registration remain unchanged. Real application boots and resolves routes/cache after Composer no-dev optimized authoritative classmap install.
+- [Evaluation harness smoke](https://github.com/AIArmada/dune/actions/runs/47686420570): passed.
+
+### Actual downstream source-level trial (not a cutover)
+
+Commerce revision: `9d81c4696d922adf5cedccfedf473a03a3afa57f`. Dune implementation above was exercised in an isolated audit branch against an actual checkout. Commerce source was never pushed or changed in its repository. Diagnostic scripts are isolated from this PR; not part of the framework or release.
+
+- [Initial trial](https://github.com/AIArmada/dune/actions/runs/47686430333): original layout correctly rejected 62 production test mappings. Relocation into autoload-dev and explicit demo/external CI configuration in the disposable checkout resolved source discovery. 75 production source roots identified (including demo). Installer preview succeeded; 31 modular package Platform previews succeeded. Per-root catalog validation counted 147 features before the Inventory catalog rejection.
+- Inventory Stock declares abstract Eloquent base `AtomicInventoryLevelPersistence` as a writer of inventory_levels. This is not a concrete persistence writer. Refactor the actual mutation/transaction contract into concrete owning Actions/Persistence and prove atomicity, not merely delete the claim.
+- Three features claim `table:webhook_calls`: Commerce Support Webhooks, CHIP WebhookDelivery, J&T Tracking. Establish one physical owner and owner-controlled APIs or prove distinct physical resources; do not simply discard claims.
+- [Diagnostic second pass](https://github.com/AIArmada/dune/actions/runs/47686552146) used three manifest edits **only in the disposable checkout** to bypass the first catalog blockers and expose the remaining diagnostics, not as a remediation proposal. [Full report artifact](https://github.com/AIArmada/dune/actions/runs/47686552146/artifacts/16003027736) includes the original catalog report, diagnostic manifest edits, full diagnostic AST output and summaries. The trial is intentionally red on the original consumer; not a claim of successful Commerce integration.
+- Diagnostic result: 9,882 emitted source findings (not unique defects): feature-private 4,909; comment-hygiene 3,182; action-shape 476; banned-footgun 546; layer-direction 155; model-table 310; api-leak 229; route-group 24; no-suppression 37; package-host 10; strict-types 4. Validate, group and remediate by root cause. In particular, Filament entrypoint adapters, cross-package API boundaries, drivers, and config-based model tables require deliberate downstream design rather than suppressions or global exemptions.
+- The current diagnostics are consistent with deliberately stricter enforcement and do not establish a new generic Dune defect. Each finding still requires downstream triage, and any reproducible generic false positive should be corrected upstream with narrow positive and negative tests. No Commerce-specific exception or rule weakening introduced.
+- Full Commerce Composer resolution, PHPStan ownership analysis, production runtime integration and 18-shard CI are not proven by this trial. No Commerce cutover or stable release claim until a dedicated downstream hard-cutover PR demonstrates those gates. Preserve unrelated Commerce policies and existing CI.
