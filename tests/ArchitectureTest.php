@@ -5,6 +5,7 @@ declare(strict_types=1);
 use AIArmada\Dune\Architecture;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\OwnershipCacheMeta;
+use AIArmada\Dune\OwnershipRule;
 use AIArmada\Dune\Project;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
@@ -844,7 +845,7 @@ it('discovers canonical Larastan configuration directories without importing con
         $installer = new Installer($project);
         $stan = $installer->managedFiles()['.dune/phpstan.neon'];
         expect($stan)->toContain("    configDirectories:\n        - \"%currentWorkingDirectory%/app/Features/Billing/Config\"\n        - \"%currentWorkingDirectory%/config\"\n        - \"%currentWorkingDirectory%/packages/ledger/config\"\n")
-            ->toContain('level: 8', 'identifier: missingType.generics', 'AIArmada\\Dune\\OwnershipRule')
+            ->toContain('level: 8', 'identifier: missingType.generics', OwnershipRule::class)
             ->not->toContain('level: 0', '#.*#', 'app/Support/Config', '../phpstan.neon');
         $installer->install();
         expect($installer->drift())->toBe([]);
