@@ -190,21 +190,22 @@ function scoreTrials(string $root): array
         $receipt = jsonRead($receiptFile);
         $workspace = $root.'/workspaces/'.$id;
         $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
-        $unchanged = $treesUnchanged;
-        foreach ($receipt['protectedHashes'] as $path => $hash) {
-            if (! is_file($workspace.'/'.$path) || hash_file('sha256', $workspace.'/'.$path) !== $hash) {
-                $unchanged = false;
-            }
-        }
+        $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
         $gate = false;
         $oracle = false;
         if ($unchanged && $receipt['agentExit'] === 0) {
             $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
             $gate = $check->isSuccessful();
             writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
-            $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace], $workspace);
-            $oracle = $proof->isSuccessful();
-            writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+            $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+            $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            if ($unchanged && $gate) {
+                $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace], $workspace);
+                $oracle = $proof->isSuccessful();
+                writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+                $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+                $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            }
         }
         $pass = $unchanged && $gate && $oracle && $receipt['agentExit'] === 0;
         $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];

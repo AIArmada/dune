@@ -76,3 +76,29 @@ it('detects changed dependency bytes, added test files and altered treatment con
             ->and(protectedTreesUnchanged($root, []))->toBeFalse();
     });
 });
+
+it('rejects identical-byte symlink replacements in protected evaluation files', function (): void {
+    require_once dirname(__DIR__).'/tools/evaluation/integrity.php';
+
+    duneFixture([
+        'composer.json' => '{}',
+        '.dune/phpstan.neon' => 'parameters:',
+        'copy.json' => '{}',
+    ], function (Project $project): void {
+        $root = $project->root;
+        $expected = [
+            'composer.json' => hash('sha256', '{}'),
+            '.dune/phpstan.neon' => hash('sha256', 'parameters:'),
+        ];
+        expect(protectedFilesUnchanged($root, $expected))->toBeTrue()
+            ->and(protectedFilesUnchanged($root, []))->toBeFalse();
+        unlink($root.'/composer.json');
+        symlink($root.'/copy.json', $root.'/composer.json');
+        expect(protectedFilesUnchanged($root, $expected))->toBeFalse();
+        unlink($root.'/composer.json');
+        file_put_contents($root.'/composer.json', '{}');
+        rename($root.'/.dune', $root.'/other');
+        symlink($root.'/other', $root.'/.dune');
+        expect(protectedFilesUnchanged($root, $expected))->toBeFalse();
+    });
+});

@@ -58,3 +58,30 @@ function protectedTreesUnchanged(string $workspace, array $expected): bool
         return false;
     }
 }
+
+function protectedFilesUnchanged(string $workspace, array $expected): bool
+{
+    if ($expected === []) {
+        return false;
+    }
+    foreach ($expected as $path => $hash) {
+        if (! is_string($path) || ! is_string($hash) || ! preg_match('/^[a-f0-9]{64}$/D', $hash)) {
+            return false;
+        }
+        $current = $workspace;
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                return false;
+            }
+            $current .= '/'.$segment;
+            if (is_link($current)) {
+                return false;
+            }
+        }
+        if (! is_file($current) || hash_file('sha256', $current) !== $hash) {
+            return false;
+        }
+    }
+
+    return true;
+}

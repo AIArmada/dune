@@ -363,7 +363,7 @@
         "tests/EvaluationTest.php",
         "tests/evaluation-smoke.sh"
       ],
-      "limitation": "Randomized four-arm model-matrix harness with executable acceptance checks and protected dependency/test/context tree digests. External isolation is mandatory. No independent agent trials or cross-model subjective judgments; deterministic fixtures prove orchestration only."
+      "limitation": "Randomized four-arm model-matrix harness with executable acceptance checks and protected dependency/test/context tree digests. Protected files reject symlink substitutions; integrity is rechecked after gate and oracle execution. External isolation is mandatory. No independent agent trials or cross-model subjective judgments; deterministic fixtures prove orchestration only."
     },
     {
       "id": "development-only",

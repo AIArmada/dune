@@ -46,3 +46,21 @@ if ($report["executed"] !== 2 || array_any($report["trials"], static fn ($trial)
 }
 echo "Protected tree tampering rejected before scoring execution.\n";
 ' "$experiment"
+
+# Restore the added test tree, then substitute a byte-identical protected file via a symlink.
+php -r '
+$root = $argv[1];
+$trials = json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR);
+$workspace = $root."/workspaces/".$trials[1]["id"];
+unlink($workspace."/tests/AddedTest.php");
+rename($workspace."/composer.json", $workspace."/composer-copy.json");
+symlink($workspace."/composer-copy.json", $workspace."/composer.json");
+' "$experiment"
+php tools/evaluation/run.php score "$experiment"
+php -r '
+$report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($report["trials"][1]["status"] !== "fail" || $report["trials"][1]["protectedFilesUnchanged"] !== false || $report["trials"][1]["protectedTreesUnchanged"] !== true || $report["trials"][1]["gate"] !== false) {
+    exit(1);
+}
+echo "Byte-identical protected symlink rejected before scoring execution.\n";
+' "$experiment"
