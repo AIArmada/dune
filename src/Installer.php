@@ -282,7 +282,7 @@ YAML;
         if (! is_string($step)) {
             return false;
         }
-        if (preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --(?:parallel|compact))*$~D', $step) === 1) {
+        if (preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --(?:parallel|compact|no-tia))*$~D', $step) === 1) {
             return true;
         }
         if (preg_match('~^@([A-Za-z0-9:_-]+)$~D', $step, $match) !== 1 || in_array($match[1], $seen, true)) {

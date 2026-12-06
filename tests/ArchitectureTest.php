@@ -735,7 +735,7 @@ it('requires test namespaces to be development autoload mappings', function (): 
 
 it('removes redundant full Pest aliases without dropping filtered runs or custom steps', function (): void {
     duneFixture(duneApp([
-        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["@test:pest","@nested","@filtered","@wrapper","@custom","@cycle-a"],"test:pest":"pest --parallel","nested":["@test:pest"],"filtered":"./pest --parallel --exclude-group=real-driver","wrapper":"./pest --parallel","custom":["pest","php verify.php"],"cycle-a":"@cycle-b","cycle-b":"@cycle-a"}}',
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["@test:pest","@nested","@filtered","@wrapper","@custom","@cycle-a"],"test:pest":"pest --parallel --no-tia","nested":["@test:pest"],"filtered":"./pest --parallel --exclude-group=real-driver","wrapper":"./pest --parallel","custom":["pest","php verify.php"],"cycle-a":"@cycle-b","cycle-b":"@cycle-a"}}',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();

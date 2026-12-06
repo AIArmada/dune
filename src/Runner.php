@@ -131,8 +131,8 @@ final readonly class Runner
     private function tests(): int
     {
         $workers = getenv('DUNE_TEST_PROCESSES');
-        if ($workers !== false && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
-            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32.');
+        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
+            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32 or auto.');
         }
         $binary = $this->project->root.'/vendor/bin/pest';
         if (! is_file($binary)) {
@@ -147,7 +147,7 @@ final readonly class Runner
         $xml = $prefix.'.xml';
         $map = $prefix.'.json';
         try {
-            $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
+            $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
             if (! is_file($xml) || ! is_file($map)) {
                 throw new RuntimeException('Pest did not produce the required test discovery files.');
             }
@@ -163,8 +163,10 @@ final readonly class Runner
             return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
         }
 
-        $arguments = ['--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
-        if ($workers !== false && (int) $workers > 1) {
+        $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
+        if ($workers === 'auto') {
+            $arguments[] = '--parallel';
+        } elseif ($workers !== false && (int) $workers > 1) {
             array_push($arguments, '--parallel', '--processes='.$workers);
         }
 
