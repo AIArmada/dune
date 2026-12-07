@@ -693,17 +693,22 @@ final class OwnershipRule implements Rule
 
     private function mayBeSqlExpression(Node\Expr\New_ $node, Scope $scope): bool
     {
-        $contract = new ObjectType(ExpressionContract::class);
         if ($node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'self', 'parent'], true)) {
-            return $contract->isSuperTypeOf(new ObjectType($scope->resolveName($node->class)))->yes();
+            return $this->isA(new ObjectType($scope->resolveName($node->class)), [ExpressionContract::class]);
+        }
+        if ($this->isA($scope->getType($node), [ExpressionContract::class])) {
+            return true;
+        }
+        if ($node->class instanceof Node\Stmt\Class_) {
+            return array_any(array_filter([$node->class->extends, ...$node->class->implements]), fn (Node\Name $name): bool => $this->isA(new ObjectType($scope->resolveName($name)), [ExpressionContract::class]));
         }
 
-        return ! $contract->isSuperTypeOf($scope->getType($node))->no();
+        return $node->class instanceof Node\Expr && $this->isA($scope->getType($node->class)->getObjectTypeOrClassStringObjectType(), [ExpressionContract::class]);
     }
 
     private function newExpressionTemplate(Node\Expr\New_ $node, Scope $scope): ?string
     {
-        if (! $this->mayBeSqlExpression($node, $scope) || ! $node->class instanceof Node\Name || $scope->resolveName($node->class) !== Expression::class) {
+        if (! $this->mayBeSqlExpression($node, $scope) || ! $node->class instanceof Node\Name || strcasecmp($scope->resolveName($node->class), Expression::class) !== 0) {
             return null;
         }
         $argument = $this->targetArgumentFromArgs($node->args, 'value');

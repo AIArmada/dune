@@ -2821,3 +2821,175 @@ PHP,
             ->and(array_column($badMessages, 'identifier'))->toContain('architecture.rawSql', 'architecture.writeOwner');
     });
 });
+
+
+it('rejects expression contract bypasses and unsafe SQL with precise architecture diagnostics', function (): void {
+    $source = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
+use Illuminate\Database\Grammar;
+use Illuminate\Database\Query\Expression as SqlExpr;
+use Illuminate\Database\PostgresConnection;
+use Illuminate\Support\Facades\DB;
+
+class SubExpression extends SqlExpr {}
+class OverrideExpression extends SqlExpr {
+    public function getValue(Grammar $grammar): string { return '1'; }
+}
+class CustomExpression implements ExpressionContract {
+    public function getValue(Grammar $grammar): string { return '1'; }
+}
+class CustomConnection extends PostgresConnection {
+    public function raw($value) { return new SqlExpr('1'); }
+}
+final class Other {}
+final class Probe {
+    public function factory(): ExpressionContract { return new SqlExpr('1'); }
+    /** @param class-string<Other> $other */
+    public function run(string $dynamic, CustomConnection $connection, string $other): void {
+        new SqlExpr('1');
+        new \Illuminate\Database\Query\Expression('1');
+        new class {};
+        new $other;
+        new SqlExpr($dynamic);
+        new SubExpression('1');
+        new OverrideExpression('1');
+        new CustomExpression;
+        new class implements ExpressionContract {
+            public function getValue(Grammar $grammar): string { return '1'; }
+        };
+        $expression = SqlExpr::class;
+        new $expression('1');
+        new $expression($dynamic);
+        $subclass = SubExpression::class;
+        new $subclass('1');
+        $connection->raw('1');
+        DB::select($this->factory());
+        DB::table('invoices')->whereRaw($this->factory());
+        DB::table('invoices')->selectRaw($this->factory());
+        DB::table('invoices')->orderByRaw($this->factory());
+        DB::select("SELECT nextval('s')");
+        DB::select('SELECT pg_catalog."setval"(?, ?)');
+        DB::select('SELECT "pg_advisory_lock"(1)');
+        DB::select("SELECT pg_notify('ch', 'p')");
+        DB::table('invoices')->whereRaw("nextval('s') > 0");
+        DB::table('invoices')->whereRaw('id = 1;');
+        DB::table('invoices')->whereRaw('U&"\006eextval"(?) > 0');
+        DB::select('SELECT "nextval", lo_get(1) FROM invoices');
+        DB::table('invoices')->whereRaw('amount > ?', [100]);
+        DB::raw('COUNT(*)');
+    }
+    /** @param class-string<ExpressionContract>|class-string<Other> $class */
+    public function union(string $class): void {
+        new $class;
+    }
+}
+PHP;
+    duneFixture(duneApp(['app/Features/Billing/Queries/Probe.php' => $source]), function (Project $project) use ($source): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Probe.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        $expected = [
+            'new SqlExpr($dynamic);' => 'architecture.rawSql',
+            "new SubExpression('1');" => 'architecture.rawSql',
+            "new OverrideExpression('1');" => 'architecture.rawSql',
+            'new CustomExpression;' => 'architecture.rawSql',
+            'new class implements ExpressionContract {' => 'architecture.rawSql',
+            'new $expression(\'1\');' => 'architecture.rawSql',
+            'new $expression($dynamic);' => 'architecture.rawSql',
+            'new $subclass(\'1\');' => 'architecture.rawSql',
+            '$connection->raw(\'1\');' => 'architecture.rawSql',
+            'DB::select($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->selectRaw($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->orderByRaw($this->factory());' => 'architecture.rawSql',
+            'DB::select("SELECT nextval(\'s\')");' => 'architecture.writeOwner',
+            'DB::select(\'SELECT pg_catalog."setval"(?, ?)\');' => 'architecture.writeOwner',
+            'DB::select(\'SELECT "pg_advisory_lock"(1)\');' => 'architecture.writeOwner',
+            'DB::select("SELECT pg_notify(\'ch\', \'p\')");' => 'architecture.writeOwner',
+            'DB::table(\'invoices\')->whereRaw("nextval(\'s\') > 0");' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw(\'id = 1;\');' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw(\'U&"\006eextval"(?) > 0\');' => 'architecture.rawSql',
+            'new $class;' => 'architecture.rawSql',
+        ];
+        $actual = [];
+        foreach ($messages as $message) {
+            if (str_starts_with($message['identifier'] ?? '', 'architecture.')) {
+                $actual[$message['line']][] = $message['identifier'];
+            }
+        }
+        $lines = explode("\n", $source);
+        foreach ($lines as $index => $line) {
+            $expectedIdentifier = $expected[trim($line)] ?? null;
+            expect($actual[$index + 1] ?? [])->toBe($expectedIdentifier === null ? [] : [$expectedIdentifier]);
+        }
+    });
+});
+
+it('rejects conditional builder scope, override and macro collisions by diagnostic identifier', function (bool $macro): void {
+    $source = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+class CustomBuilder extends Builder {
+    public function where($column, $operator = null, $value = null, $boolean = 'and') { return $this; }
+}
+final class Probe {
+    public function run(bool $flag, CustomBuilder $custom): void {
+        Invoice::query()->when($flag, fn ($q) => $q->where('id', 1));
+        Invoice::query()->when($flag, fn ($q) => $q->whereIn('id', [1]));
+        Invoice::query()->when($flag, fn ($q) => $q->whereNull('id'));
+        Invoice::query()->when($flag, fn ($q) => $q->orderByDesc('id'));
+        Invoice::query()->when($flag, fn ($q) => $q->whereActive());
+        Invoice::query()->when($flag, fn ($q) => $q->whereMagic());
+        $custom->when($flag, fn ($q) => $q->where('id', 1));
+        DB::table('invoices')->when($flag, fn ($q) => $q->whereIn('id', [1]))->update(['id' => 2]);
+    }
+}
+PHP;
+    $model = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function scopeWhereActive(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder { return $query; } public function scopeWhereNull(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder { return $query; } }';
+    $fixture = [
+        'app/Features/Billing/Queries/Probe.php' => $source,
+        'app/Features/Billing/Models/Invoice.php' => $model,
+    ];
+    if ($macro) {
+        $fixture['app/Features/Billing/Queries/RegisterMacro.php'] = '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; \Illuminate\Database\Eloquent\Builder::macro("whereIn", static fn () => null);';
+    }
+    duneFixture(duneApp($fixture), function (Project $project) use ($source, $macro): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Probe.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', 'app/Features/Billing/Models', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        $actual = [];
+        foreach ($messages as $message) {
+            if (($message['identifier'] ?? null) === 'architecture.writeOwner') {
+                $actual[$message['line']] = true;
+            }
+        }
+        foreach (explode("\n", $source) as $index => $line) {
+            $expected = str_contains($line, '->whereNull(') || str_contains($line, '->whereActive(')
+                || str_contains($line, '->whereMagic(') || str_contains($line, '$custom->when(')
+                || ($macro && str_contains($line, 'Invoice::query()->when($flag, fn ($q) => $q->whereIn('))
+                || str_contains($line, "DB::table('invoices')->when(");
+            expect(isset($actual[$index + 1]))->toBe($expected);
+        }
+    });
+})->with([false, true]);
