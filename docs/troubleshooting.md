@@ -14,6 +14,7 @@
 | Receipt failure | Verify all exits, artifacts, revision, shard set |
 | Cache parity failure | Check stale caches, registration and route groups |
 | Production Dune dependency | Remove runtime imports and stale caches |
-| Boost resources absent | Verify package selection, skill and agent paths |
+| Dune agent resources missing or stale | Run dune sync --dry-run, then dune sync; verify with dune doctor |
+| Boost context absent | Verify Boost package selection, skill and default agent paths; run Boost update, then dune sync |
 
 Reduce potential framework false positives to a minimal positive/negative fixture, exact revision and rule ID. No blanket waivers.

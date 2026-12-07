@@ -91,10 +91,21 @@ it('removes deselected agent resources without leaving obsolete guidelines or de
             '.cursor/skills/dune-development/SKILL.md' => 'delete',
         ])->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', '.claude/skills/dune-development/SKILL.md');
         $installer->install();
-        expect(is_file($project->root.'/.claude/skills/dune-development/SKILL.md'))->toBeFalse()
-            ->and(is_file($project->root.'/.cursor/skills/dune-development/SKILL.md'))->toBeFalse()
+        expect(is_dir($project->root.'/.claude/skills/dune-development'))->toBeFalse()
+            ->and(is_dir($project->root.'/.cursor/skills/dune-development'))->toBeFalse()
             ->and(file_get_contents($project->root.'/CLAUDE.md'))->toContain('Consumer Claude policy')->not->toContain('dune:guidelines')
             ->and(file_get_contents($project->root.'/.cursor/skills/custom/SKILL.md'))->toBe('Custom Cursor skill')
             ->and($installer->drift())->toBe([]);
+    });
+});
+
+it('refuses unowned files in a reserved Dune skill directory', function (): void {
+    duneFixture(duneApp([
+        '.agents/skills/dune-development/notes.md' => 'Consumer data',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory')
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/notes.md'))->toBe('Consumer data')
+            ->and(is_file($project->root.'/AGENTS.md'))->toBeFalse();
     });
 });

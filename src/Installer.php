@@ -253,8 +253,14 @@ YAML;
         foreach ($this->plannedFiles() as $path => $content) {
             $file = $this->project->root.'/'.$path;
             if ($content === null) {
-                if (is_file($file) && ! unlink($file)) {
+                if (! is_file($file)) {
+                    continue;
+                }
+                if (! unlink($file)) {
                     throw new RuntimeException('Cannot remove stale managed file: '.$path);
+                }
+                if (str_ends_with($path, '/dune-development/SKILL.md') && ! rmdir(dirname($file))) {
+                    throw new RuntimeException('Cannot remove stale managed skill directory: '.dirname($path));
                 }
             } elseif (! is_file($file) || file_get_contents($file) !== $content) {
                 $this->write($path, $content);
