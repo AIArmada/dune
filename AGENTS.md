@@ -2,10 +2,10 @@
 
 # Dune
 
-After requiring `aiarmada/dune`, run `bin/dune install --dry-run && bin/dune install`, then load `dune-development` (sync after optional Boost).
+After requiring `aiarmada/dune` in root `require-dev`, read the bundled `resources/boost/skills/dune-development/references/bootstrap-and-conversion.md` before runtime changes. Composer require alone does not publish agent context. Classify and normalize the repository; snapshot existing Laravel routes before conversion; run `bin/dune install --dry-run && bin/dune install`; load the published `dune-development` skill and all references. Native publishing does not require Boost (sync and doctor after optional Boost).
 
 Inspect: `bin/dune rules`, `bin/dune inventory`, `bin/dune doctor`.
-Invariants: dev-only (no `AIArmada\Dune\*` runtime imports); never edit `.dune/*` (use `dune sync`); never suppress checks.
-Run `composer test` before finishing.
+Invariants: dev-only (no `AIArmada\Dune\*` runtime imports); never edit `.dune/*` (use `dune sync`); never suppress checks or retain superseded code.
+Complete the canonical protocol: scaffold, wire, migrate, test, format, refactor, format, sync, doctor, `composer ci`, applicable behavioral verification and clean no-dev runtime proof. `composer test` alone is not the adoption gate. Report unverified checks.
 
 <!-- dune:guidelines:end -->

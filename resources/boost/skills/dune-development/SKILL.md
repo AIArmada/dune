@@ -5,13 +5,14 @@ description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership
 
 ## 1. Post-require bootstrap (`vendor/bin/dune`)
 
-After adding `aiarmada/dune` to `require-dev`:
-1. Classify (`extra.dune.application` host; `extra.dune.ci="external"` after deleting `.github/workflows/dune.yml`):
-   - **App** (`artisan`): `scaffold:app --apply`; register `App\Platform\PlatformServiceProvider` once in `bootstrap/providers.php`.
-   - **Focused pkg**: `scaffold:focused <src> <Name> --apply`.
-   - **Modular pkg**: `scaffold:package <src> --apply`; wire `FeatureCatalog::load($root, '<RootNs>', '<src>')`, `ExtensionRegistry`, `FeatureModule` register/boot (no host globals).
-2. Tests in `autoload-dev`. Preview `scaffold:*`; upgrade via `scaffold:sync <src> [--apply]`.
-3. Run `install --dry-run && install`, `rules`, `inventory`, `doctor`.
+After adding `aiarmada/dune` to root `require-dev`, do not assume Composer published agent context. Read [the canonical bootstrap and conversion protocol](references/bootstrap-and-conversion.md) in full and execute its required sequence:
+
+1. Classify the repository (app, focused package, modular package or monorepo), normalize Composer/test/CI configuration, and capture the existing Laravel route baseline before runtime conversion.
+2. Run `vendor/bin/dune install --dry-run` then `vendor/bin/dune install`. Load the published skill and references; inspect `rules`, `inventory`, `doctor`. If Boost is installed, publish its assets then sync and run doctor.
+3. Preview and apply applicable scaffolding: `scaffold:app` (register the platform provider once), `scaffold:focused <src> <Name>`, or `scaffold:package <src>` (wire the catalog and feature modules). Add features and manifests. Follow the reference for exact wiring.
+4. Migrate existing capabilities by hard cutover, remove superseded code, fix violations, add tests and run the full completion gate. Installation alone is not adoption.
+
+On upgrades, read the updated bundled protocol, sync managed resources and applicable platform templates, then run the same completion gate.
 
 ## 2. Hard invariants
 
@@ -22,4 +23,4 @@ After adding `aiarmada/dune` to `require-dev`:
 
 ## 3. Gate & references
 
-Run `vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format && vendor/bin/dune sync && composer test` (+ `cache:check`, `verify:map`, `verify:run`). See `references/`: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
+Run `vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format && vendor/bin/dune sync && vendor/bin/dune doctor && composer ci`. Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime checks. Never stop at `composer test` alone for adoption. See `references/`: `bootstrap-and-conversion.md` (authoritative sequence and completion gate), `rules-and-remediation.md`, `verification-and-ci.md`.
