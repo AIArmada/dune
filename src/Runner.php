@@ -469,8 +469,10 @@ final readonly class Runner
         $platformAttempted = false;
         $primary = null;
         try {
-            $beforeRaw = $this->captureRawRoutes($beforeEnvironment);
+            $routeCommand = $this->routeSnapshotCommand($root);
+            $beforeRaw = $this->captureRawRoutes($beforeEnvironment, $routeCommand);
             $before = RouteSnapshot::decode($beforeRaw);
+            $routeOrigins = in_array('-d', $routeCommand, true) ? RouteSnapshot::readOrigins($originsPath, $before) : [];
             if ($platform) {
                 $catalogClass = 'App\\'.'Platform\\FeatureCatalog';
                 $autoload = is_file($root.'/vendor/autoload.php') ? $root.'/vendor/autoload.php' : $this->project->root.'/vendor/autoload.php';
@@ -503,16 +505,7 @@ final readonly class Runner
                 $routesCached = $result === 0;
             }
             if ($result === 0) {
-                $afterRaw = $this->captureRawRoutes($environment);
-                /** @var array<string, list<string>> $routeOrigins */
-                $routeOrigins = [];
-                if (is_file($originsPath) && ! is_link($originsPath)) {
-                    foreach (JsonDocument::decode($this->readEvidence($originsPath), 'route origins') as $signature => $origins) {
-                        if (is_array($origins)) {
-                            $routeOrigins[$signature] = array_values(array_filter($origins, is_string(...)));
-                        }
-                    }
-                }
+                $afterRaw = $this->captureRawRoutes($environment, $routeCommand);
                 $comparison = RouteSnapshot::compare($before, RouteSnapshot::decode($afterRaw));
                 [$featureNamespaces, $featurePaths] = $this->projectRoutePrefixes();
                 $emptyFeatureMiddleware = array_values(array_unique([
@@ -612,8 +605,9 @@ final readonly class Runner
 
     /**
      * @param  array<string, string|false>  $environment
+     * @param  list<string>  $command
      */
-    private function captureRawRoutes(array $environment): string
+    private function captureRawRoutes(array $environment, array $command): string
     {
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
         $autoload = $this->routeSnapshotAutoload($root);
@@ -621,7 +615,7 @@ final readonly class Runner
             $environment['DUNE_ROUTE_SNAPSHOT_AUTOLOAD'] = $autoload;
         }
 
-        return $this->executor->capture($this->routeSnapshotCommand($root), $root, $environment);
+        return $this->executor->capture($command, $root, $environment);
     }
 
     private function routeSnapshotAutoload(string $root): ?string

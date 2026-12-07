@@ -7,6 +7,7 @@ use AIArmada\Dune\RouteSnapshot;
 use Composer\Autoload\ClassLoader;
 use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Routing\Router;
 
 (static function (): void {
     $envAutoload = getenv('DUNE_ROUTE_SNAPSHOT_AUTOLOAD');
@@ -93,7 +94,7 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
                 }
                 if (is_string($originsFile) && $originsFile !== '' && $app->bound('router') && class_exists(RouteOriginProvider::class)) {
                     $router = $app->make('router');
-                    if (is_object($router)) {
+                    if ($router instanceof Router) {
                         RouteOriginProvider::writeOrigins($router, $originsFile);
                     }
                 }

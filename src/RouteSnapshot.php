@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use JsonException;
 use RuntimeException;
+use stdClass;
 
 final class RouteSnapshot
 {
@@ -73,7 +75,7 @@ final class RouteSnapshot
     /**
      * @param  list<string>  $featureNamespaces
      * @param  list<string>  $featurePaths
-     * @param  array<string, list<string>>  $routeOrigins
+     * @param  array<string, list<array{registration: string, handler: string}>>  $routeOrigins
      * @return list<string>
      */
     public static function emptyFeatureMiddlewareRoutes(string $raw, array $featureNamespaces, array $featurePaths, array $routeOrigins = []): array
@@ -92,22 +94,17 @@ final class RouteSnapshot
             if (! isset($data['method'], $data['uri'], $data['middleware'])) {
                 throw new RuntimeException('Invalid route snapshot row.');
             }
-            if (($data['vendor'] ?? false) === true) {
-                continue;
-            }
             $domain = is_string($data['domain'] ?? null) ? $data['domain'] : null;
             $name = is_string($data['name'] ?? null) ? self::normalizeName($data['name']) : null;
             $method = is_string($data['method']) ? $data['method'] : '';
             $uri = is_string($data['uri']) ? $data['uri'] : '';
             $action = is_string($data['action'] ?? null) ? ltrim($data['action'], '\\') : '';
             $path = is_string($data['path'] ?? null) ? str_replace('\\', '/', $data['path']) : '';
-            $signature = json_encode([$domain, $method, $uri, $name], JSON_THROW_ON_ERROR);
+            $signature = self::provenanceSignature($domain, $method, $uri, $name);
             $matchedOrigins = $routeOrigins[$signature] ?? [];
-            $isFrameworkShortcut = in_array($action, ['Illuminate\\Routing\\RedirectController', 'Illuminate\\Routing\\ViewController'], true);
             $hasProjectOrigin = array_any(
                 $matchedOrigins,
-                static fn (string $origin): bool => ($origin === RouteOriginProvider::ROUTE_SERVICE_PROVIDER_ORIGIN && $isFrameworkShortcut)
-                    || $isProjectPath(str_replace('\\', '/', $origin)),
+                static fn (array $origin): bool => $isProjectPath($origin['registration']) || $isProjectPath($origin['handler']),
             );
             $isFeature = ($action !== '' && array_any($featureNamespaces, static fn (string $prefix): bool => str_starts_with($action, $prefix)))
                 || $isProjectPath($path)
@@ -127,6 +124,68 @@ final class RouteSnapshot
         }
 
         return array_values(array_unique($empty));
+    }
+
+    public static function provenanceSignature(?string $domain, string $method, string $uri, ?string $name): string
+    {
+        return json_encode([$domain, $method, $uri, self::normalizeName($name)], JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $before
+     * @return array<string, list<array{registration: string, handler: string}>>
+     */
+    public static function readOrigins(string $path, array $before): array
+    {
+        if (is_link($path) || ! is_file($path) || ! is_readable($path)) {
+            throw new RuntimeException('Missing, unreadable or symlinked route origin evidence: '.$path);
+        }
+        $raw = file_get_contents($path);
+        if ($raw === false || $raw === '') {
+            throw new RuntimeException('Cannot read route origin evidence: '.$path);
+        }
+
+        try {
+            $document = JsonDocument::decodeObject($raw, $path);
+        } catch (JsonException $error) {
+            throw new RuntimeException('Invalid route origin evidence: '.$path, 0, $error);
+        }
+        if (count(get_object_vars($document)) !== 2 || ($document->schema ?? null) !== 1 || ! ($document->routes ?? null) instanceof stdClass) {
+            throw new RuntimeException('Invalid route origin evidence schema.');
+        }
+        $expected = [];
+        foreach ($before as $row) {
+            $domain = $row['domain'] ?? null;
+            $method = $row['method'] ?? null;
+            $uri = $row['uri'] ?? null;
+            $name = $row['name'] ?? null;
+            if (($domain !== null && ! is_string($domain)) || ! is_string($method) || ! is_string($uri) || ($name !== null && ! is_string($name))) {
+                throw new RuntimeException('Invalid route signature.');
+            }
+            $signature = self::provenanceSignature($domain, $method, $uri, $name);
+            $expected[$signature] = ($expected[$signature] ?? 0) + 1;
+        }
+
+        $origins = [];
+        foreach (get_object_vars($document->routes) as $signature => $entries) {
+            if (! isset($expected[$signature]) || ! is_array($entries) || ! array_is_list($entries) || count($entries) !== $expected[$signature]) {
+                throw new RuntimeException('Route origin evidence does not match route inventory: '.$signature);
+            }
+            foreach ($entries as $entry) {
+                if (! $entry instanceof stdClass || count(get_object_vars($entry)) !== 2
+                    || ! is_string($entry->registration ?? null) || trim($entry->registration) === ''
+                    || ! is_string($entry->handler ?? null)
+                    || str_contains($entry->registration, "\0") || str_contains($entry->handler, "\0")) {
+                    throw new RuntimeException('Invalid or unresolved route origin evidence: '.$signature);
+                }
+                $origins[$signature][] = ['registration' => $entry->registration, 'handler' => $entry->handler];
+            }
+        }
+        if (count($origins) !== count($expected)) {
+            throw new RuntimeException('Route origin evidence is incomplete.');
+        }
+
+        return $origins;
     }
 
     public static function normalizeName(?string $name): ?string
