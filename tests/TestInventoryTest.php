@@ -396,3 +396,57 @@ it('reconciles native PHPUnit classes inside P namespaces and nested discovery c
             ->and(new Runner($inner, $executor)->run(['tests:reconcile', $nestedDiscovery, $nestedShard]))->toBe(0);
     });
 });
+
+it('reconciles a generated Pest test class even when a native PHPUnit class shares its trimmed name', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $child = $base->root.'/child';
+        mkdir($child.'/app', 0775, true);
+        mkdir($child.'/tests/Native', 0775, true);
+        file_put_contents($child.'/composer.json', '{"name":"example/child","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+        file_put_contents($child.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+        file_put_contents($child.'/tests/FooTest.php', "<?php declare(strict_types=1);\nit('works', fn () => expect(true)->toBeTrue());\n");
+        file_put_contents($child.'/tests/Native/FooTest.php', "<?php declare(strict_types=1);\nnamespace Child\\tests;\nuse PHPUnit\\Framework\\TestCase;\nfinal class FooTest extends TestCase { public function testNative(): void { self::assertTrue(true); } }\n");
+        symlink($vendorTarget, $child.'/vendor');
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+
+        expect(new Runner($child, $executor)->run(['tests']))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:shard', $discoveryDir, '1/1', $shard1Dir]))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir]))->toBe(0);
+
+        $inventory = new TestInventory(new Project($child));
+        $discovery = '<testSuite><tests>'
+            .'<testClass name="P\Child\tests\FooTest" file="'.$child.'/tests/FooTest.php">'
+            .'<testMethod id="P\Child\tests\FooTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'<testClass name="Child\tests\FooTest" file="'.$child.'/tests/Native/FooTest.php">'
+            .'<testMethod id="Child\tests\FooTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'</tests></testSuite>';
+        $identities = [
+            'P\Child\tests\FooTest::testNative' => 'Child\tests\FooTest::testNative',
+            'Child\tests\FooTest::testNative' => 'Child\tests\FooTest::testNative',
+        ];
+        $pestFiles = ['P\Child\tests\FooTest' => $child.'/tests/FooTest.php'];
+        $sharedPestRoot = $base->root;
+        $junit = '<testsuites><testsuite>'
+            .'<testcase class="Child\tests\FooTest" name="testNative" file="'.$child.'/tests/FooTest.php::testNative"/>'
+            .'<testcase class="Child\tests\FooTest" name="testNative" file="Foo (Child\tests\Foo)::testNative"/>'
+            .'</testsuite></testsuites>';
+
+        expect($inventory->distributedExecutionErrors(
+            $discovery,
+            [$junit],
+            $identities,
+            $child,
+            [$child],
+            $sharedPestRoot,
+            [$sharedPestRoot],
+            $pestFiles,
+        ))->toBe([]);
+    });
+});

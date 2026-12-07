@@ -329,18 +329,24 @@ final readonly class Project
         }
         foreach ($entries as $entry) {
             $path = $entry['path'];
+            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache(?:/|$)~', $this->auxiliaryPath($path)) === 1) {
+                throw new RuntimeException('Excluded directory in production autoload '.$entry['kind'].': '.$path);
+            }
             $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
             if (! $covered || $this->hasSymlink($path) || str_ends_with($path, '.blade.php') || ($entry['kind'] === 'files' && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php'))) || ($entry['kind'] === 'classmap' && ! is_dir($this->root.'/'.$path) && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php')))) {
                 throw new RuntimeException('Production autoload '.$entry['kind'].' entry must be inside a scanned PSR-4 source root: '.$path);
             }
             if ($entry['kind'] === 'classmap' && is_dir($this->root.'/'.$path)) {
-                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS)) as $item) {
+                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $item) {
                     if (! $item instanceof SplFileInfo) {
                         continue;
                     }
                     $itemPath = substr(str_replace('\\', '/', $item->getPathname()), strlen($this->root) + 1);
                     if ($item->isLink()) {
                         throw new RuntimeException('Symlinked entry in production autoload classmap: '.$itemPath);
+                    }
+                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $this->auxiliaryPath($itemPath)) === 1)) {
+                        throw new RuntimeException('Excluded directory in production autoload classmap: '.$itemPath);
                     }
                     if ($item->isFile() && (in_array(strtolower($item->getExtension()), ['inc', 'hh'], true) || str_ends_with(strtolower($item->getFilename()), '.blade.php'))) {
                         throw new RuntimeException('Unsupported Composer classmap file extension outside Dune gates: '.$itemPath);
@@ -434,7 +440,7 @@ final readonly class Project
         $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($application): bool {
             $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
             $local = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
-            if (in_array($file->getFilename(), ['vendor', 'node_modules'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $local) === 1) {
+            if (preg_match('~^(?:packages/[^/]+/)?(?:vendor|node_modules|bootstrap/cache)$~D', $local) === 1) {
                 return false;
             }
             if ($file->isLink()) {

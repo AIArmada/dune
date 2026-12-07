@@ -8,6 +8,8 @@ use AIArmada\Dune\RouteOriginProvider;
 use AIArmada\Dune\RouteSnapshot;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
+use Illuminate\Container\Container;
+use Illuminate\Support\ServiceProvider;
 use Symfony\Component\Process\Process;
 
 it('fails cache verification when route identity changes and cleans temporary caches', function (): void {
@@ -411,5 +413,197 @@ it('detects empty middleware in routes files, sibling monorepo packages, and pro
             }
         };
         expect(new Runner($project->root, $executor)->run(['cache:check']))->toBe(1);
+    });
+});
+
+it('defers autoload.files until artisan runs and attributes app booted callbacks while sparing vendor closures', function (): void {
+    duneFixture(duneApp([
+        'bootstrap/app.php' => '<?php declare(strict_types=1); return new stdClass;',
+        'app/Platform/FeatureCatalog.php' => '<?php declare(strict_types=1); namespace App\\Platform; final class FeatureCatalog {}',
+        'app/Providers/BootedProbeServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Providers; use Closure; use Illuminate\\Support\\ServiceProvider; final class BootedProbeServiceProvider extends ServiceProvider { public function __construct(mixed $app, private readonly Closure $makeRoute) { parent::__construct($app); } public function boot(): void { $app = $this->app; $make = $this->makeRoute; if (method_exists($app, "booted")) { $app->booted(static function (object $app) use ($make): void { $router = $app->make("router"); $router->add($make(["ANY"], "redirect", null, "redirect", "Illuminate\\\\Routing\\\\RedirectController")); }); } } }',
+        'vendor/probe/routes.php' => '<?php return static fn (): string => "ok";',
+        'artisan' => <<<'PHP'
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+define('LARAVEL_START', microtime(true));
+require __DIR__.'/vendor/autoload.php';
+$command = $_SERVER['argv'][1] ?? '';
+if ($command === 'route:list') {
+    echo "[]\n";
+    exit(0);
+}
+if ($command === 'platform:cache') {
+    file_put_contents(getenv('APP_PLATFORM_CACHE'), "<?php return [];\n");
+    exit(0);
+}
+if ($command === 'config:cache') {
+    file_put_contents(getenv('APP_CONFIG_CACHE'), "<?php return [];\n");
+    exit(0);
+}
+exit(1);
+PHP,
+    ]), function (Project $project): void {
+        mkdir($project->root.'/vendor/composer', 0775, true);
+        file_put_contents(
+            $project->root.'/vendor/composer/ClassLoader.php',
+            file_get_contents(dirname(__DIR__).'/vendor/composer/ClassLoader.php'),
+        );
+        file_put_contents(
+            $project->root.'/vendor/composer/autoload_psr4.php',
+            '<?php return ["AIArmada\\\\Dune\\\\" => ['.var_export(dirname(__DIR__).'/src', true).'], "App\\\\" => ['.var_export($project->root.'/app', true).']];',
+        );
+        file_put_contents($project->root.'/vendor/composer/autoload_namespaces.php', '<?php return [];');
+        file_put_contents($project->root.'/vendor/composer/autoload_classmap.php', '<?php return [];');
+        file_put_contents(
+            $project->root.'/vendor/autoload.php',
+            "<?php\nif (! defined('LARAVEL_START')) { throw new RuntimeException('LARAVEL_START must be defined before autoload.files'); }\nrequire ".var_export(dirname(__DIR__).'/vendor/autoload.php', true).";\n",
+        );
+
+        $snapshotProcess = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'routes:snapshot'], $project->root);
+        $snapshotProcess->mustRun();
+        expect($snapshotProcess->getExitCode())->toBe(0);
+
+        $vendorClosure = require $project->root.'/vendor/probe/routes.php';
+        $router = new class
+        {
+            /** @var list<object> */
+            public array $routes = [];
+
+            public function add(object $route): void
+            {
+                $this->routes[] = $route;
+            }
+
+            /** @return list<object> */
+            public function getRoutes(): array
+            {
+                return $this->routes;
+            }
+        };
+
+        $makeRoute = static fn (array $methods, string $uri, ?string $domain, ?string $name, mixed $uses): object => new readonly class($methods, $uri, $domain, $name, $uses)
+        {
+            /** @param list<string> $methods */
+            public function __construct(
+                private array $methods,
+                private string $uri,
+                private ?string $domain,
+                private ?string $name,
+                private mixed $uses,
+            ) {}
+
+            /** @return list<string> */
+            public function methods(): array
+            {
+                return $this->methods;
+            }
+
+            public function uri(): string
+            {
+                return $this->uri;
+            }
+
+            public function domain(): ?string
+            {
+                return $this->domain;
+            }
+
+            public function getName(): ?string
+            {
+                return $this->name;
+            }
+
+            public function getAction(string $key): mixed
+            {
+                return $key === 'uses' ? $this->uses : null;
+            }
+        };
+
+        $app = new class extends Container
+        {
+            /** @var list<callable> */
+            protected array $bootingCallbacks = [];
+
+            /** @var list<callable> */
+            protected array $bootedCallbacks = [];
+
+            /** @var list<ServiceProvider> */
+            public array $registeredProviders = [];
+
+            /** @return list<ServiceProvider> */
+            public function getProviders(ServiceProvider|string $provider): array
+            {
+                return $this->registeredProviders;
+            }
+
+            public function booting(callable $callback): void
+            {
+                $this->bootingCallbacks[] = $callback;
+            }
+
+            public function booted(callable $callback): void
+            {
+                $this->bootedCallbacks[] = $callback;
+            }
+
+            public function runBoot(): void
+            {
+                foreach ($this->bootingCallbacks as $callback) {
+                    $callback($this);
+                }
+                foreach ($this->registeredProviders as $provider) {
+                    $provider->callBootingCallbacks();
+                    if (method_exists($provider, 'boot')) {
+                        $provider->boot();
+                    }
+                    $provider->callBootedCallbacks();
+                }
+                $index = 0;
+                while ($index < count($this->bootedCallbacks)) {
+                    $this->bootedCallbacks[$index]($this);
+                    $index++;
+                }
+            }
+        };
+
+        $app->instance('router', $router);
+
+        require_once $project->root.'/app/Providers/BootedProbeServiceProvider.php';
+        $appProviderClass = 'App\\Providers\\BootedProbeServiceProvider';
+        /** @var ServiceProvider $appProvider */
+        $appProvider = new $appProviderClass($app, $makeRoute);
+        $vendorProvider = new class($app, $router, $vendorClosure, $makeRoute) extends ServiceProvider
+        {
+            public function __construct(Container $app, private readonly object $router, private readonly Closure $vendorClosure, private readonly Closure $makeRoute)
+            {
+                parent::__construct($app);
+            }
+
+            public function boot(): void
+            {
+                $this->router->add(($this->makeRoute)(['GET', 'HEAD'], 'vendor-probe', null, 'vendor.probe', $this->vendorClosure));
+            }
+        };
+        $originProvider = new RouteOriginProvider($app);
+        $app->registeredProviders = [$appProvider, $vendorProvider, $originProvider];
+        $originProvider->register();
+        $app->runBoot();
+
+        $originsFile = $project->root.'/origins.json';
+        RouteOriginProvider::writeOrigins($router, $originsFile);
+        $origins = json_decode((string) file_get_contents($originsFile), true, 512, JSON_THROW_ON_ERROR);
+        $raw = json_encode([
+            ['domain' => null, 'method' => 'ANY', 'uri' => 'redirect', 'name' => 'redirect', 'action' => 'Illuminate\\Routing\\RedirectController', 'path' => null, 'middleware' => []],
+            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'vendor-probe', 'name' => 'vendor.probe', 'action' => 'Closure', 'path' => 'vendor/probe/routes.php:2', 'middleware' => []],
+            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'up', 'name' => 'generated::AbCdEfGhIjKlMnOp', 'action' => 'Illuminate\\Foundation\\Http\\Controllers\\HealthCheck', 'path' => null, 'middleware' => []],
+        ], JSON_THROW_ON_ERROR);
+
+        expect($origins[json_encode([null, 'ANY', 'redirect', 'redirect'], JSON_THROW_ON_ERROR)] ?? [])
+            ->toBe([$project->root.'/app/Providers/BootedProbeServiceProvider.php'])
+            ->and($origins[json_encode([null, 'GET|HEAD', 'vendor-probe', 'vendor.probe'], JSON_THROW_ON_ERROR)] ?? [])
+            ->toBe([$project->root.'/vendor/probe/routes.php'])
+            ->and(RouteSnapshot::emptyFeatureMiddlewareRoutes($raw, ['App\\'], ['app/', $project->root.'/app/'], $origins))
+            ->toBe(['ANY redirect']);
     });
 });

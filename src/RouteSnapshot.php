@@ -96,7 +96,7 @@ final class RouteSnapshot
                 continue;
             }
             $domain = is_string($data['domain'] ?? null) ? $data['domain'] : null;
-            $name = is_string($data['name'] ?? null) ? $data['name'] : null;
+            $name = is_string($data['name'] ?? null) ? self::normalizeName($data['name']) : null;
             $method = is_string($data['method']) ? $data['method'] : '';
             $uri = is_string($data['uri']) ? $data['uri'] : '';
             $action = is_string($data['action'] ?? null) ? ltrim($data['action'], '\\') : '';
@@ -129,6 +129,15 @@ final class RouteSnapshot
         return array_values(array_unique($empty));
     }
 
+    public static function normalizeName(?string $name): ?string
+    {
+        if ($name !== null && preg_match('/^generated::[A-Za-z0-9]{16}$/D', $name) === 1) {
+            return null;
+        }
+
+        return $name;
+    }
+
     /**
      * @param  list<array<string, mixed>>  $rows
      * @return array<string, int>
@@ -148,7 +157,7 @@ final class RouteSnapshot
             if (! is_string($method) || ! is_string($uri) || ($domain !== null && ! is_string($domain)) || ($name !== null && ! is_string($name)) || ! is_array($middleware) || ! array_is_list($middleware) || array_any($middleware, static fn (mixed $item): bool => ! is_string($item))) {
                 throw new RuntimeException('Invalid route signature.');
             }
-            $signature = json_encode([$domain, $method, $uri, $name, $middleware], JSON_THROW_ON_ERROR);
+            $signature = json_encode([$domain, $method, $uri, self::normalizeName($name), $middleware], JSON_THROW_ON_ERROR);
             $counts[$signature] = ($counts[$signature] ?? 0) + 1;
         }
         ksort($counts);

@@ -281,6 +281,18 @@ final class SqlSafety
 
                 continue;
             }
+            if ($char === ':' && ($sql[$index + 1] ?? '') === ':') {
+                $tokens[] = ['type' => 'OTHER', 'value' => '::'];
+                $index += 2;
+
+                continue;
+            }
+            if ($char === ':' && preg_match('/^:[A-Za-z_][A-Za-z0-9_]*/', substr($sql, $index), $paramMatch) === 1) {
+                $tokens[] = ['type' => 'PARAM', 'value' => ''];
+                $index += strlen($paramMatch[0]);
+
+                continue;
+            }
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*/', substr($sql, $index), $wordMatch) === 1) {
                 $tokens[] = ['type' => 'WORD', 'value' => strtoupper($wordMatch[0])];
                 $index += strlen($wordMatch[0]);

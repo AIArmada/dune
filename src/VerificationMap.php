@@ -198,7 +198,7 @@ final class VerificationMap
 
     private static function hasNonWhitespace(string $text): bool
     {
-        return (preg_replace('/[\p{Z}\p{C}\s\x{034F}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]+/u', '', $text) ?? '') !== '';
+        return (preg_replace('/[\p{Z}\p{C}\p{M}\s\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180E}\x{2800}\x{3164}\x{FFA0}]+/u', '', $text) ?? '') !== '';
     }
 
     private static function nodeHasVisibleText(Node $node): bool

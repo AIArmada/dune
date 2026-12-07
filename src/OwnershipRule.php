@@ -198,9 +198,14 @@ final class OwnershipRule implements Rule
             return [];
         }
         $inRuntime = $this->isInRuntime($relative, $auxiliary);
+        $inModel = $inRuntime && $scope->isInClass() && $this->isA(new ObjectType($scope->getClassReflection()->getName()), [Model::class]);
 
-        if ($inRuntime && $node instanceof Node\Expr\CallLike && $this->callPassesQueryBuilderFromByRef($node, $scope)) {
+        if ($inRuntime && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, false)) {
             return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inModel && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, true)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
         }
 
         if ($node instanceof Node\Expr\New_) {
@@ -211,8 +216,12 @@ final class OwnershipRule implements Rule
             return $this->checkDynamicFunctionCallable($node, $scope, $inRuntime);
         }
 
-        if ($inRuntime && $this->mutatesOrAliasesQueryBuilderFrom($node, $scope)) {
+        if ($inRuntime && $this->mutatesOrAliasesScopedProperty($node, $scope, false)) {
             return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inModel && $this->mutatesOrAliasesScopedProperty($node, $scope, true)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
         }
 
         if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
@@ -1371,73 +1380,73 @@ final class OwnershipRule implements Rule
         return array_any($expr->items, fn ($item) => $item !== null && ($item->byRef || $this->lvalueHasByRefBinding($item->value)));
     }
 
-    private function mutatesOrAliasesQueryBuilderFrom(Node $node, Scope $scope): bool
+    private function mutatesOrAliasesScopedProperty(Node $node, Scope $scope, bool $modelTarget): bool
     {
         if ($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef) {
-            return $this->containsQueryBuilderFromFetch($node->var, $scope)
-                || ($node instanceof Node\Expr\AssignRef && $this->isQueryBuilderFromFetch($node->expr, $scope))
-                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isQueryBuilderFromFetch($node->expr, $scope));
+            return $this->containsScopedPropertyFetch($node->var, $scope, $modelTarget)
+                || ($node instanceof Node\Expr\AssignRef && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget))
+                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget));
         }
         if ($node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec) {
-            return $this->isQueryBuilderFromFetch($node->var, $scope);
+            return $this->isScopedPropertyFetch($node->var, $scope, $modelTarget);
         }
         if ($node instanceof Node\Expr\Array_ || $node instanceof Node\Expr\List_) {
-            return array_any($node->items, fn (?Node\ArrayItem $item): bool => $item !== null && $item->byRef && $this->isQueryBuilderFromFetch($item->value, $scope));
+            return array_any($node->items, fn (?Node\ArrayItem $item): bool => $item !== null && $item->byRef && $this->isScopedPropertyFetch($item->value, $scope, $modelTarget));
         }
         if ($node instanceof Node\Stmt\Foreach_) {
-            return ($node->keyVar !== null && $this->containsQueryBuilderFromFetch($node->keyVar, $scope))
-                || $this->containsQueryBuilderFromFetch($node->valueVar, $scope)
-                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isQueryBuilderFromFetch($node->expr, $scope));
+            return ($node->keyVar !== null && $this->containsScopedPropertyFetch($node->keyVar, $scope, $modelTarget))
+                || $this->containsScopedPropertyFetch($node->valueVar, $scope, $modelTarget)
+                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget));
         }
         if ($node instanceof Node\Stmt\Unset_) {
-            return array_any($node->vars, fn (Node\Expr $var): bool => $this->isQueryBuilderFromFetch($var, $scope));
+            return array_any($node->vars, fn (Node\Expr $var): bool => $this->isScopedPropertyFetch($var, $scope, $modelTarget));
         }
         if ($node instanceof Node\Stmt\Return_) {
             return ! $scope->isInAnonymousFunction()
                 && $scope->getFunction() !== null
                 && ! $scope->getFunction()->returnsByReference()->no()
                 && $node->expr !== null
-                && $this->isQueryBuilderFromFetch($node->expr, $scope);
+                && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget);
         }
         if ($node instanceof Node\Expr\Yield_) {
             return ! $scope->isInAnonymousFunction()
                 && $scope->getFunction() !== null
                 && ! $scope->getFunction()->returnsByReference()->no()
                 && $node->value !== null
-                && $this->isQueryBuilderFromFetch($node->value, $scope);
+                && $this->isScopedPropertyFetch($node->value, $scope, $modelTarget);
         }
         if ($node instanceof Node\Expr\ArrowFunction) {
-            return $node->byRef && $this->isPotentialQueryBuilderFromFetchInByRefClosure($node->expr, $node, $scope);
+            return $node->byRef && $this->isPotentialScopedPropertyFetchInByRefClosure($node->expr, $node, $scope, $modelTarget);
         }
         if ($node instanceof Node\Expr\Closure) {
-            return $node->byRef && $this->closureReturnsOrYieldsQueryBuilderFrom($node->getStmts(), $node, $scope);
+            return $node->byRef && $this->closureReturnsOrYieldsScopedProperty($node->getStmts(), $node, $scope, $modelTarget);
         }
 
         return false;
     }
 
-    private function closureReturnsOrYieldsQueryBuilderFrom(mixed $node, Node\Expr\Closure $closure, Scope $scope): bool
+    private function closureReturnsOrYieldsScopedProperty(mixed $node, Node\Expr\Closure $closure, Scope $scope, bool $modelTarget): bool
     {
         if ($node === null || is_scalar($node)) {
             return false;
         }
         if (is_array($node)) {
-            return array_any($node, fn (mixed $item): bool => $this->closureReturnsOrYieldsQueryBuilderFrom($item, $closure, $scope));
+            return array_any($node, fn (mixed $item): bool => $this->closureReturnsOrYieldsScopedProperty($item, $closure, $scope, $modelTarget));
         }
         if (! $node instanceof Node || $node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike) {
             return false;
         }
-        if ($node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isPotentialQueryBuilderFromFetchInByRefClosure($node->expr, $closure, $scope)) {
+        if ($node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isPotentialScopedPropertyFetchInByRefClosure($node->expr, $closure, $scope, $modelTarget)) {
             return true;
         }
-        if ($node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isPotentialQueryBuilderFromFetchInByRefClosure($node->value, $closure, $scope)) {
+        if ($node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isPotentialScopedPropertyFetchInByRefClosure($node->value, $closure, $scope, $modelTarget)) {
             return true;
         }
 
-        return array_any($node->getSubNodeNames(), fn (string $name): bool => $this->closureReturnsOrYieldsQueryBuilderFrom($node->{$name}, $closure, $scope));
+        return array_any($node->getSubNodeNames(), fn (string $name): bool => $this->closureReturnsOrYieldsScopedProperty($node->{$name}, $closure, $scope, $modelTarget));
     }
 
-    private function isPotentialQueryBuilderFromFetchInByRefClosure(Node\Expr $expr, Node\Expr\Closure|Node\Expr\ArrowFunction $closure, Scope $scope): bool
+    private function isPotentialScopedPropertyFetchInByRefClosure(Node\Expr $expr, Node\Expr\Closure|Node\Expr\ArrowFunction $closure, Scope $scope, bool $modelTarget): bool
     {
         while ($expr instanceof Node\Expr\ArrayDimFetch) {
             $expr = $expr->var;
@@ -1445,20 +1454,18 @@ final class OwnershipRule implements Rule
         if (! $expr instanceof Node\Expr\PropertyFetch) {
             return false;
         }
-        if ($expr->name instanceof Node\Identifier) {
-            if (strtolower($expr->name->toString()) !== 'from') {
-                return false;
-            }
-        } elseif ($expr->name instanceof Node\Scalar\String_) {
-            if (strtolower($expr->name->value) !== 'from') {
-                return false;
-            }
+        if ($expr->name instanceof Node\Identifier && ! $this->matchesScopedPropertyName($expr->name->toString(), $modelTarget)) {
+            return false;
         }
+        if ($expr->name instanceof Node\Scalar\String_ && ! $this->matchesScopedPropertyName($expr->name->value, $modelTarget)) {
+            return false;
+        }
+        $targetClass = $modelTarget ? Model::class : QueryBuilder::class;
         if ($expr->var instanceof Node\Expr\Variable && is_string($expr->var->name)) {
             $varName = $expr->var->name;
             foreach ($closure->params as $param) {
                 if ($param->var instanceof Node\Expr\Variable && $param->var->name === $varName) {
-                    return $this->closureParamTypeMayBeQueryBuilder($param->type, $scope);
+                    return $this->closureParamTypeMayBeTarget($param->type, $scope, $targetClass);
                 }
             }
             if ($closure instanceof Node\Expr\Closure) {
@@ -1470,7 +1477,7 @@ final class OwnershipRule implements Rule
         }
         if ($scope->hasExpressionType($expr->var)->yes()) {
             $varType = $scope->getType($expr->var);
-            if ($this->isA($varType, [QueryBuilder::class])) {
+            if ($this->isA($varType, [$targetClass])) {
                 return true;
             }
             if ($varType->getObjectClassNames() !== [] || $varType->isScalar()->yes()) {
@@ -1481,7 +1488,7 @@ final class OwnershipRule implements Rule
         return true;
     }
 
-    private function closureParamTypeMayBeQueryBuilder(?Node $type, Scope $scope): bool
+    private function closureParamTypeMayBeTarget(?Node $type, Scope $scope, string $targetClass): bool
     {
         if ($type === null) {
             return true;
@@ -1490,13 +1497,13 @@ final class OwnershipRule implements Rule
             return in_array(strtolower($type->toString()), ['object', 'mixed'], true);
         }
         if ($type instanceof Node\NullableType) {
-            return $this->closureParamTypeMayBeQueryBuilder($type->type, $scope);
+            return $this->closureParamTypeMayBeTarget($type->type, $scope, $targetClass);
         }
         if ($type instanceof Node\UnionType) {
-            return array_any($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeQueryBuilder($item, $scope));
+            return array_any($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeTarget($item, $scope, $targetClass));
         }
         if ($type instanceof Node\IntersectionType) {
-            return array_all($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeQueryBuilder($item, $scope));
+            return array_all($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeTarget($item, $scope, $targetClass));
         }
         if ($type instanceof Node\Name) {
             $resolved = $scope->resolveName($type);
@@ -1504,21 +1511,21 @@ final class OwnershipRule implements Rule
                 return true;
             }
 
-            return new ObjectType(QueryBuilder::class)->isSuperTypeOf(new ObjectType($resolved))->yes()
-                || new ObjectType($resolved)->isSuperTypeOf(new ObjectType(QueryBuilder::class))->yes();
+            return new ObjectType($targetClass)->isSuperTypeOf(new ObjectType($resolved))->yes()
+                || new ObjectType($resolved)->isSuperTypeOf(new ObjectType($targetClass))->yes();
         }
 
         return true;
     }
 
-    private function callPassesQueryBuilderFromByRef(Node\Expr\CallLike $call, Scope $scope): bool
+    private function callPassesScopedPropertyByRef(Node\Expr\CallLike $call, Scope $scope, bool $modelTarget): bool
     {
         if ($call->isFirstClassCallable()) {
             return false;
         }
         $hasPriorUnpack = false;
         foreach ($call->getArgs() as $index => $arg) {
-            if ($this->isQueryBuilderFromFetch($arg->value, $scope)) {
+            if ($this->isScopedPropertyFetch($arg->value, $scope, $modelTarget)) {
                 if ($arg->unpack || ($arg->name === null && $hasPriorUnpack)) {
                     return true;
                 }
@@ -1620,7 +1627,7 @@ final class OwnershipRule implements Rule
         while ($expr instanceof Node\Expr\ArrayDimFetch) {
             $expr = $expr->var;
         }
-        if (! $expr instanceof Node\Expr\PropertyFetch || ! $expr->var instanceof Node\Expr\Variable || $expr->var->name !== 'this') {
+        if (! $expr instanceof Node\Expr\PropertyFetch) {
             return false;
         }
         if ($expr->name instanceof Node\Identifier) {
@@ -1633,14 +1640,14 @@ final class OwnershipRule implements Rule
         return $matchDynamic;
     }
 
-    private function containsQueryBuilderFromFetch(Node\Expr $expr, Scope $scope): bool
+    private function containsScopedPropertyFetch(Node\Expr $expr, Scope $scope, bool $modelTarget): bool
     {
-        if ($this->isQueryBuilderFromFetch($expr, $scope)) {
+        if ($this->isScopedPropertyFetch($expr, $scope, $modelTarget)) {
             return true;
         }
         if ($expr instanceof Node\Expr\Array_ || $expr instanceof Node\Expr\List_) {
             foreach ($expr->items as $item) {
-                if ($item !== null && $this->containsQueryBuilderFromFetch($item->value, $scope)) {
+                if ($item !== null && $this->containsScopedPropertyFetch($item->value, $scope, $modelTarget)) {
                     return true;
                 }
             }
@@ -1649,19 +1656,27 @@ final class OwnershipRule implements Rule
         return false;
     }
 
-    private function isQueryBuilderFromFetch(Node\Expr $expr, Scope $scope): bool
+    private function isScopedPropertyFetch(Node\Expr $expr, Scope $scope, bool $modelTarget): bool
     {
         while ($expr instanceof Node\Expr\ArrayDimFetch) {
             $expr = $expr->var;
         }
-        if (! $expr instanceof Node\Expr\PropertyFetch || ! $this->isA($scope->getType($expr->var), [QueryBuilder::class])) {
+        $targetClass = $modelTarget ? Model::class : QueryBuilder::class;
+        if (! $expr instanceof Node\Expr\PropertyFetch || ! $this->isA($scope->getType($expr->var), [$targetClass])) {
             return false;
         }
         if ($expr->name instanceof Node\Identifier) {
-            return strtolower($expr->name->toString()) === 'from';
+            return $this->matchesScopedPropertyName($expr->name->toString(), $modelTarget);
         }
         $name = $this->constantString($scope->getType($expr->name));
 
-        return $name === null || strtolower($name) === 'from';
+        return $name === null || $this->matchesScopedPropertyName($name, $modelTarget);
+    }
+
+    private function matchesScopedPropertyName(string $name, bool $modelTarget): bool
+    {
+        return $modelTarget
+            ? in_array($name, ['table', 'touches'], true)
+            : strtolower($name) === 'from';
     }
 }

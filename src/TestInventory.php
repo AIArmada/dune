@@ -217,6 +217,10 @@ final readonly class TestInventory
         $selectedIds = [];
         $expectedPestClasses = [];
         $expectedNativeClasses = [];
+        $expectedPestKeys = [];
+        $expectedNativeKeys = [];
+        $expectedPestFilesByClass = [];
+        $expectedNativeFilesByClass = [];
         foreach ($selected->getElementsByTagName('testMethod') as $method) {
             $id = $method->getAttribute('id');
             $key = $identities[$id] ?? null;
@@ -232,10 +236,22 @@ final readonly class TestInventory
                 ? self::normalizeExecutionIdentity($key, $discoveryRoot, $discoveryPestRoot)
                 : $key;
             $classPart = explode('::', $normalizedKey, 2)[0];
+            $parentFile = $method->parentNode instanceof DOMElement ? $method->parentNode->getAttribute('file') : '';
+            $pestRawFile = $pestFiles !== null && is_string($pestFiles[$rawClass] ?? null) ? $pestFiles[$rawClass] : $parentFile;
+            $rawFile = $isPest ? $pestRawFile : $parentFile;
+            $normalizedMethodFile = $rawFile !== '' ? $this->normalizeRelativePath($rawFile, $discoveryRoot) : null;
             if ($isPest) {
                 $expectedPestClasses[$classPart] = true;
+                $expectedPestKeys[$normalizedKey] = true;
+                if ($normalizedMethodFile !== null) {
+                    $expectedPestFilesByClass[$classPart][$normalizedMethodFile] = true;
+                }
             } else {
                 $expectedNativeClasses[$classPart] = true;
+                $expectedNativeKeys[$normalizedKey] = true;
+                if ($normalizedMethodFile !== null) {
+                    $expectedNativeFilesByClass[$classPart][$normalizedMethodFile] = true;
+                }
             }
             $expected[$normalizedKey] = ($expected[$normalizedKey] ?? 0) + 1;
         }
@@ -260,19 +276,36 @@ final readonly class TestInventory
             $shardPestRoot = $executionPestRoots !== null && array_key_exists($index, $executionPestRoots) ? $executionPestRoots[$index] : $discoveryPestRoot;
             foreach ($executed->getElementsByTagName('testcase') as $case) {
                 $class = $case->getAttribute('class');
+                $name = $case->getAttribute('name');
                 $file = $case->getAttribute('file');
                 $normalizedFile = $this->normalizeRelativePath($file, $shardRoot) ?? (realpath($file) ?: $file);
                 if ($class === '') {
                     $normalizedClass = '';
                 } else {
+                    $caseFile = $name !== '' && str_ends_with($file, '::'.$name)
+                        ? substr($file, 0, -strlen('::'.$name))
+                        : $file;
+                    $caseRelFile = $caseFile !== '' ? $this->normalizeRelativePath($caseFile, $shardRoot) : null;
+                    if ($caseRelFile === null && $case->parentNode instanceof DOMElement) {
+                        $suiteFile = $case->parentNode->getAttribute('file');
+                        $caseRelFile = $suiteFile !== '' ? $this->normalizeRelativePath($suiteFile, $shardRoot) : null;
+                    }
                     $normalizedCandidate = self::normalizePestClassName($class, $shardRoot, $shardPestRoot);
-                    $normalizedClass = $normalizedCandidate !== $class
-                        && isset($expectedPestClasses[$normalizedCandidate])
-                        && ! isset($expectedNativeClasses[$class])
-                        ? $normalizedCandidate
-                        : $class;
+                    $useNormalized = false;
+                    if ($normalizedCandidate !== $class && isset($expectedPestClasses[$normalizedCandidate])) {
+                        if (! isset($expectedNativeClasses[$class])) {
+                            $useNormalized = true;
+                        } elseif ($caseRelFile !== null && isset($expectedPestFilesByClass[$normalizedCandidate][$caseRelFile])) {
+                            $useNormalized = true;
+                        } elseif ($caseRelFile !== null && isset($expectedNativeFilesByClass[$class][$caseRelFile])) {
+                            $useNormalized = false;
+                        } elseif (isset($expectedPestKeys[$normalizedCandidate.'::'.$name]) && ! isset($expectedNativeKeys[$class.'::'.$name])) {
+                            $useNormalized = true;
+                        }
+                    }
+                    $normalizedClass = $useNormalized ? $normalizedCandidate : $class;
                 }
-                $key = $class === '' ? 'phpt:'.$normalizedFile : $normalizedClass.'::'.$case->getAttribute('name');
+                $key = $class === '' ? 'phpt:'.$normalizedFile : $normalizedClass.'::'.$name;
                 $actual[$key] = ($actual[$key] ?? 0) + 1;
                 foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {
                     if ($case->getElementsByTagName($status)->length > 0) {

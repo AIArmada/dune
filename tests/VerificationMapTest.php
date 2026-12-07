@@ -193,10 +193,14 @@ it('rejects non-rendering Markdown constructs after Preconditions while allowing
         'zwnj-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&zwnj;\n## Gotchas\nNone.\n",
         'zwsp-literal.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n\u{200B}\u{FEFF}\n## Gotchas\nNone.\n",
         'zwsp-heading.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with &ZeroWidthSpace;\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
+        'vs16-heading-literal.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with \u{FE0F}\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
+        'vs16-heading-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with &#xFE0F;\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
+        'vs16-preconditions-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&#xFE0F;\n## Gotchas\nNone.\n",
+        'bare-combining-mark.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n\u{0301}\n## Gotchas\nNone.\n",
     ] as $name => $markdown) {
         expect(VerificationMap::validate($markdown, $name))->not->toBe([]);
     }
 
-    $zwjText = "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\nRun 👨‍👩‍👧 check.\n## Gotchas\nNone.\n";
+    $zwjText = "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\nRun 👨‍👩‍👧 \u{26A0}\u{FE0F} A\u{030A} check.\n## Gotchas\nNone.\n";
     expect(VerificationMap::validate($zwjText, 'zwj-visible.md'))->toBe([]);
 });

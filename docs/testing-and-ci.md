@@ -24,7 +24,7 @@ Every run of `vendor/bin/dune tests` applies strict rules automatically:
 - **No test impact analysis (`--no-tia`).**
 - **Strict failure flags:** `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, and `--fail-on-empty-test-suite` are always active.
 - **Zero hidden exclusions:** `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters, and Pest `->only()`, `->skip*()`, `->todo()`, and PHPUnit skips fail architecture checks.
-- **Full inventory reconciliation:** Every conventional `*Test.php` in root and package `tests/` directories (excluding pure abstract declaration-only base test files) must be selected, and dataset counts must match Pest's runtime execution metadata. Keep tests run via Dune in `*Test.php` files because Pest 5.4's JUnit subscriber throws `Not an instance of TestMethod` on `.phpt` tests during unsharded execution as well as sharded runs.
+- **Full inventory reconciliation:** Every conventional `*Test.php` in root and package `tests/` directories (excluding pure abstract declaration-only base test files) must be selected, and dataset counts must match Pest's runtime execution metadata. Keep tests run via Dune in `*Test.php` files: on Pest 5.4, unsharded `vendor/bin/dune tests` throws `Not an instance of TestMethod` in Pest's JUnit subscriber for `.phpt` files, whereas `tests:shard` exits `0` while omitting `.phpt` tests from JUnit so `tests:reconcile` reports zero executions.
 - **Optional parallelism:** Serial execution is the default. Once worker database isolation is safe, opt in with `DUNE_TEST_PROCESSES=auto` or `1`–`32` (or set the `DUNE_TEST_PROCESSES` GitHub Actions variable for generated CI).
 
 ---
@@ -63,7 +63,7 @@ vendor/bin/dune tests:shard artifacts/discovery 1/4 artifacts/shard-1
 vendor/bin/dune tests:reconcile artifacts/discovery artifacts/shard-1 artifacts/shard-2 artifacts/shard-3 artifacts/shard-4
 ```
 
-Reconciliation normalizes paths across separate checkout directories, checks SHA-256 bindings between `discovery.xml`, `metadata.json`, `junit.xml`, and each `receipt.json`, rejects empty or missing shards, and requires a strict 1:1 execution match with zero skipped or failed tests. Because Pest 5.4's JUnit subscriber does not support `.phpt` files in either unsharded `vendor/bin/dune tests` or sharded `tests:shard` runs, keep test suites run through Dune in standard `*Test.php` files. CI remains responsible for running every job against the same trusted source revision.
+Reconciliation normalizes paths across separate checkout directories, checks SHA-256 bindings between `discovery.xml`, `metadata.json`, `junit.xml`, and each `receipt.json`, rejects empty or missing shards, and requires a strict 1:1 execution match with zero skipped or failed tests. Because Pest 5.4 does not include `.phpt` executions in JUnit (failing unsharded `vendor/bin/dune tests` with `Not an instance of TestMethod`, and silently omitting `.phpt` tests from sharded `tests:shard` JUnit reports so `tests:reconcile` reports zero executions), keep test suites run through Dune in standard `*Test.php` files. CI remains responsible for running every job against the same trusted source revision.
 
 ---
 

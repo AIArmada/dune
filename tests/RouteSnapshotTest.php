@@ -31,3 +31,15 @@ it('rejects malformed route snapshots', function (): void {
         expect(fn () => RouteSnapshot::decode($snapshot))->toThrow(RuntimeException::class);
     }
 });
+
+it('matches unnamed routes against Laravel generated cache names without masking real name changes', function (): void {
+    $uncached = [['method' => 'GET|HEAD', 'uri' => 'up', 'domain' => null, 'name' => null, 'middleware' => []]];
+    $cached = [['method' => 'GET|HEAD', 'uri' => 'up', 'domain' => null, 'name' => 'generated::AbCdEfGhIjKlMnOp', 'middleware' => []]];
+    $named = [['method' => 'GET|HEAD', 'uri' => 'up', 'domain' => null, 'name' => 'health.up', 'middleware' => []]];
+    $differentGenerated = [['method' => 'GET|HEAD', 'uri' => 'up', 'domain' => null, 'name' => 'generated::short', 'middleware' => []]];
+
+    expect(RouteSnapshot::compare($uncached, $cached)['same'])->toBeTrue()
+        ->and(RouteSnapshot::compare($uncached, $named)['same'])->toBeFalse()
+        ->and(RouteSnapshot::compare($named, $cached)['same'])->toBeFalse()
+        ->and(RouteSnapshot::compare($uncached, $differentGenerated)['same'])->toBeFalse();
+});

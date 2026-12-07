@@ -2687,3 +2687,66 @@ it('matches Laravel 13.45 resource middleware, duplicate keys, method filters, a
         expect(implode("\n", new Architecture($project)->check()))->toContain('InnerTrait.php:1 [banned-footgun]');
     });
 });
+
+it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vendor scans, numeric spread route filters, and SQL named bindings', function (): void {
+    expect(SqlSafety::isProvablyReadOnly('SELECT CAST(:comment AS text) AS label'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT :set::text, :update, :delete, :into'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('COMMENT ON TABLE invoices IS :comment'))->toBeFalse()
+        ->and(SqlSafety::isSchemaMutation('COMMENT ON TABLE invoices IS :comment'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('DELETE FROM invoices WHERE id = :id'))->toBeFalse();
+
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveAliased","App\\\\Features\\\\Billing\\\\Actions\\\\SaveSafeDyn"],"table:tags":["App\\\\Features\\\\Billing\\\\Actions\\\\SiblingHijack"]}}',
+        'app/Features/Billing/Models/AliasedInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class AliasedInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function prepare(): void { $invoice = $this; [$invoice->table] = ["foreign"]; } }',
+        'app/Features/Billing/Models/TargetInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class TargetInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/SiblingModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class SiblingModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "tags"; public function hijack(TargetInvoice $invoice): void { $invoice->table = "foreign"; } }',
+        'app/Features/Billing/Actions/SaveAliased.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\AliasedInvoice; final readonly class SaveAliased { public function handle(AliasedInvoice $invoice): bool { return $invoice->save(); } }',
+        'app/Features/Billing/Actions/SiblingHijack.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\SiblingModel; use App\\Features\\Billing\\Models\\TargetInvoice; final readonly class SiblingHijack { public function handle(SiblingModel $sibling, TargetInvoice $invoice): void { $sibling->hijack($invoice); } }',
+        'app/Features/Billing/Actions/SaveSafeDyn.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\TargetInvoice; final readonly class SaveSafeDyn { public function handle(TargetInvoice $invoice, string $col): bool { $invoice->$col = "ok"; return $invoice->save(); } }',
+        'app/Features/Billing/Queries/ReadNamedParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class ReadNamedParam { public function run(): void { DB::select("SELECT CAST(:comment AS text) AS label", ["comment" => "ready"]); } }',
+        'app/Features/Billing/Queries/BadCommentParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class BadCommentParam { public function run(): void { DB::select("COMMENT ON TABLE invoices IS :comment", ["comment" => "x"]); } }',
+        'app/Features/Billing/Routes/spread_fluent.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only([4 => "show", ...[4 => "index"]])->withoutMiddlewareFor("show", "guard"); });',
+        'app/Features/Billing/Routes/spread_option.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => [4 => "show", ...[4 => "index"]]])->withoutMiddlewareFor("show", "guard"); });',
+    ]), function (Project $project): void {
+        $archErrors = implode("\n", new Architecture($project)->check());
+        expect($archErrors)->toContain('spread_fluent.php:1 [route-group]', 'spread_option.php:1 [route-group]');
+
+        new Installer($project)->install();
+        $stan = new Process([
+            PHP_BINARY,
+            dirname(__DIR__).'/vendor/bin/phpstan',
+            'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json',
+            '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/SaveAliased.php',
+            'app/Features/Billing/Actions/SaveSafeDyn.php',
+            'app/Features/Billing/Queries/ReadNamedParam.php',
+            'app/Features/Billing/Queries/BadCommentParam.php',
+        ], $project->root);
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Models/SiblingModel.php')
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Actions/SaveAliased.php')
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Queries/BadCommentParam.php')
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Actions/SaveSafeDyn.php')
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Queries/ReadNamedParam.php');
+    });
+
+    duneFixture([
+        'composer.json' => '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"}}}',
+        'src/vendor/Mapped.php' => "<?php\nnamespace Probe\\Vendor;\nfinal class Mapped {}\n",
+    ], function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('src/vendor/Mapped.php:1 [strict-types]');
+
+        file_put_contents($project->root.'/composer.json', '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"},"classmap":["src/"]}}');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Excluded directory in production autoload classmap');
+
+        file_put_contents($project->root.'/composer.json', '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"},"files":["src/vendor/Mapped.php"]}}');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Unsafe production autoload files: composer.json');
+    });
+});

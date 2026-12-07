@@ -802,8 +802,16 @@ final class RouteGroupCheck
     {
         foreach ($array->items as $item) {
             if ($item->unpack) {
-                if (! $item->value instanceof Node\Expr\Array_ || ! self::collectLiteralFilterItems($item->value, $items)) {
+                $sub = [];
+                if (! $item->value instanceof Node\Expr\Array_ || ! self::collectLiteralFilterItems($item->value, $sub)) {
                     return false;
+                }
+                foreach ($sub as $subKey => $subValue) {
+                    if (is_int($subKey)) {
+                        $items[] = $subValue;
+                    } else {
+                        $items[$subKey] = $subValue;
+                    }
                 }
 
                 continue;
