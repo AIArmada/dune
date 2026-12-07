@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+final readonly class AgentResources
+{
+    public function __construct(Project $project) {}
+
+    /** @return array<string, string|null> */
+    public function plannedFiles(): array
+    {
+        return [];
+    }
+}

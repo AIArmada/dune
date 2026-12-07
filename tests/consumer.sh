@@ -364,9 +364,21 @@ php artisan optimize:clear
 test ! -e bootstrap/cache/platform.php
 
 printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
+rm .agents/skills/dune-development/SKILL.md
 APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
-grep -F 'vendor/bin/dune rules' AGENTS.md
+php -r '$content = file_get_contents("AGENTS.md"); if (!preg_match("~<laravel-boost-guidelines>.*?<!-- dune:guidelines:start -->.*?vendor/bin/dune rules.*?<!-- dune:guidelines:end -->.*?</laravel-boost-guidelines>~s", $content)) { exit(1); }'
 test -f .agents/skills/dune-development/SKILL.md
+grep -F 'Keep manifests authoritative' .agents/skills/dune-development/SKILL.md
+vendor/bin/dune sync
+vendor/bin/dune doctor
+test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
+test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
+cmp .agents/skills/dune-development/SKILL.md vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md
+APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
+vendor/bin/dune sync
+vendor/bin/dune doctor
+test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
+test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
 
 cat > app/Features/Greeting/Actions/Bad.php <<'PHP'
 <?php

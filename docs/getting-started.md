@@ -11,4 +11,4 @@ vendor/bin/dune doctor
 composer test
 ```
 
-Until a stable release exists, commit the resolved Composer lockfile revision. Review and commit generated configuration. A new project needs real tests before the full gate can pass. Choose an [application](application-development.md), [package](package-development.md) or [monorepo](monorepo-development.md) layout. Existing projects should follow the [migration guide](migration-guide.md). Production installs with --no-dev; Dune is not a runtime library.
+Until a stable release exists, commit the resolved Composer lockfile revision. Review and commit generated configuration and agent resources (AGENTS.md and .agents/skills/dune-development/SKILL.md). Boost is optional; see [agent guidance](boost-integration.md). A new project needs real tests before the full gate can pass. Choose an [application](application-development.md), [package](package-development.md) or [monorepo](monorepo-development.md) layout. Existing projects should follow the [migration guide](migration-guide.md). Production installs with --no-dev; Dune is not a runtime library.

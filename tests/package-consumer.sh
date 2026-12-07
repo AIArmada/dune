@@ -219,6 +219,8 @@ vendor/bin/dune scaffold:package packages/ledger/src
 test ! -f packages/ledger/src/Platform/FeatureCatalog.php
 vendor/bin/dune scaffold:package packages/ledger/src --apply
 vendor/bin/dune install
+test -f .agents/skills/dune-development/SKILL.md
+grep -F 'vendor/bin/dune rules' AGENTS.md
 php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F '%currentWorkingDirectory%/packages/ledger/config' .dune/phpstan.neon

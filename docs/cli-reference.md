@@ -4,8 +4,8 @@ Run from consumer root with vendor/bin/dune.
 
 | Command | Purpose |
 | --- | --- |
-| install, sync [--dry-run] | Managed configuration |
-| doctor | Drift detection |
+| install, sync [--dry-run] | Managed configuration and agent resources |
+| doctor | Configuration and agent resource drift detection |
 | check | Mandatory static gates |
 | architecture | AST and project checks |
 | analyse | PHPStan/Larastan |

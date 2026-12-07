@@ -22,7 +22,7 @@
         "bin/dune"
     ],
     "suggest": {
-        "laravel/boost": "Distributes the Dune guidelines and skills in Laravel applications",
+        "laravel/boost": "Optional Laravel ecosystem context and integration with Dune guidelines and skills",
         "orchestra/testbench": "Boots a Laravel application for package integration tests"
     },
     "config": {

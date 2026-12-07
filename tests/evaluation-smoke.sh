@@ -25,6 +25,7 @@ php tools/evaluation/run.php run "$experiment" "$(pwd)/tests/evaluation-fixture-
 php -r '
 $root = $argv[1];
 foreach (json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR) as $trial) {
+    if (is_file($root."/workspaces/".$trial["id"]."/AGENTS.md") || is_dir($root."/workspaces/".$trial["id"]."/.agents")) { exit(1); }
     if (!is_dir($root."/workspaces/".$trial["id"]."/vendor/pestphp/pest-plugin-mutate/.temp/pest-mutate-cache")) {
         exit(1);
     }
