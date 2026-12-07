@@ -36,7 +36,7 @@ cat > bootstrap/app.php <<'PHP'
 <?php
 declare(strict_types=1);
 use Illuminate\Foundation\Application;
-return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->withMiddleware()->withExceptions()->create();
+return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php', health: '/up')->withMiddleware()->withExceptions()->create();
 PHP
 cat > bootstrap/providers.php <<'PHP'
 <?php
@@ -378,6 +378,24 @@ php -d auto_prepend_file=vendor/aiarmada/dune/bin/route-snapshot.php artisan rou
 vendor/bin/dune routes:compare before.json optimized.json
 php artisan optimize:clear
 test ! -e bootstrap/cache/platform.php
+
+# The framework's health route is exempt; project registrations of vendor handlers are not.
+cp routes/web.php routes/web.php.original
+printf '\n\\Illuminate\\Support\\Facades\\Route::get("/vendor-handler", \\Illuminate\\Foundation\\Http\\Controllers\\HealthCheck::class)->withoutMiddleware("web");\n' >> routes/web.php
+if vendor/bin/dune cache:check > vendor-handler.json; then
+    echo 'Project vendor-controller route unexpectedly passed middleware verification' >&2
+    exit 1
+fi
+grep -F 'GET|HEAD vendor-handler' vendor-handler.json
+cp routes/web.php.original routes/web.php
+printf '\n\\Illuminate\\Support\\Facades\\Route::get("/up", \\Illuminate\\Foundation\\Http\\Controllers\\HealthCheck::class)->withoutMiddleware("web");\n' >> routes/web.php
+if vendor/bin/dune cache:check > project-health.json; then
+    echo 'Project /up route unexpectedly passed middleware verification' >&2
+    exit 1
+fi
+grep -F 'GET|HEAD up' project-health.json
+mv routes/web.php.original routes/web.php
+
 
 printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
 rm -rf .agents/skills/dune-development

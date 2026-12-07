@@ -489,3 +489,60 @@ PHP,
             ->toBe(['GET|HEAD redirect', 'GET|HEAD up']);
     });
 });
+
+it('requires complete readable route provenance from an instrumented cache check', function (string $scenario): void {
+    duneFixture(duneApp([
+        'artisan' => '',
+        'bootstrap/app.php' => '<?php declare(strict_types=1);',
+        'vendor/autoload.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project) use ($scenario): void {
+        $executor = new class($scenario) implements ProcessExecutor
+        {
+            public array $executed = [];
+
+            public function __construct(private readonly string $scenario) {}
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->executed[] = $command;
+                if (($command[2] ?? null) === 'config:cache') {
+                    file_put_contents($environment['APP_CONFIG_CACHE'], 'test');
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                expect($command)->toContain('-d');
+                $path = $environment['DUNE_ROUTE_ORIGINS_FILE'] ?? null;
+                if ($path !== null) {
+                    $signature = RouteSnapshot::provenanceSignature(null, 'GET|HEAD', 'orders', null);
+                    $entry = ['registration' => $directory.'/routes/web.php', 'handler' => ''];
+                    $data = match ($this->scenario) {
+                        'invalid-json' => '{',
+                        'invalid-entry' => json_encode(['schema' => 1, 'routes' => [$signature => [['registration' => 1, 'handler' => '']]]], JSON_THROW_ON_ERROR),
+                        'unresolved' => json_encode(['schema' => 1, 'routes' => [$signature => [['registration' => '', 'handler' => '']]]], JSON_THROW_ON_ERROR),
+                        'surplus' => json_encode(['schema' => 1, 'routes' => [$signature => [$entry, $entry]]], JSON_THROW_ON_ERROR),
+                        default => '{"schema":1,"routes":{}}',
+                    };
+                    if ($this->scenario === 'symlink') {
+                        file_put_contents($path.'.target', $data);
+                        symlink($path.'.target', $path);
+                    } elseif ($this->scenario !== 'missing') {
+                        file_put_contents($path, $data);
+                    }
+                }
+
+                return $this->scenario === 'valid-empty' ? '[]' : '[{"method":"GET|HEAD","uri":"orders","middleware":["web"]}]';
+            }
+        };
+        $runner = new Runner($project->root, $executor);
+        if ($scenario === 'valid-empty') {
+            expect($runner->run(['cache:check']))->toBe(0);
+        } else {
+            expect(fn () => $runner->run(['cache:check']))->toThrow(RuntimeException::class)
+                ->and($executor->executed)->toBe([]);
+        }
+    });
+})->with(['missing', 'symlink', 'invalid-json', 'invalid-entry', 'unresolved', 'surplus', 'empty', 'valid-empty']);
