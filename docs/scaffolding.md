@@ -1,5 +1,7 @@
 # Scaffolding
 
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+
 Dune's scaffolding commands generate canonical consumer source files directly into your PSR-4 directories. **Every scaffold command defaults to a dry-run preview**—no files are modified until you pass `--apply`.
 
 ---
@@ -32,7 +34,9 @@ vendor/bin/dune scaffold:feature app Orders --apply
 # 3. Format & verify
 vendor/bin/dune format
 vendor/bin/dune check
-composer test
+vendor/bin/dune sync
+vendor/bin/dune doctor
+composer ci
 ```
 
 If an initial `scaffold:app`, `scaffold:package`, `scaffold:focused`, or `scaffold:feature` target file already exists on disk (or traverses a symlink), Dune refuses to overwrite it. Use `scaffold:sync` specifically when upgrading previously generated canonical `Platform/` templates.

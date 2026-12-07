@@ -2,7 +2,7 @@
 
 This is the canonical post-require adoption protocol for human developers and coding agents. Execute it immediately after adding `aiarmada/dune` to root `require-dev`, before implementing features or declaring adoption complete.
 
-**First discovery:** Composer require alone does not install Dune configuration or publish agent instructions. With the default Composer vendor directory, read `vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md` and this bundled reference directly. After installation, use the published `.agents/skills/dune-development/` copies (or your configured agent destination). No Laravel Boost, Composer post-install hook, or bootable Artisan app is required for native publishing.
+**First discovery:** Composer require alone does not install Dune configuration or publish agent instructions. With the default Composer vendor directory, read `vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md` and this bundled reference directly. When working on Dune itself, use the corresponding `resources/boost/` source files. After installation, use the published `.agents/skills/dune-development/` copies (or your configured agent destination). No Laravel Boost, Composer post-install hook, or bootable Artisan app is required for native publishing.
 
 ## Required sequence
 

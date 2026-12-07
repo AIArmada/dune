@@ -1,5 +1,7 @@
 # Application Development
 
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+
 For standard Laravel applications (`artisan` is a regular file in the repository root), Dune scaffolds a lightweight modular layout under `app/` so features stay decoupled while using standard Laravel routing, Eloquent, service providers, and Artisan caching.
 
 ---
