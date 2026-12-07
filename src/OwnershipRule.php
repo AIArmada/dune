@@ -147,6 +147,9 @@ final class OwnershipRule implements Rule
 
     private readonly CatalogSet $catalogs;
 
+    /** @var array<string, true>|null */
+    private ?array $builderMacros = null;
+
     private readonly string $projectRoot;
 
     private readonly ?string $applicationDirectory;
@@ -276,7 +279,7 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Conditional Eloquent builder calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
         }
 
-        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['tap', 'pipe'], true) && ! $this->safeSingleCallbackCall($node)) {
+        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['tap', 'pipe'], true) && ! $this->safeSingleCallbackCall($node, $scope)) {
             return [RuleErrorBuilder::message('Eloquent builder tap() and pipe() calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
         }
 
@@ -775,7 +778,7 @@ final class OwnershipRule implements Rule
                         return '';
                     }
                 } elseif ($database && in_array($method, ['tap', 'pipe'], true)) {
-                    if (! $this->safeSingleCallbackCall($node)) {
+                    if (! $this->safeSingleCallbackCall($node, $scope)) {
                         return '';
                     }
                 } elseif ($database && in_array($method, ['newquery', 'getconnection', 'getquery', 'getbasequery', 'tobase', 'setquery', 'setmodel', 'settable', 'settouchedrelations', 'withglobalscope', 'has', 'hasattached', 'for', 'aftercreating', 'aftermaking'], true)) {
@@ -802,6 +805,7 @@ final class OwnershipRule implements Rule
 
     private function safeConditionalCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
     {
+        $receiver = $this->receiverType($node, $scope);
         if (count($node->args) < 2) {
             return false;
         }
@@ -817,7 +821,7 @@ final class OwnershipRule implements Rule
             }
         }
         if ($valueArg->value instanceof Node\Expr\Closure || $valueArg->value instanceof Node\Expr\ArrowFunction) {
-            if (! $this->safeBuilderCallback($valueArg->value, true)) {
+            if (! $this->safeBuilderCallback($valueArg->value, true, $receiver)) {
                 return false;
             }
         } elseif (! new ObjectType(Closure::class)->isSuperTypeOf($scope->getType($valueArg->value))->no()) {
@@ -827,7 +831,7 @@ final class OwnershipRule implements Rule
         if (! $callbackArg->value instanceof Node\Expr\Closure && ! $callbackArg->value instanceof Node\Expr\ArrowFunction) {
             return false;
         }
-        if (! $this->safeBuilderCallback($callbackArg->value, false)) {
+        if (! $this->safeBuilderCallback($callbackArg->value, false, $receiver)) {
             return false;
         }
 
@@ -838,7 +842,7 @@ final class OwnershipRule implements Rule
                 if (! $defaultExpr instanceof Node\Expr\Closure && ! $defaultExpr instanceof Node\Expr\ArrowFunction) {
                     return false;
                 }
-                if (! $this->safeBuilderCallback($defaultExpr, false)) {
+                if (! $this->safeBuilderCallback($defaultExpr, false, $receiver)) {
                     return false;
                 }
             }
@@ -847,7 +851,7 @@ final class OwnershipRule implements Rule
         return true;
     }
 
-    private function safeSingleCallbackCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node): bool
+    private function safeSingleCallbackCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
     {
         if (count($node->args) !== 1) {
             return false;
@@ -863,10 +867,10 @@ final class OwnershipRule implements Rule
             return false;
         }
 
-        return $this->safeBuilderCallback($arg->value, false);
+        return $this->safeBuilderCallback($arg->value, false, $this->receiverType($node, $scope));
     }
 
-    private function safeBuilderCallback(Node\Expr\Closure|Node\Expr\ArrowFunction $fn, bool $isCondition): bool
+    private function safeBuilderCallback(Node\Expr\Closure|Node\Expr\ArrowFunction $fn, bool $isCondition, Type $receiver): bool
     {
         $builderVar = null;
         if (isset($fn->params[0])) {
@@ -892,43 +896,43 @@ final class OwnershipRule implements Rule
         }
 
         if ($fn instanceof Node\Expr\ArrowFunction) {
-            return $this->isSafeReturnExpr($fn->expr, $builderVar, $isCondition);
+            return $this->isSafeReturnExpr($fn->expr, $builderVar, $isCondition, $receiver);
         }
 
-        return $this->areSafeBuilderStatements($fn->stmts, $builderVar, $isCondition);
+        return $this->areSafeBuilderStatements($fn->stmts, $builderVar, $isCondition, $receiver);
     }
 
     /** @param array<Node\Stmt> $stmts */
-    private function areSafeBuilderStatements(array $stmts, ?string $builderVar, bool $isCondition): bool
+    private function areSafeBuilderStatements(array $stmts, ?string $builderVar, bool $isCondition, Type $receiver): bool
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof Node\Stmt\Nop) {
                 continue;
             }
             if ($stmt instanceof Node\Stmt\Expression) {
-                if (($builderVar !== null && $this->isSafeBuilderChain($stmt->expr, $builderVar)) || ! $this->nodeMayReferenceBuilder($stmt->expr, $builderVar)) {
+                if (($builderVar !== null && $this->isSafeBuilderChain($stmt->expr, $builderVar, $receiver)) || ! $this->nodeMayReferenceBuilder($stmt->expr, $builderVar)) {
                     continue;
                 }
 
                 return false;
             }
             if ($stmt instanceof Node\Stmt\Return_) {
-                if (! $this->isSafeReturnExpr($stmt->expr, $builderVar, $isCondition)) {
+                if (! $this->isSafeReturnExpr($stmt->expr, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
                 continue;
             }
             if ($stmt instanceof Node\Stmt\If_) {
-                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition)) {
+                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
                 foreach ($stmt->elseifs as $elseif) {
-                    if ($this->nodeMayReferenceBuilder($elseif->cond, $builderVar) || ! $this->areSafeBuilderStatements($elseif->stmts, $builderVar, $isCondition)) {
+                    if ($this->nodeMayReferenceBuilder($elseif->cond, $builderVar) || ! $this->areSafeBuilderStatements($elseif->stmts, $builderVar, $isCondition, $receiver)) {
                         return false;
                     }
                 }
-                if ($stmt->else !== null && ! $this->areSafeBuilderStatements($stmt->else->stmts, $builderVar, $isCondition)) {
+                if ($stmt->else !== null && ! $this->areSafeBuilderStatements($stmt->else->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
@@ -939,7 +943,7 @@ final class OwnershipRule implements Rule
                     return false;
                 }
                 foreach ($stmt->cases as $case) {
-                    if (($case->cond !== null && $this->nodeMayReferenceBuilder($case->cond, $builderVar)) || ! $this->areSafeBuilderStatements($case->stmts, $builderVar, $isCondition)) {
+                    if (($case->cond !== null && $this->nodeMayReferenceBuilder($case->cond, $builderVar)) || ! $this->areSafeBuilderStatements($case->stmts, $builderVar, $isCondition, $receiver)) {
                         return false;
                     }
                 }
@@ -947,36 +951,36 @@ final class OwnershipRule implements Rule
                 continue;
             }
             if ($stmt instanceof Node\Stmt\Foreach_) {
-                if ($this->nodeMayReferenceBuilder([$stmt->expr, $stmt->keyVar, $stmt->valueVar], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition)) {
+                if ($this->nodeMayReferenceBuilder([$stmt->expr, $stmt->keyVar, $stmt->valueVar], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
                 continue;
             }
             if ($stmt instanceof Node\Stmt\For_) {
-                if ($this->nodeMayReferenceBuilder([$stmt->init, $stmt->cond, $stmt->loop], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition)) {
+                if ($this->nodeMayReferenceBuilder([$stmt->init, $stmt->cond, $stmt->loop], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
                 continue;
             }
             if ($stmt instanceof Node\Stmt\While_ || $stmt instanceof Node\Stmt\Do_) {
-                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition)) {
+                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
                 continue;
             }
             if ($stmt instanceof Node\Stmt\TryCatch) {
-                if (! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition)) {
+                if (! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
                 foreach ($stmt->catches as $catch) {
-                    if (($catch->var !== null && (! is_string($catch->var->name) || ($builderVar !== null && $catch->var->name === $builderVar))) || ! $this->areSafeBuilderStatements($catch->stmts, $builderVar, $isCondition)) {
+                    if (($catch->var !== null && (! is_string($catch->var->name) || ($builderVar !== null && $catch->var->name === $builderVar))) || ! $this->areSafeBuilderStatements($catch->stmts, $builderVar, $isCondition, $receiver)) {
                         return false;
                     }
                 }
-                if ($stmt->finally !== null && ! $this->areSafeBuilderStatements($stmt->finally->stmts, $builderVar, $isCondition)) {
+                if ($stmt->finally !== null && ! $this->areSafeBuilderStatements($stmt->finally->stmts, $builderVar, $isCondition, $receiver)) {
                     return false;
                 }
 
@@ -1039,7 +1043,7 @@ final class OwnershipRule implements Rule
         return array_any($node->getSubNodeNames(), fn ($name) => $this->nodeMayReferenceBuilder($node->{$name}, $builderVar));
     }
 
-    private function isSafeBuilderChain(Node\Expr $expr, string $builderVar): bool
+    private function isSafeBuilderChain(Node\Expr $expr, string $builderVar, Type $receiver): bool
     {
         $methods = [];
         $current = $expr;
@@ -1060,16 +1064,16 @@ final class OwnershipRule implements Rule
             return false;
         }
 
-        return array_all($methods, $this->isTargetPreservingMethod(...));
+        return array_all($methods, fn (string $method): bool => $this->isTargetPreservingMethod($method, $receiver));
     }
 
-    private function isSafeReturnExpr(?Node\Expr $expr, ?string $builderVar, bool $isCondition): bool
+    private function isSafeReturnExpr(?Node\Expr $expr, ?string $builderVar, bool $isCondition, Type $receiver): bool
     {
         if ($expr === null) {
             return true;
         }
         if ($isCondition) {
-            return ! $this->nodeMayReferenceBuilder($expr, $builderVar) || ($builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar));
+            return ! $this->nodeMayReferenceBuilder($expr, $builderVar) || ($builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar, $receiver));
         }
         if ($expr instanceof Node\Expr\ConstFetch && strtolower($expr->name->toString()) === 'null') {
             return true;
@@ -1078,19 +1082,115 @@ final class OwnershipRule implements Rule
             return true;
         }
 
-        return $builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar);
+        return $builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar, $receiver);
     }
 
-    private function isTargetPreservingMethod(string $method): bool
+    private function isTargetPreservingMethod(string $method, Type $receiver): bool
     {
-        if (in_array($method, ['where', 'whereraw', 'orwhereraw', 'having', 'havingraw', 'orhavingraw', 'orderby', 'orderbyraw', 'groupby', 'groupbyraw', 'wheresub', 'orwheresub'], true)) {
-            return true;
+        if (! in_array($method, [
+            'where', 'orwhere', 'wherein', 'orwherein', 'wherenotin', 'orwherenotin',
+            'wherenull', 'orwherenull', 'wherenotnull', 'orwherenotnull',
+            'wherebetween', 'orwherebetween', 'wherenotbetween', 'orwherenotbetween',
+            'wherebetweencolumns', 'orwherebetweencolumns', 'wherenotbetweencolumns', 'orwherenotbetweencolumns',
+            'wherecolumn', 'orwherecolumn', 'wheredate', 'orwheredate', 'wheretime', 'orwheretime',
+            'whereday', 'orwhereday', 'wheremonth', 'orwheremonth', 'whereyear', 'orwhereyear',
+            'whereintegerinraw', 'orwhereintegerinraw', 'whereintegernotinraw', 'orwhereintegernotinraw',
+            'wherejsoncontains', 'orwherejsoncontains', 'wherejsondoesntcontain', 'orwherejsondoesntcontain',
+            'wherejsoncontainskey', 'orwherejsoncontainskey', 'wherejsondoesntcontainkey', 'orwherejsondoesntcontainkey',
+            'wherejsonlength', 'orwherejsonlength', 'wherelike', 'orwherelike', 'wherenotlike', 'orwherenotlike',
+            'whereexists', 'orwhereexists', 'wherenotexists', 'orwherenotexists', 'whereraw', 'orwhereraw',
+            'wherehas', 'orwherehas', 'wheredoesnthave', 'orwheredoesnthave',
+            'wherehasmorph', 'orwherehasmorph', 'wheredoesnthavemorph', 'orwheredoesnthavemorph',
+            'whererelation', 'orwhererelation', 'wherebelongsto', 'orwherebelongsto',
+            'wherekey', 'wherekeynot', 'whereany', 'orwhereany', 'whereall', 'orwhereall', 'wherenone', 'orwherenone',
+            'having', 'orhaving', 'havingraw', 'orhavingraw', 'havingbetween', 'havingnull', 'orhavingnull',
+            'havingnotnull', 'orhavingnotnull', 'orderby', 'orderbydesc', 'orderbyraw', 'groupby', 'groupbyraw',
+            ...self::CONDITION_SAFE_METHODS,
+        ], true)) {
+            return false;
         }
-        if (preg_match('/^(?:or)?(?:where|having)[a-z]+$/D', $method) === 1 || preg_match('/^(?:order|group)by[a-z]+$/D', $method) === 1) {
-            return true;
+        $clean = TypeCombinator::removeNull($receiver);
+        $arms = $clean instanceof UnionType ? $clean->getTypes() : [$clean];
+
+        return array_all($arms, fn (Type $arm): bool => $this->isVerifiedBuilderMethod($method, $arm));
+    }
+
+    private function isVerifiedBuilderMethod(string $method, Type $receiver): bool
+    {
+        $classes = $receiver->getObjectClassNames();
+        if ($classes === []) {
+            return false;
+        }
+        foreach ($classes as $class) {
+            if (! $this->reflectionProvider->hasClass($class)) {
+                return false;
+            }
+            $reflection = $this->reflectionProvider->getClass($class);
+            $isModel = $this->isA(new ObjectType($class), [Model::class]);
+            $isEloquent = $this->isA(new ObjectType($class), [EloquentBuilder::class]);
+            $isRelation = $this->isA(new ObjectType($class), [Relation::class]);
+            if ($isModel) {
+                if (! $reflection->hasNativeMethod('newEloquentBuilder')
+                    || $reflection->getNativeMethod('newEloquentBuilder')->getDeclaringClass()->getName() !== Model::class
+                    || ! $reflection->hasNativeMethod('newBaseQueryBuilder')
+                    || $reflection->getNativeMethod('newBaseQueryBuilder')->getDeclaringClass()->getName() !== Model::class) {
+                    return false;
+                }
+                $reflection = $this->reflectionProvider->getClass(EloquentBuilder::class);
+                $isEloquent = true;
+            }
+            if ($reflection->hasNativeMethod($method)) {
+                $owner = $reflection->getNativeMethod($method)->getDeclaringClass()->getName();
+                if (in_array($owner, [QueryBuilder::class, EloquentBuilder::class, Relation::class], true)) {
+                    continue;
+                }
+
+                return false;
+            }
+            if (! $isEloquent && ! $isRelation) {
+                return false;
+            }
+            $expected = $isRelation ? Relation::class : EloquentBuilder::class;
+            if (! $reflection->hasNativeMethod('__call') || $reflection->getNativeMethod('__call')->getDeclaringClass()->getName() !== $expected) {
+                return false;
+            }
+            $forward = $isRelation ? 'forwardDecoratedCallTo' : 'forwardCallTo';
+            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, 'Illuminate\Support\Traits\ForwardsCalls'], true)) {
+                return false;
+            }
+            if ($isRelation && $reflection->hasNativeMethod('getQuery') && $reflection->getNativeMethod('getQuery')->getDeclaringClass()->getName() !== Relation::class) {
+                return false;
+            }
+            $query = $this->reflectionProvider->getClass(QueryBuilder::class);
+            $eloquent = $this->reflectionProvider->getClass(EloquentBuilder::class);
+            if (! $query->hasNativeMethod($method) || $query->getNativeMethod($method)->getDeclaringClass()->getName() !== QueryBuilder::class) {
+                if (! $isRelation || ! $eloquent->hasNativeMethod($method) || $eloquent->getNativeMethod($method)->getDeclaringClass()->getName() !== EloquentBuilder::class) {
+                    return false;
+                }
+            }
+            $models = $this->extractArmModels($receiver);
+            if ($models === null || $models === []) {
+                return false;
+            }
+            foreach ($models as $model) {
+                if (! $this->reflectionProvider->hasClass($model)) {
+                    return false;
+                }
+                $modelReflection = $this->reflectionProvider->getClass($model);
+                if ($modelReflection->hasNativeMethod('scope'.$method) || $modelReflection->hasNativeMethod($method)) {
+                    return false;
+                }
+                if (! $modelReflection->hasNativeMethod('newBaseQueryBuilder') || $modelReflection->getNativeMethod('newBaseQueryBuilder')->getDeclaringClass()->getName() !== Model::class) {
+                    return false;
+                }
+            }
+            $macros = $this->builderMacros ??= BuilderMacroInventory::names(new Project($this->projectRoot));
+            if (isset($macros['*']) || isset($macros[$method])) {
+                return false;
+            }
         }
 
-        return in_array($method, self::CONDITION_SAFE_METHODS, true);
+        return true;
     }
 
     /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */

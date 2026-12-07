@@ -42,6 +42,7 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
         }
         ksort($fileState, SORT_STRING);
         $state[] = $fileState;
+        $state[] = BuilderMacroInventory::names($project);
 
         return hash('sha256', serialize($state));
     }
