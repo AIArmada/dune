@@ -117,6 +117,7 @@ final class VerificationMap
             || $headings[0] !== 'Sub-features'
             || $headings[1] !== 'How to get to it (user POV)'
             || preg_match('/^Driving it with \S.*$/Du', $headings[2]) !== 1
+            || ! self::hasNonWhitespace(substr($headings[2], strlen('Driving it with ')))
             || $headings[3] !== 'Gotchas') {
             return [$path.' [feature-map] Required H2 sections: Sub-features; How to get to it (user POV); Driving it with <harness>; Gotchas.'];
         }
@@ -197,7 +198,7 @@ final class VerificationMap
 
     private static function hasNonWhitespace(string $text): bool
     {
-        return (preg_replace('/[\p{Z}\s]+/u', '', $text) ?? '') !== '';
+        return (preg_replace('/[\p{Z}\p{C}\s\x{034F}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]+/u', '', $text) ?? '') !== '';
     }
 
     private static function nodeHasVisibleText(Node $node): bool

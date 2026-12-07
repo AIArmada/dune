@@ -96,9 +96,10 @@ Always preview without `--apply` first, inspect collisions, then apply:
 ## 5. Hard-cutover migration procedure (existing projects)
 
 Do NOT create compatibility shims, legacy aliases, or dual code paths:
-1. Pin git baseline, require `aiarmada/dune` in root `--dev`, and snapshot current routes (`Laravel` app):
+1. Pin git baseline, require `aiarmada/dune` in root `--dev` (configuring `extra.dune.application` first in nested-host monorepos), and snapshot current routes (`Laravel` app):
    ```sh
-   composer require aiarmada/dune --dev
+   composer config repositories.dune vcs https://github.com/AIArmada/dune
+   composer require aiarmada/dune:dev-main --dev
    vendor/bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 2. Fix `composer.json` autoload/test separation and run `vendor/bin/dune install --dry-run && vendor/bin/dune install`.

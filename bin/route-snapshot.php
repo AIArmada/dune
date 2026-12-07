@@ -2,43 +2,46 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
-use Illuminate\Contracts\Foundation\Application;
+use AIArmada\Dune\RouteOriginProvider;
+use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
-use Symfony\Component\Console\Input\ArgvInput;
-use Symfony\Component\Console\Output\ConsoleOutput;
 
-$workingDirectory = getcwd() ?: throw new RuntimeException('Cannot determine working directory.');
-$root = rtrim(str_replace('\\', '/', realpath($workingDirectory) ?: $workingDirectory), '/');
-require_once $root.'/vendor/autoload.php';
+$envAutoload = getenv('DUNE_ROUTE_SNAPSHOT_AUTOLOAD');
+if (is_string($envAutoload) && $envAutoload !== '' && is_file($envAutoload)) {
+    $autoload = $envAutoload;
+} else {
+    $workingDirectory = getcwd();
+    $root = is_string($workingDirectory)
+        ? rtrim(str_replace('\\', '/', realpath($workingDirectory) ?: $workingDirectory), '/')
+        : '';
+    $autoload = $root !== '' ? $root.'/vendor/autoload.php' : '';
+}
 
-$app = require $root.'/bootstrap/app.php';
-if ($app instanceof Application) {
-    $resolveHttpKernel = static function () use ($app): void {
-        if ($app->bound(HttpKernel::class)) {
-            $app->make(HttpKernel::class);
-        }
-    };
-    if (method_exists($app, 'isBooted') && $app->isBooted()) {
-        $resolveHttpKernel();
-    } else {
-        $app->booted($resolveHttpKernel);
+if ($autoload === '' || ! is_file($autoload)) {
+    return;
+}
+
+require_once $autoload;
+
+$originsFile = getenv('DUNE_ROUTE_ORIGINS_FILE');
+if (is_string($originsFile) && $originsFile !== '') {
+    $registerProviders = 'Illuminate\\Foundation\\Bootstrap\\RegisterProviders';
+    if (class_exists($registerProviders) && is_callable([$registerProviders, 'merge']) && class_exists(RouteOriginProvider::class)) {
+        [$registerProviders, 'merge']([RouteOriginProvider::class]);
     }
 }
 
-$input = new ArgvInput(['artisan', 'route:list', '--json', '-vv']);
-if (is_object($app) && method_exists($app, 'handleCommand')) {
-    /** @var int $status */
-    $status = $app->handleCommand($input);
-    exit($status);
+if (class_exists(ConsoleApplication::class)) {
+    ConsoleApplication::starting(static function (ConsoleApplication $artisan) use ($originsFile): void {
+        $app = $artisan->getLaravel();
+        if ($app->bound(HttpKernel::class)) {
+            $app->make(HttpKernel::class);
+        }
+        if (is_string($originsFile) && $originsFile !== '' && $app->bound('router') && class_exists(RouteOriginProvider::class)) {
+            $router = $app->make('router');
+            if (is_object($router)) {
+                RouteOriginProvider::writeOrigins($router, $originsFile);
+            }
+        }
+    });
 }
-
-if ($app instanceof Application) {
-    $console = $app->make(ConsoleKernel::class);
-    $output = new ConsoleOutput;
-    $status = $console->handle($input, $output);
-    $console->terminate($input, $status);
-    exit($status);
-}
-
-throw new RuntimeException('Unsupported Laravel application entrypoint.');

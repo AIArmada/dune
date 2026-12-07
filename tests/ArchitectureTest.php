@@ -2550,3 +2550,140 @@ it('allows read-only touches checks in owned models and passes standalone packag
             ->and($badStan->getOutput().$badStan->getErrorOutput())->toContain('architecture.writeOwner');
     });
 });
+
+it('invalidates warm PHPStan ownership cache on model body or helper by-ref changes and catches by-ref destructuring', function (): void {
+    $modelBase = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void {} }';
+    $modelMutate = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void { $this->touches[] = "account"; } }';
+    $modelHelperCall = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use App\\Features\\Billing\\Support\\TouchHelper; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void { TouchHelper::inspect($this->touches); } }';
+    $helperVal = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Support; final class TouchHelper { /** @param array<mixed> $items */ public static function inspect(array $items): void {} }';
+    $helperRef = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Support; final class TouchHelper { /** @param array<mixed> $items */ public static function inspect(array &$items): void {} }';
+
+    duneFixture([
+        'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveInvoice"]}}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/Models/Invoice.php' => $modelBase,
+        'app/Features/Billing/Support/TouchHelper.php' => $helperVal,
+        'app/Features/Billing/Actions/SaveInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { return $invoice->save(); } }',
+    ], function (Project $project) use ($modelBase, $modelMutate, $modelHelperCall, $helperVal, $helperRef): void {
+        new Installer($project)->install();
+        $cacheDir = $project->root.'/.phpstan-cache';
+        mkdir($cacheDir, 0775, true);
+        $baseNeon = (string) file_get_contents($project->root.'/.dune/phpstan.neon');
+        $patchedNeon = preg_replace('/^parameters:\s*\n/m', "parameters:\n    tmpDir: ".$cacheDir."\n", $baseNeon);
+        file_put_contents($project->root.'/.dune/test-phpstan.neon', $patchedNeon);
+
+        $runStan = static function () use ($project): Process {
+            $process = new Process([
+                PHP_BINARY,
+                dirname(__DIR__).'/vendor/bin/phpstan',
+                'analyse',
+                '--configuration=.dune/test-phpstan.neon',
+                '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+                '--no-progress',
+                'app',
+            ], $project->root);
+            $process->run();
+
+            return $process;
+        };
+
+        $firstRun = $runStan();
+        expect($firstRun->getExitCode())->toBe(0, $firstRun->getOutput().$firstRun->getErrorOutput());
+        $beforeHash = new OwnershipCacheMeta($project->root)->getHash();
+        file_put_contents($project->root.'/app/Features/Billing/Actions/SaveInvoice.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { $ok = $invoice->save(); return $ok; } }');
+        expect(new OwnershipCacheMeta($project->root)->getHash())->toBe($beforeHash);
+
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelMutate);
+        $warmModelFail = $runStan();
+        expect($warmModelFail->getExitCode())->not->toBe(0)
+            ->and($warmModelFail->getOutput().$warmModelFail->getErrorOutput())->toContain('architecture.writeOwner');
+
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelHelperCall);
+        expect($runStan()->getExitCode())->toBe(0);
+
+        file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperRef);
+        $warmHelperFail = $runStan();
+        expect($warmHelperFail->getExitCode())->not->toBe(0)
+            ->and($warmHelperFail->getOutput().$warmHelperFail->getErrorOutput())->toContain('architecture.writeOwner');
+
+        file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperVal);
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelBase);
+    });
+
+    duneFixture([
+        'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveA","App\\\\Features\\\\Billing\\\\Actions\\\\SaveB","App\\\\Features\\\\Billing\\\\Actions\\\\SaveC","App\\\\Features\\\\Billing\\\\Actions\\\\SaveD","App\\\\Features\\\\Billing\\\\Actions\\\\SaveQbRef","App\\\\Features\\\\Billing\\\\Actions\\\\SaveOk"]}}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/Models/RefArray.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefArray extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { [&$target] = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefList.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefList extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { list(&$target) = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefNested.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefNested extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { [[&$target]] = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefForeach.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefForeach extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { foreach ($this->touches as [&$target]) { $target = "account"; } } }',
+        'app/Features/Billing/Models/ValRead.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class ValRead extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function firstTouch(): ?string { [$first] = $this->touches; return $first; } }',
+        'app/Features/Billing/Actions/SaveA.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefArray; final readonly class SaveA { public function handle(RefArray $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveB.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefList; final readonly class SaveB { public function handle(RefList $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveC.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefNested; final readonly class SaveC { public function handle(RefNested $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveD.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefForeach; final readonly class SaveD { public function handle(RefForeach $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveQbRef.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class SaveQbRef { public function handle(Builder $qb): void { [&$target] = $qb->from; $target = "other"; } }',
+        'app/Features/Billing/Actions/SaveOk.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\ValRead; final readonly class SaveOk { public function handle(ValRead $m): bool { return $m->save(); } }',
+    ], function (Project $project): void {
+        $stan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', '--error-format=json', 'app'], $project->root);
+        new Installer($project)->install();
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and(array_keys($report['files'] ?? []))->toContain(
+                $project->root.'/app/Features/Billing/Actions/SaveA.php',
+                $project->root.'/app/Features/Billing/Actions/SaveB.php',
+                $project->root.'/app/Features/Billing/Actions/SaveC.php',
+                $project->root.'/app/Features/Billing/Actions/SaveD.php',
+                $project->root.'/app/Features/Billing/Actions/SaveQbRef.php',
+            )->not->toContain($project->root.'/app/Features/Billing/Actions/SaveOk.php');
+    });
+});
+
+it('matches Laravel 13.45 resource middleware, duplicate keys, method filters, and transitive trait reachability', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Support/InnerTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait InnerTrait { public static function reset(): void { self::unguard(); } }',
+        'packages/ledger/src/Support/OuterUnusedTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OuterUnusedTrait { use InnerTrait; }',
+        'app/Features/Billing/Routes/bad_dyn_for_strip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["middleware_for" => ["show" => ["spare"]], "excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["guard"]); });',
+        'app/Features/Billing/Routes/bad_scalar_mw_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["middleware" => "spare"])->middlewareFor("show", "other"); });',
+        'app/Features/Billing/Routes/bad_without_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor(null); });',
+        'app/Features/Billing/Routes/bad_mw_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->middlewareFor(null); });',
+        'app/Features/Billing/Routes/bad_regular_null_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => null]); });',
+        'app/Features/Billing/Routes/ok_dyn_for_spare.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["spare"]); });',
+        'app/Features/Billing/Routes/ok_dup_excl_reg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "excluded_middleware" => [[]], "excluded_middleware" => ["spare"]]); });',
+        'app/Features/Billing/Routes/ok_dup_excl_res.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => [[]], "excluded_middleware" => ["spare"]])->only("show"); });',
+        'app/Features/Billing/Routes/ok_regular_empty_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => []]); });',
+        'app/Features/Billing/Routes/ok_only_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("index", "guard")->only(["show"], "index"); });',
+        'app/Features/Billing/Routes/ok_except_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only("index", "show")->except(["show"], "index"); });',
+        'app/Features/Billing/Routes/ok_only_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only(null); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'InnerTrait.php:1 [banned-footgun]',
+            'InnerTrait.php:1 [package-host]',
+            'bad_dyn_for_strip.php:1 [route-group]',
+            'bad_scalar_mw_for.php:1 [route-group]',
+            'bad_without_for_one_arg.php:1 [route-group]',
+            'bad_mw_for_one_arg.php:1 [route-group]',
+            'bad_regular_null_mw.php:1 [route-group]',
+        )->not->toContain(
+            'ok_dyn_for_spare.php',
+            'ok_dup_excl_reg.php',
+            'ok_dup_excl_res.php',
+            'ok_regular_empty_mw.php',
+            'ok_only_array_extra.php',
+            'ok_except_array_extra.php',
+            'ok_only_null.php',
+        );
+
+        mkdir($project->root.'/packages/ledger/src/Services', 0775, true);
+        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; final class HostUser { use OuterUnusedTrait; }');
+        expect(implode("\n", new Architecture($project)->check()))->not->toContain('InnerTrait.php');
+
+        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; use Illuminate\\Database\\Eloquent\\Model; final class HostUser extends Model { use OuterUnusedTrait; protected $table = "items"; }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('InnerTrait.php:1 [banned-footgun]');
+    });
+});

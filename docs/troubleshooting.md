@@ -4,7 +4,7 @@ Use the table below to resolve common installation, static-analysis, test-discov
 
 | Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| Composer install/update conflict | Incompatible PHP version (`^8.5`), Pest (`^5.3.7`), or PHPStan (`^2.3.5`) constraints | Run `composer why-not aiarmada/dune '*'` (or pass a specific version) and align PHP / dev tooling versions. |
+| Composer install/update conflict | Incompatible PHP version (`^8.5`), Pest (`^5.3.7`), or PHPStan (`^2.3.5`) constraints | Run `composer require aiarmada/dune:dev-main --dev --dry-run` (or pass your target version) and align PHP / dev tooling versions. |
 | Test namespace reported in `autoload` | `Tests\*` or a `tests/` directory lives under Composer `autoload.psr-4` | Move test PSR-4 mappings cleanly into `autoload-dev`. |
 | Ambiguous or symlinked source roots | Overlapping PSR-4 folders, duplicate namespaces across paths, or symlinks inside source/`tests/`/`.dune/` | Replace symlinks with real directories/files and give each PSR-4 namespace an unambiguous directory. |
 | Abstract or missing manifest writer | Class listed in `feature.json` `owns` is abstract, missing, or outside `Actions\`/`Persistence\` | Point ownership to concrete `final` classes inside `Actions\` or `Persistence\`. |

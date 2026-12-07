@@ -25,7 +25,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `coverage` | — | Prints the machine-readable [rule coverage registry](../resources/rule-coverage.json). |
 | `verify:map` | — | Validates H2 section structure, `Preconditions:`, code fences, HTML comments, and regular-file constraints under `verify/feature-map/*.md`. |
 | `verify:run` | `<journey> [--dry-run]` | Executes a declared `verify/harness.json` journey (`launch` -> `doctor` -> `drive` -> `evidence` -> `cleanup`) and verifies non-empty artifacts survive cleanup. |
-| `routes:snapshot` | — | Captures sorted application routes (`bin/route-snapshot.php`, resolving the HTTP kernel and running `route:list --json -vv`) to stdout for migration comparison. |
+| `routes:snapshot` | — | Captures sorted application routes (`artisan route:list --json -vv` with `bin/route-snapshot.php` preloaded so `artisan` bootstrap state is preserved and `HttpKernel` resolves) to stdout for migration comparison. |
 | `routes:compare` | `<before.json> <after.json>` | Compares two route snapshots and fails if route signatures diverge. |
 | `cache:check` | — | Runs isolated `platform:cache`, `config:cache`, and `route:cache` in a temporary `0700` directory via `APP_*_CACHE` env vars without modifying live `bootstrap/cache/*.php` files, resolves the HTTP kernel during route capture, rejects empty middleware on project-owned routes, and compares cached vs. uncached routes. |
 | `tests:discover` | `<new-dir>` | Captures Pest discovery XML and path/dataset metadata into a fresh directory. |

@@ -337,3 +337,62 @@ it('does not strip Pest root prefixes from native PHPUnit test classes during re
         ))->toBe([]);
     });
 });
+
+it('reconciles native PHPUnit classes inside P namespaces and nested discovery checkouts', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $outer = $base->root.'/outer';
+        $inner = $outer.'/inner';
+
+        $resolvedOuter = str_replace('\\', '/', realpath($base->root) ?: $base->root).'/outer';
+        $sanitizedInnerPath = (string) preg_replace('/[^\p{L}\p{N}\\\\]/u', '', str_replace('/', '\\', ucfirst(ltrim($resolvedOuter.'/inner', '/'))));
+        $nativeNamespace = 'P\\'.$sanitizedInnerPath.'\\Tests';
+
+        $writeSuite = static function (string $dir) use ($vendorTarget, $nativeNamespace): void {
+            foreach (['app', 'tests'] as $sub) {
+                if (! is_dir($dir.'/'.$sub)) {
+                    mkdir($dir.'/'.$sub, 0775, true);
+                }
+            }
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+            file_put_contents($dir.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+            file_put_contents($dir.'/tests/PestOneTest.php', "<?php declare(strict_types=1);\nit('one', fn () => expect(true)->toBeTrue());\n");
+            file_put_contents($dir.'/tests/PestTwoTest.php', "<?php declare(strict_types=1);\nit('two', fn (int \$v) => expect(\$v)->toBeInt())->with([1, 2]);\n");
+            file_put_contents($dir.'/tests/NativeTest.php', "<?php declare(strict_types=1);\nnamespace {$nativeNamespace};\nuse PHPUnit\\Framework\\Attributes\\DataProvider;\nuse PHPUnit\\Framework\\TestCase;\nfinal class NativeTest extends TestCase {\n    public static function cases(): array { return [[1], [2]]; }\n    #[DataProvider('cases')]\n    public function testNative(int \$v): void { self::assertGreaterThan(0, \$v); }\n}\n");
+            if (! file_exists($dir.'/vendor') && ! is_link($dir.'/vendor')) {
+                symlink($vendorTarget, $dir.'/vendor');
+            }
+        };
+
+        $sibling = $base->root.'/sibling';
+        $writeSuite($inner);
+        $writeSuite($sibling);
+        foreach (['app', 'tests'] as $sub) {
+            if (! is_dir($outer.'/'.$sub)) {
+                mkdir($outer.'/'.$sub, 0775, true);
+            }
+        }
+        file_put_contents($outer.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+        file_put_contents($outer.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>inner/tests</directory></testsuite></testsuites></phpunit>');
+        symlink($vendorTarget, $outer.'/vendor');
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+        $shard2Dir = $base->root.'/shard-2';
+
+        expect(new Runner($inner, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($sibling, $executor)->run(['tests:shard', $discoveryDir, '1/2', $shard1Dir]))->toBe(0)
+            ->and(new Runner($sibling, $executor)->run(['tests:shard', $discoveryDir, '2/2', $shard2Dir]))->toBe(0)
+            ->and(new Runner($inner, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir, $shard2Dir]))->toBe(0);
+
+        $nestedDiscovery = $base->root.'/nested-discovery';
+        $nestedShard = $base->root.'/nested-shard';
+        $writeSuite($outer);
+        file_put_contents($outer.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+
+        expect(new Runner($inner, $executor)->run(['tests:discover', $nestedDiscovery]))->toBe(0)
+            ->and(new Runner($outer, $executor)->run(['tests:shard', $nestedDiscovery, '1/1', $nestedShard]))->toBe(0)
+            ->and(new Runner($inner, $executor)->run(['tests:reconcile', $nestedDiscovery, $nestedShard]))->toBe(0);
+    });
+});

@@ -193,7 +193,7 @@ final readonly class Runner
                 throw new RuntimeException('Pest did not produce the required execution report.');
             }
 
-            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities'], $metadata['root'], $metadata['pestRoot']));
+            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities'], $metadata['root'], $metadata['pestRoot'], $metadata['files']));
         } finally {
             foreach ([$xml, $map, $junit] as $file) {
                 if (is_file($file)) {
@@ -418,7 +418,7 @@ final readonly class Runner
         ksort($executionRoots);
         ksort($executionPestRoots);
 
-        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'], $metadata['root'], array_values($executionRoots), $metadata['pestRoot'], array_values($executionPestRoots))]);
+        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'], $metadata['root'], array_values($executionRoots), $metadata['pestRoot'], array_values($executionPestRoots), $metadata['files'])]);
     }
 
     /** @param list<string> $args */
@@ -459,11 +459,17 @@ final readonly class Runner
             'APP_SERVICES_CACHE' => $tempDir.'/services.php',
             'APP_PACKAGES_CACHE' => $tempDir.'/packages.php',
         ];
+        $originsPath = $tempDir.'/route-origins.json';
+        $beforeEnvironment = [
+            ...$environment,
+            'APP_SERVICES_CACHE' => $tempDir.'/before-services.php',
+            'DUNE_ROUTE_ORIGINS_FILE' => $originsPath,
+        ];
         $result = 0;
         $platformAttempted = false;
         $primary = null;
         try {
-            $beforeRaw = $this->captureRawRoutes($environment);
+            $beforeRaw = $this->captureRawRoutes($beforeEnvironment);
             $before = RouteSnapshot::decode($beforeRaw);
             if ($platform) {
                 $catalogClass = 'App\\'.'Platform\\FeatureCatalog';
@@ -498,11 +504,20 @@ final readonly class Runner
             }
             if ($result === 0) {
                 $afterRaw = $this->captureRawRoutes($environment);
+                /** @var array<string, list<string>> $routeOrigins */
+                $routeOrigins = [];
+                if (is_file($originsPath) && ! is_link($originsPath)) {
+                    foreach (JsonDocument::decode($this->readEvidence($originsPath), 'route origins') as $signature => $origins) {
+                        if (is_array($origins)) {
+                            $routeOrigins[$signature] = array_values(array_filter($origins, is_string(...)));
+                        }
+                    }
+                }
                 $comparison = RouteSnapshot::compare($before, RouteSnapshot::decode($afterRaw));
                 [$featureNamespaces, $featurePaths] = $this->projectRoutePrefixes();
                 $emptyFeatureMiddleware = array_values(array_unique([
-                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($beforeRaw, $featureNamespaces, $featurePaths),
-                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($afterRaw, $featureNamespaces, $featurePaths),
+                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($beforeRaw, $featureNamespaces, $featurePaths, $routeOrigins),
+                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($afterRaw, $featureNamespaces, $featurePaths, $routeOrigins),
                 ]));
                 $payload = [...$comparison, 'routesCached' => $routesCached];
                 if ($emptyFeatureMiddleware !== []) {
@@ -582,11 +597,16 @@ final readonly class Runner
     private function routesSnapshot(): int
     {
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
+        $environment = ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php'];
+        $autoload = $this->routeSnapshotAutoload($root);
+        if ($autoload !== null) {
+            $environment['DUNE_ROUTE_SNAPSHOT_AUTOLOAD'] = $autoload;
+        }
 
         return $this->executor->execute(
             $this->routeSnapshotCommand($root),
             $root,
-            ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php'],
+            $environment,
         );
     }
 
@@ -596,15 +616,30 @@ final readonly class Runner
     private function captureRawRoutes(array $environment): string
     {
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
+        $autoload = $this->routeSnapshotAutoload($root);
+        if ($autoload !== null) {
+            $environment['DUNE_ROUTE_SNAPSHOT_AUTOLOAD'] = $autoload;
+        }
 
         return $this->executor->capture($this->routeSnapshotCommand($root), $root, $environment);
+    }
+
+    private function routeSnapshotAutoload(string $root): ?string
+    {
+        foreach ([$root.'/vendor/autoload.php', $this->project->root.'/vendor/autoload.php'] as $candidate) {
+            if (is_file($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> */
     private function routeSnapshotCommand(string $root): array
     {
-        if (is_file($root.'/bootstrap/app.php') && is_file($root.'/vendor/autoload.php')) {
-            return [PHP_BINARY, dirname(__DIR__).'/bin/route-snapshot.php'];
+        if (is_file($root.'/bootstrap/app.php') && $this->routeSnapshotAutoload($root) !== null) {
+            return [PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/route-snapshot.php', 'artisan', 'route:list', '--json', '-vv'];
         }
 
         return [PHP_BINARY, 'artisan', 'route:list', '--json', '-vv'];
@@ -618,10 +653,20 @@ final readonly class Runner
         $appDir = $this->project->applicationDirectory();
         foreach ($this->project->sources() as $source) {
             $namespaces[] = rtrim($source['namespace'], '\\').'\\';
-            $sourcePath = rtrim($source['path'], '/');
-            $paths[] = $sourcePath.'/';
-            if ($appDir !== null && $appDir !== '' && str_starts_with($sourcePath, $appDir.'/')) {
-                $paths[] = substr($sourcePath, strlen($appDir) + 1).'/';
+        }
+        $trimmedRoot = ltrim($this->project->root, '/');
+        foreach ($this->project->paths() as $path) {
+            if (preg_match('~(^|/)tests$~D', $path) === 1) {
+                continue;
+            }
+            $trimmed = rtrim($path, '/');
+            $paths[] = $trimmed.'/';
+            if ($appDir !== null && $appDir !== '' && str_starts_with($trimmed, $appDir.'/')) {
+                $paths[] = substr($trimmed, strlen($appDir) + 1).'/';
+            }
+            $paths[] = $this->project->root.'/'.$trimmed.'/';
+            if ($trimmedRoot !== '') {
+                $paths[] = $trimmedRoot.'/'.$trimmed.'/';
             }
         }
 

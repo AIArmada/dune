@@ -67,11 +67,11 @@ Execution invariants:
 Strict test enforcement (`bin/dune tests`):
 - `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters.
 - Test impact analysis is explicitly disabled (`--no-tia`). Strict failure flags (`--fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite`) are always active.
-- Every `*Test.php` in root/package `tests/` MUST be discovered by Pest, except pure abstract declaration-only `*Test.php` base classes (any concrete class or top-level Pest calls like `it()`/`test()` removes the exemption).
+- Every `*Test.php` in root/package `tests/` MUST be discovered by Pest, except pure abstract declaration-only `*Test.php` base classes (any concrete class or top-level Pest calls like `it()`/`test()` removes the exemption). Keep suites run via Dune in `*Test.php` files (Pest 5.4's JUnit subscriber does not support `.phpt` files in unsharded or sharded runs).
 - Empty discovery fails (`Discovery selected no test identities.`).
 - Worker parallelism: serial default; opt in via `DUNE_TEST_PROCESSES=auto` or `1`..`32`.
 
-Distributed shard pipeline (parent directories like `artifacts/` must exist before creating new shard/discovery output subdirectories; Pest 5.4 `--shard` executes `*Test.php` suites rather than `.phpt` files):
+Distributed shard pipeline (parent directories like `artifacts/` must exist before creating new shard/discovery output subdirectories; keep suites run via Dune in `*Test.php` files because Pest 5.4's JUnit subscriber does not support `.phpt` files in unsharded or sharded runs):
 1. Discovery job (full suite checkout):
    ```sh
    mkdir -p artifacts

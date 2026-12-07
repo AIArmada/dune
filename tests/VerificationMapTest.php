@@ -187,4 +187,16 @@ it('rejects non-rendering Markdown constructs after Preconditions while allowing
     foreach ($rejected as $name => [$markdown, $expected]) {
         expect(implode("\n", VerificationMap::validate($markdown, $name)))->toContain($expected);
     }
+
+    foreach ([
+        'zwsp-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&ZeroWidthSpace;\n## Gotchas\nNone.\n",
+        'zwnj-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&zwnj;\n## Gotchas\nNone.\n",
+        'zwsp-literal.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n\u{200B}\u{FEFF}\n## Gotchas\nNone.\n",
+        'zwsp-heading.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with &ZeroWidthSpace;\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
+    ] as $name => $markdown) {
+        expect(VerificationMap::validate($markdown, $name))->not->toBe([]);
+    }
+
+    $zwjText = "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\nRun 👨‍👩‍👧 check.\n## Gotchas\nNone.\n";
+    expect(VerificationMap::validate($zwjText, 'zwj-visible.md'))->toBe([]);
 });

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\RouteOriginProvider;
+use AIArmada\Dune\RouteSnapshot;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
 use Symfony\Component\Process\Process;
@@ -184,6 +186,16 @@ PHP,
             );
             $pathProbe->mustRun();
             expect($pathProbe->getOutput())->toBe($project->root.'/bootstrap/cache/custom.php');
+
+            if (DIRECTORY_SEPARATOR === '/') {
+                $winDriveProbe = new Process(
+                    [PHP_BINARY, '-r', 'require '.var_export($project->root.'/vendor/autoload.php', true).'; echo App\\Platform\\FeatureCatalog::cachePath('.var_export($project->root, true).');'],
+                    $sibling,
+                    ['APP_PLATFORM_CACHE' => 'C:/platform.php'],
+                );
+                $winDriveProbe->mustRun();
+                expect($winDriveProbe->getOutput())->toBe($project->root.'/C:/platform.php');
+            }
         } finally {
             @rmdir($sibling);
         }
@@ -321,5 +333,83 @@ it('captures expanded middleware with -vv, rejects empty feature middleware, and
         } finally {
             putenv($previousTmp === false ? 'TMPDIR' : 'TMPDIR='.$previousTmp);
         }
+    });
+});
+
+it('detects empty middleware in routes files, sibling monorepo packages, and project shortcut redirects while allowing health and vendor routes', function (): void {
+    $raw = json_encode([
+        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'web-closure', 'name' => 'web.closure', 'action' => 'Closure', 'path' => 'routes/web.php:5', 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'pkg-closure', 'name' => 'pkg.closure', 'action' => 'Closure', 'path' => 'tmp/mono/packages/pkg/src/routes.php:9', 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'ANY', 'uri' => 'feature-redirect', 'name' => 'feature.redirect', 'action' => 'Illuminate\\Routing\\RedirectController', 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'web-view', 'name' => 'web.view', 'action' => 'Illuminate\\Routing\\ViewController', 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'ANY', 'uri' => 'vendor-redirect', 'name' => 'vendor.redirect', 'action' => 'Illuminate\\Routing\\RedirectController', 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'up', 'name' => null, 'action' => 'Illuminate\\Foundation\\Http\\Controllers\\HealthCheck', 'path' => null, 'vendor' => false, 'middleware' => []],
+    ], JSON_THROW_ON_ERROR);
+    $origins = [
+        json_encode([null, 'ANY', 'feature-redirect', 'feature.redirect'], JSON_THROW_ON_ERROR) => ['/tmp/mono/apps/web/app/Platform/PlatformServiceProvider.php'],
+        json_encode([null, 'GET|HEAD', 'web-view', 'web.view'], JSON_THROW_ON_ERROR) => [RouteOriginProvider::ROUTE_SERVICE_PROVIDER_ORIGIN],
+        json_encode([null, 'ANY', 'vendor-redirect', 'vendor.redirect'], JSON_THROW_ON_ERROR) => ['/tmp/mono/vendor/acme/pkg/src/PkgServiceProvider.php'],
+        json_encode([null, 'GET|HEAD', 'up', null], JSON_THROW_ON_ERROR) => [RouteOriginProvider::ROUTE_SERVICE_PROVIDER_ORIGIN],
+    ];
+    $empty = RouteSnapshot::emptyFeatureMiddlewareRoutes(
+        $raw,
+        ['App\\', 'Acme\\Pkg\\'],
+        ['app/', 'routes/', 'tmp/mono/packages/pkg/src/', '/tmp/mono/apps/web/app/'],
+        $origins,
+    );
+    expect($empty)->toBe([
+        'GET|HEAD web-closure',
+        'GET|HEAD pkg-closure',
+        'ANY feature-redirect',
+        'GET|HEAD web-view',
+    ]);
+
+    duneFixture([
+        'composer.json' => json_encode([
+            'name' => 'example/mono',
+            'autoload' => ['psr-4' => ['Example\\Pkg\\' => 'packages/pkg/src/']],
+            'extra' => ['dune' => ['application' => 'demo']],
+        ], JSON_THROW_ON_ERROR),
+        'packages/pkg/composer.json' => json_encode([
+            'name' => 'example/pkg',
+            'autoload' => ['psr-4' => ['Example\\Pkg\\' => 'src/']],
+        ], JSON_THROW_ON_ERROR),
+        'packages/pkg/src/routes.php' => '<?php',
+        'demo/composer.json' => json_encode([
+            'name' => 'example/web',
+            'autoload' => ['psr-4' => ['App\\' => 'app/']],
+        ], JSON_THROW_ON_ERROR),
+        'demo/app/Platform/FeatureCatalog.php' => '<?php declare(strict_types=1); namespace App\\Platform; final class FeatureCatalog {}',
+        'demo/routes/web.php' => '<?php',
+        'demo/artisan' => '',
+    ], function (Project $project): void {
+        $executor = new readonly class($project) implements ProcessExecutor
+        {
+            public function __construct(private Project $project) {}
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                foreach (['platform:cache' => 'APP_PLATFORM_CACHE', 'config:cache' => 'APP_CONFIG_CACHE', 'route:cache' => 'APP_ROUTES_CACHE'] as $artisan => $key) {
+                    if ($command[2] === $artisan) {
+                        file_put_contents($environment[$key], 'test');
+                    }
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                if (($command[1] ?? null) === '-r') {
+                    return $environment['APP_PLATFORM_CACHE'];
+                }
+                $pkgClosure = ltrim($this->project->root, '/').'/packages/pkg/src/routes.php:4';
+
+                return json_encode([
+                    ['method' => 'GET|HEAD', 'uri' => 'sibling', 'action' => 'Closure', 'path' => $pkgClosure, 'vendor' => false, 'middleware' => []],
+                ], JSON_THROW_ON_ERROR);
+            }
+        };
+        expect(new Runner($project->root, $executor)->run(['cache:check']))->toBe(1);
     });
 });

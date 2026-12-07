@@ -170,6 +170,9 @@ final readonly class Architecture
                     $declaredTrait = isset($classLike->namespacedName) ? $classLike->namespacedName->toString() : $classLike->name->toString();
                     foreach ($usedTraits as $traitName) {
                         $traitUses[$declaredTrait][] = $traitName;
+                    }
+                } elseif ($classLike instanceof Node\Stmt\Enum_) {
+                    foreach ($usedTraits as $traitName) {
                         $traitHasUsers[$traitName] = true;
                     }
                 }
@@ -195,6 +198,17 @@ final readonly class Architecture
                 foreach ($traitUses[$modelTrait] ?? [] as $nestedTrait) {
                     if (! isset($modelTraits[$nestedTrait])) {
                         $modelTraits[$nestedTrait] = true;
+                        $changed = true;
+                    }
+                }
+            }
+        } while ($changed);
+        do {
+            $changed = false;
+            foreach (array_keys($traitHasUsers) as $usedTrait) {
+                foreach ($traitUses[$usedTrait] ?? [] as $nestedTrait) {
+                    if (! isset($traitHasUsers[$nestedTrait])) {
+                        $traitHasUsers[$nestedTrait] = true;
                         $changed = true;
                     }
                 }

@@ -191,11 +191,12 @@ final readonly class TestInventory
 
     /**
      * @param  array<string, mixed>  $identities
+     * @param  array<string, mixed>|null  $pestFiles
      * @return list<string>
      */
-    public function executionErrors(string $discovery, string $execution, array $identities, ?string $discoveryRoot = null, ?string $discoveryPestRoot = null): array
+    public function executionErrors(string $discovery, string $execution, array $identities, ?string $discoveryRoot = null, ?string $discoveryPestRoot = null, ?array $pestFiles = null): array
     {
-        return $this->distributedExecutionErrors($discovery, [$execution], $identities, $discoveryRoot, null, $discoveryPestRoot);
+        return $this->distributedExecutionErrors($discovery, [$execution], $identities, $discoveryRoot, null, $discoveryPestRoot, null, $pestFiles);
     }
 
     /**
@@ -203,9 +204,10 @@ final readonly class TestInventory
      * @param  array<string, mixed>  $identities
      * @param  list<?string>|null  $executionRoots
      * @param  list<?string>|null  $executionPestRoots
+     * @param  array<string, mixed>|null  $pestFiles
      * @return list<string>
      */
-    public function distributedExecutionErrors(string $discovery, array $executions, array $identities, ?string $discoveryRoot = null, ?array $executionRoots = null, ?string $discoveryPestRoot = null, ?array $executionPestRoots = null): array
+    public function distributedExecutionErrors(string $discovery, array $executions, array $identities, ?string $discoveryRoot = null, ?array $executionRoots = null, ?string $discoveryPestRoot = null, ?array $executionPestRoots = null, ?array $pestFiles = null): array
     {
         $selected = new DOMDocument;
         if (! $selected->loadXML($discovery, LIBXML_NONET) || $selected->documentElement?->localName !== 'testSuite' || $selected->doctype !== null) {
@@ -222,7 +224,10 @@ final readonly class TestInventory
                 throw new RuntimeException('Missing execution identity for discovered test: '.$id);
             }
             $selectedIds[$id] = true;
-            $isPest = str_starts_with($id, 'P\\');
+            $rawClass = explode('::', $id, 2)[0];
+            $isPest = $pestFiles !== null
+                ? array_key_exists($rawClass, $pestFiles)
+                : str_starts_with($id, 'P\\');
             $normalizedKey = $isPest
                 ? self::normalizeExecutionIdentity($key, $discoveryRoot, $discoveryPestRoot)
                 : $key;
@@ -348,21 +353,23 @@ final readonly class TestInventory
             return null;
         }
         if (str_starts_with($normalized, '/')) {
-            if (str_starts_with($normalized, $this->project->root.'/')) {
+            $relative = $this->stripRootPrefix($normalized, $alternateRoot);
+            if ($relative === null && str_starts_with($normalized, $this->project->root.'/')) {
                 $relative = substr($normalized, strlen($this->project->root) + 1);
-            } elseif ($alternateRoot !== null && $alternateRoot !== '' && str_starts_with($normalized, rtrim(str_replace('\\', '/', $alternateRoot), '/').'/')) {
-                $prefix = rtrim(str_replace('\\', '/', $alternateRoot), '/').'/';
-                $relative = substr($normalized, strlen($prefix));
-            } else {
+            }
+            if ($relative === null) {
                 $real = realpath($normalized);
                 if ($real === false) {
                     return null;
                 }
                 $realNormalized = str_replace('\\', '/', $real);
-                if (! str_starts_with($realNormalized, $this->project->root.'/')) {
-                    return null;
+                $relative = $this->stripRootPrefix($realNormalized, $alternateRoot);
+                if ($relative === null && str_starts_with($realNormalized, $this->project->root.'/')) {
+                    $relative = substr($realNormalized, strlen($this->project->root) + 1);
                 }
-                $relative = substr($realNormalized, strlen($this->project->root) + 1);
+            }
+            if ($relative === null) {
+                return null;
             }
         } else {
             $relative = ltrim($normalized, './');
@@ -386,6 +393,25 @@ final readonly class TestInventory
         }
 
         return $relative;
+    }
+
+    private function stripRootPrefix(string $path, ?string $alternateRoot): ?string
+    {
+        if ($alternateRoot === null || $alternateRoot === '') {
+            return null;
+        }
+        $candidates = [rtrim(str_replace('\\', '/', $alternateRoot), '/')];
+        $resolved = realpath($alternateRoot);
+        if ($resolved !== false) {
+            $candidates[] = rtrim(str_replace('\\', '/', $resolved), '/');
+        }
+        foreach (array_unique($candidates) as $rootPrefix) {
+            if ($rootPrefix !== '' && str_starts_with($path, $rootPrefix.'/')) {
+                return substr($path, strlen($rootPrefix) + 1);
+            }
+        }
+
+        return null;
     }
 
     private function isAbstractTestBaseFile(string $relative): bool

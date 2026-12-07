@@ -5,7 +5,7 @@ description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership
 
 ## 1. Post-require bootstrap (`vendor/bin/dune`)
 
-After `composer require aiarmada/dune --dev`:
+After adding `aiarmada/dune` to `require-dev`:
 1. Classify (`extra.dune.application` host; `extra.dune.ci="external"` after deleting `.github/workflows/dune.yml`):
    - **App** (`artisan`): `scaffold:app --apply`; register `App\Platform\PlatformServiceProvider` once in `bootstrap/providers.php`.
    - **Focused pkg**: `scaffold:focused <src> <Name> --apply`.

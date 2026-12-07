@@ -73,14 +73,16 @@ final class RouteSnapshot
     /**
      * @param  list<string>  $featureNamespaces
      * @param  list<string>  $featurePaths
+     * @param  array<string, list<string>>  $routeOrigins
      * @return list<string>
      */
-    public static function emptyFeatureMiddlewareRoutes(string $raw, array $featureNamespaces, array $featurePaths): array
+    public static function emptyFeatureMiddlewareRoutes(string $raw, array $featureNamespaces, array $featurePaths, array $routeOrigins = []): array
     {
         $rows = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
         if (! is_array($rows) || ! array_is_list($rows)) {
             throw new RuntimeException('Expected an artisan route:list --json array.');
         }
+        $isProjectPath = static fn (string $candidate): bool => $candidate !== '' && array_any($featurePaths, static fn (string $prefix): bool => str_starts_with($candidate, $prefix));
         $empty = [];
         foreach ($rows as $row) {
             if (! is_object($row)) {
@@ -93,10 +95,23 @@ final class RouteSnapshot
             if (($data['vendor'] ?? false) === true) {
                 continue;
             }
+            $domain = is_string($data['domain'] ?? null) ? $data['domain'] : null;
+            $name = is_string($data['name'] ?? null) ? $data['name'] : null;
+            $method = is_string($data['method']) ? $data['method'] : '';
+            $uri = is_string($data['uri']) ? $data['uri'] : '';
             $action = is_string($data['action'] ?? null) ? ltrim($data['action'], '\\') : '';
             $path = is_string($data['path'] ?? null) ? str_replace('\\', '/', $data['path']) : '';
+            $signature = json_encode([$domain, $method, $uri, $name], JSON_THROW_ON_ERROR);
+            $matchedOrigins = $routeOrigins[$signature] ?? [];
+            $isFrameworkShortcut = in_array($action, ['Illuminate\\Routing\\RedirectController', 'Illuminate\\Routing\\ViewController'], true);
+            $hasProjectOrigin = array_any(
+                $matchedOrigins,
+                static fn (string $origin): bool => ($origin === RouteOriginProvider::ROUTE_SERVICE_PROVIDER_ORIGIN && $isFrameworkShortcut)
+                    || $isProjectPath(str_replace('\\', '/', $origin)),
+            );
             $isFeature = ($action !== '' && array_any($featureNamespaces, static fn (string $prefix): bool => str_starts_with($action, $prefix)))
-                || ($path !== '' && array_any($featurePaths, static fn (string $prefix): bool => str_starts_with($path, $prefix)));
+                || $isProjectPath($path)
+                || $hasProjectOrigin;
             if (! $isFeature) {
                 continue;
             }

@@ -7,9 +7,10 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
 ## Step-by-step adoption plan
 
 1. **Pin a clean git baseline, require Dune, and snapshot existing routes.**
-   Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
+   Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). For nested-host monorepos, set `extra.dune.application` in root `composer.json` **before** capturing route snapshots. Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
    ```sh
-   composer require aiarmada/dune --dev
+   composer config repositories.dune vcs https://github.com/AIArmada/dune
+   composer require aiarmada/dune:dev-main --dev
    vendor/bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 

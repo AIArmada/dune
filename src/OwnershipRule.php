@@ -1221,7 +1221,9 @@ final class OwnershipRule implements Rule
                 || $this->stmtListMutatesOrAliasesThisTable($node->expr, $reflection, $localFunctions, $node->returnsByRef());
         }
         if (($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef)
-            && ($this->lvalueWritesThisTable($node->var) || ($node instanceof Node\Expr\AssignRef && $this->isThisProtectedModelProperty($node->expr)))
+            && ($this->lvalueWritesThisTable($node->var)
+                || ($node instanceof Node\Expr\AssignRef && $this->isThisProtectedModelProperty($node->expr))
+                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isThisProtectedModelProperty($node->expr)))
         ) {
             return true;
         }
@@ -1233,7 +1235,7 @@ final class OwnershipRule implements Rule
         if ($node instanceof Node\Stmt\Foreach_
             && (($node->keyVar !== null && $this->lvalueWritesThisTable($node->keyVar))
                 || $this->lvalueWritesThisTable($node->valueVar)
-                || ($node->byRef && $this->isThisProtectedModelProperty($node->expr)))
+                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isThisProtectedModelProperty($node->expr)))
         ) {
             return true;
         }
@@ -1360,11 +1362,21 @@ final class OwnershipRule implements Rule
         return false;
     }
 
+    private function lvalueHasByRefBinding(Node $expr): bool
+    {
+        if (! $expr instanceof Node\Expr\Array_ && ! $expr instanceof Node\Expr\List_) {
+            return false;
+        }
+
+        return array_any($expr->items, fn ($item) => $item !== null && ($item->byRef || $this->lvalueHasByRefBinding($item->value)));
+    }
+
     private function mutatesOrAliasesQueryBuilderFrom(Node $node, Scope $scope): bool
     {
         if ($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef) {
             return $this->containsQueryBuilderFromFetch($node->var, $scope)
-                || ($node instanceof Node\Expr\AssignRef && $this->isQueryBuilderFromFetch($node->expr, $scope));
+                || ($node instanceof Node\Expr\AssignRef && $this->isQueryBuilderFromFetch($node->expr, $scope))
+                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isQueryBuilderFromFetch($node->expr, $scope));
         }
         if ($node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec) {
             return $this->isQueryBuilderFromFetch($node->var, $scope);
@@ -1375,7 +1387,7 @@ final class OwnershipRule implements Rule
         if ($node instanceof Node\Stmt\Foreach_) {
             return ($node->keyVar !== null && $this->containsQueryBuilderFromFetch($node->keyVar, $scope))
                 || $this->containsQueryBuilderFromFetch($node->valueVar, $scope)
-                || ($node->byRef && $this->isQueryBuilderFromFetch($node->expr, $scope));
+                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isQueryBuilderFromFetch($node->expr, $scope));
         }
         if ($node instanceof Node\Stmt\Unset_) {
             return array_any($node->vars, fn (Node\Expr $var): bool => $this->isQueryBuilderFromFetch($var, $scope));
