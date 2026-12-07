@@ -6,6 +6,8 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
 
 ## Step-by-step adoption plan
 
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) for the complete sequence and acceptance criteria. This guide expands the existing-project migration steps.
+
 1. **Pin a clean git baseline, require Dune, and snapshot existing routes.**
    Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). For nested-host monorepos, set `extra.dune.application` in root `composer.json` **before** capturing route snapshots. Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
    ```sh
@@ -21,6 +23,8 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
      vendor/bin/dune install --dry-run
      vendor/bin/dune install
      ```
+
+   Read the published `dune-development` skill and all references; run `vendor/bin/dune rules`, `vendor/bin/dune inventory` and `vendor/bin/dune doctor` before scaffolding.
 
 3. **Scaffold `Platform/` and create feature manifests first.**
    Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
@@ -41,10 +45,14 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
    ```sh
    vendor/bin/dune routes:snapshot > /tmp/routes-after.json
    vendor/bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
-   vendor/bin/dune cache:check
+   vendor/bin/dune format
+   vendor/bin/dune refactor
+   vendor/bin/dune format
+   vendor/bin/dune sync
+   vendor/bin/dune doctor
    composer ci
    ```
-   Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan platform:cache`.
+   Complete applicable verification maps and journeys; do not treat route parity alone as behavioral proof. Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan platform:cache`.
 
 7. **Report generic framework defects cleanly.**
    If you hit a genuine false positive on valid Laravel/PHP patterns, isolate a minimal positive and negative reproduction against the current commit instead of adding project-specific waivers or suppressions.

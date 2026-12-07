@@ -16,7 +16,7 @@ it('installs agent context without Boost and preserves consumer instructions', f
         $installer->install();
         $guidelines = file_get_contents($project->root.'/AGENTS.md');
         expect($guidelines)->toStartWith("# Project policy\n\nKeep consumer instructions.\n")
-            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->')
+            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->', 'Composer require alone does not publish agent context', 'composer ci', 'bootstrap-and-conversion.md')
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/bootstrap-and-conversion.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'))

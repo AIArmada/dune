@@ -19,7 +19,7 @@ composer config repositories.dune vcs https://github.com/AIArmada/dune
 composer require aiarmada/dune:dev-main --dev
 ```
 
-Next, preview what Dune will configure before writing any files, then install and verify:
+Composer require alone does not publish agent context or configure the project. Read the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) (bundled at `vendor/aiarmada/dune/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md`) before runtime changes. Classify the repository, normalize its Composer/test/CI configuration and capture existing Laravel routes before conversion. Next, preview what Dune will configure before writing any files, then install and verify:
 
 ```sh
 vendor/bin/dune install --dry-run
@@ -35,11 +35,18 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 ```
 
-Once installed, run the full check and test gate:
+Read the published skill and all references; inspect `vendor/bin/dune rules` and `vendor/bin/dune inventory`. Preview/apply the appropriate runtime scaffolds, wire providers, create manifests and migrate existing capabilities by hard cutover. Add real tests, then execute the full completion gate:
 
 ```sh
-composer test
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+composer ci
 ```
+
+Complete applicable behavioral verification and a clean `--no-dev` production installation as described in the canonical protocol. Use `composer test` for development feedback, not as the sole adoption gate.
 
 > **Note for brand-new repositories:** Strict test discovery requires at least one real test file before `composer test` can pass. Review and commit the generated `.dune/*`, `AGENTS.md`, and `.agents/skills/dune-development/` files alongside your first feature or package test.
 

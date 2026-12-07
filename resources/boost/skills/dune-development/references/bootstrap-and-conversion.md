@@ -1,6 +1,18 @@
 # Agent Bootstrap and Conversion Protocol
 
-Execute this procedure immediately after adding `aiarmada/dune` to `require-dev`.
+This is the canonical post-require adoption protocol for human developers and coding agents. Execute it immediately after adding `aiarmada/dune` to root `require-dev`, before implementing features or declaring adoption complete.
+
+**First discovery:** Composer require alone does not install Dune configuration or publish agent instructions. With the default Composer vendor directory, read `vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md` and this bundled reference directly. When working on Dune itself, use the corresponding `resources/boost/` source files. After installation, use the published `.agents/skills/dune-development/` copies (or your configured agent destination). No Laravel Boost, Composer post-install hook, or bootable Artisan app is required for native publishing.
+
+## Required sequence
+
+1. Classify the repository and normalize its Composer, CI and test layout (sections 1–2). For an existing project, record a clean Git baseline and, for a Laravel host, capture the existing route snapshot before changing runtime code (section 5).
+2. Preview and execute Dune installation, then read the published skill and its references; inspect rules, inventory and doctor (section 3).
+3. Preview and apply the applicable runtime scaffolds, wire their providers and create manifests (section 4). For existing repositories, migrate capabilities and delete superseded implementations (section 5).
+4. Fix all ownership and architecture diagnostics at their root cause; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
+5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or `composer test` alone.
+
+For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, preview/apply applicable `scaffold:sync` changes, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
 
 ## 1. Repository classification matrix
 
@@ -43,11 +55,12 @@ Before running `vendor/bin/dune install`:
 
 ## 3. Initial setup sequence & agent resource sync
 
-Run in order:
+Run in order, after configuration normalization and any pre-conversion route snapshot:
 ```sh
 vendor/bin/dune install --dry-run
 vendor/bin/dune install
 ```
+Read the published `.agents/skills/dune-development/SKILL.md` and all three references before making runtime changes.
 Native agent-resource publishing runs automatically inside `install` / `sync`:
 - Always manages `<!-- dune:guidelines:start -->` ... `<!-- dune:guidelines:end -->` in `AGENTS.md` and `.agents/skills/dune-development/` (`SKILL.md` + `references/*.md`), preserving consumer text and unrelated skills.
 - Optional `extra.dune.agents` in root `composer.json` (array of `"claude_code"`, `"cursor"`, `"copilot"`) or supported agents in `boost.json` adds `CLAUDE.md`, `.claude/skills/`, `.cursor/skills/`, `.github/skills/`. Deselecting removes obsolete Dune blocks/directories without deleting consumer instructions.
@@ -89,7 +102,8 @@ Always preview without `--apply` first, inspect collisions, then apply:
   vendor/bin/dune scaffold:sync <source-root>
   vendor/bin/dune scaffold:sync <source-root> --apply
   vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format
-  vendor/bin/dune check && composer test
+  vendor/bin/dune sync && vendor/bin/dune doctor
+  composer ci
   ```
   `scaffold:sync` replaces ONLY canonical `Platform/` template files (`FeatureCatalog`, `CatalogScanner`, `ExtensionRegistry`, `FeatureModule`, `PlatformServiceProvider`, `CacheCommand`, `ClearCommand`), leaving `feature.json`, `FeatureServiceProvider`/`FeatureModule`, and `bootstrap/providers.php` untouched.
 
@@ -102,7 +116,7 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    composer require aiarmada/dune:dev-main --dev
    vendor/bin/dune routes:snapshot > /tmp/routes-before.json
    ```
-2. Fix `composer.json` autoload/test separation and run `vendor/bin/dune install --dry-run && vendor/bin/dune install`.
+2. Complete sections 1–3 in order, then scaffold and wire runtime components as specified in section 4.
 3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or non-Action/Persistence writers, unknown top-level keys, and duplicate JSON keys.
 4. Migrate one capability at a time:
    - Extract immutable `Api/` DTOs and contracts for cross-feature callers.
@@ -115,6 +129,22 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    vendor/bin/dune routes:snapshot > /tmp/routes-after.json
    vendor/bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
    vendor/bin/dune cache:check
-   composer ci
    ```
-   Test production `--no-dev` boot in an isolated/clean checkout (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) before final handoff.
+   Complete the full gate in section 6 before final handoff.
+
+## 6. Mandatory completion gate
+
+From the consumer repository root, with the project's disposable test services configured, run:
+
+```sh
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+composer ci
+```
+
+`composer ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
+
+Verify a clean, isolated production installation with `composer install --no-dev --optimize-autoloader --classmap-authoritative` and exercise the application's boot/cache commands or the package's relevant consumer integration; Dune must not be required at runtime. Review and commit generated configuration, Composer scripts, agent resources, runtime templates, feature manifests and tests. Report actual command results and any unverified gates; do not claim completion on skipped, failed, incomplete or unexecuted verification.

@@ -17,17 +17,29 @@ Install Dune as a development dependency (using the VCS repository while pre-rel
 ```sh
 composer config repositories.dune vcs https://github.com/AIArmada/dune
 composer require aiarmada/dune:dev-main --dev
+```
+
+**Do not stop after Composer require.** Before changing runtime code, humans and agents must read the bundled [canonical bootstrap and conversion protocol](resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) (installed at `vendor/aiarmada/dune/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md`). Classify and normalize the repository; for existing Laravel applications capture the original route inventory before conversion. Then:
+
+```sh
 vendor/bin/dune install --dry-run
 vendor/bin/dune install
 ```
 
 `vendor/bin/dune install` also publishes Dune's native AI coding agent guidelines (`AGENTS.md`) and `dune-development` skill (`.agents/skills/dune-development/`, including `SKILL.md` and `references/`) without requiring Laravel Boost. See [Agent guidance and Boost integration](docs/boost-integration.md) for configuring additional agent targets via `extra.dune.agents` or integrating with optional Laravel Boost (`vendor/bin/dune sync` after `php artisan boost:install` / `boost:update`).
 
-Next, run `vendor/bin/dune doctor` and add tests for your project, then run the full verification gate:
+Next, read the published skill and all references, inspect `vendor/bin/dune rules`, `vendor/bin/dune inventory` and `vendor/bin/dune doctor`, then preview/apply the appropriate scaffolds, wire providers, convert existing code and add tests. Finish with the full adoption gate:
 
 ```sh
-composer test
+vendor/bin/dune format
+vendor/bin/dune refactor
+vendor/bin/dune format
+vendor/bin/dune sync
+vendor/bin/dune doctor
+composer ci
 ```
+
+Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed resources and applicable platform templates, and repeat the gate.
 
 > Never hand-edit `.dune/*`, `.github/workflows/dune.yml`, or Dune-managed Composer scripts—use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` whenever layout or dependencies change. Custom Composer steps appended after Dune's mandatory gates in `test` / `ci` (as well as custom aliases like `arch:check` and filtered test commands) are automatically preserved.
 
