@@ -21,11 +21,14 @@ it('rejects traversal and NUL bytes in platform cache overrides', function (stri
 })->with(['../outside/platform.php', '/tmp/../platform.php', "cache\0.php"]);
 
 it('permits only verified Darwin system aliases and rejects nested symlinks', function (): void {
-    $root = tempnam(sys_get_temp_dir(), 'dune-path-');
+    $root = tempnam(PHP_OS_FAMILY === 'Darwin' ? '/tmp' : sys_get_temp_dir(), 'dune-path-');
     if ($root === false) {
         throw new RuntimeException('Cannot create path fixture.');
     }
     unlink($root);
+    if (PHP_OS_FAMILY === 'Darwin') {
+        $root = '/tmp/'.basename($root);
+    }
     mkdir($root);
     try {
         FeatureCatalog::assertNoSymlink($root.'/cache.php', $root);
