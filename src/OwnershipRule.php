@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use Closure;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
@@ -23,11 +24,14 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
 use Illuminate\Filesystem\FilesystemManager;
+use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
+use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Traits\ForwardsCalls;
 use PDO;
 use PDOStatement;
 use PhpParser\Node;
@@ -251,7 +255,7 @@ final class OwnershipRule implements Rule
 
         $type = $this->receiverType($node, $scope);
         $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class]);
-        $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', RedisConnection::class, 'Illuminate\Redis\RedisManager', 'Illuminate\Cache\CacheManager', FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class]);
+        $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, RedisConnectionImplementation::class, RedisConnection::class, RedisManager::class, CacheManager::class, FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
 
@@ -272,7 +276,7 @@ final class OwnershipRule implements Rule
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, self::RETARGETING_METHODS, true)) {
-            return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Use a concrete owning model or DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Preserve model scopes and use a concrete owning model target.')->identifier('architecture.writeOwner')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['when', 'unless'], true) && ! $this->safeConditionalCall($node, $scope)) {
@@ -491,8 +495,8 @@ final class OwnershipRule implements Rule
             Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
             ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class,
             Repository::class, Store::class, Filesystem::class,
-            'Illuminate\Redis\Connections\Connection', RedisConnection::class,
-            'Illuminate\Redis\RedisManager', 'Illuminate\Cache\CacheManager',
+            RedisConnectionImplementation::class, RedisConnection::class,
+            RedisManager::class, CacheManager::class,
             FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class,
             SchemaBuilder::class, Schema::class, PDO::class, PDOStatement::class,
         ]);
@@ -794,7 +798,7 @@ final class OwnershipRule implements Rule
                     return '';
                 } elseif ($database && $this->isA($this->receiverType($node, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class])) {
                     return null;
-                } elseif (! $database && $this->isA($this->receiverType($node, $scope), ['Illuminate\Cache\CacheManager', FilesystemManager::class, 'Illuminate\Redis\RedisManager', Cache::class, Storage::class, Redis::class])) {
+                } elseif (! $database && $this->isA($this->receiverType($node, $scope), [CacheManager::class, FilesystemManager::class, RedisManager::class, Cache::class, Storage::class, Redis::class])) {
                     return null;
                 }
             }
@@ -1160,7 +1164,7 @@ final class OwnershipRule implements Rule
                 return false;
             }
             $forward = $isRelation ? 'forwardDecoratedCallTo' : 'forwardCallTo';
-            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, \Illuminate\Support\Traits\ForwardsCalls::class], true)) {
+            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, ForwardsCalls::class], true)) {
                 return false;
             }
             if ($isRelation && $reflection->hasNativeMethod('getQuery') && $reflection->getNativeMethod('getQuery')->getDeclaringClass()->getName() !== Relation::class) {

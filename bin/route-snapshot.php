@@ -7,6 +7,7 @@ use AIArmada\Dune\RouteSnapshot;
 use Composer\Autoload\ClassLoader;
 use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Bootstrap\RegisterProviders;
 use Illuminate\Routing\Router;
 
 (static function (): void {
@@ -80,9 +81,8 @@ use Illuminate\Routing\Router;
             if (! class_exists(RouteOriginProvider::class) && is_file(dirname(__DIR__).'/src/RouteOriginProvider.php')) {
                 require_once dirname(__DIR__).'/src/RouteOriginProvider.php';
             }
-            $registerProviders = 'Illuminate\\Foundation\\Bootstrap\\RegisterProviders';
-            if (class_exists($registerProviders) && is_callable([$registerProviders, 'merge']) && class_exists(RouteOriginProvider::class)) {
-                [$registerProviders, 'merge']([RouteOriginProvider::class]);
+            if (class_exists(RegisterProviders::class) && class_exists(RouteOriginProvider::class)) {
+                RegisterProviders::merge([RouteOriginProvider::class]);
             }
         }
 

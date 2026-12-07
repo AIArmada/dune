@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use Illuminate\Foundation\Configuration\ApplicationBuilder;
-use Illuminate\Foundation\Http\Controllers\HealthCheck;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollection;
 use ReflectionClass;
@@ -26,7 +25,7 @@ final class RouteOriginCollection extends RouteCollection
 
     public function add(Route $route): Route
     {
-        $this->origins[$route] = $this->registrationOrigin($route);
+        $this->origins[$route] = $this->registrationOrigin();
 
         return parent::add($route);
     }
@@ -36,7 +35,7 @@ final class RouteOriginCollection extends RouteCollection
         return $this->origins[$route] ?? '';
     }
 
-    private function registrationOrigin(Route $route): string
+    private function registrationOrigin(): string
     {
         $framework = dirname((string) new ReflectionClass(RouteCollection::class)->getFileName(), 2).'/';
         $framework = RouteOriginProvider::normalizePath($framework).'/';
@@ -46,7 +45,7 @@ final class RouteOriginCollection extends RouteCollection
             if ($file === '' || $file === __FILE__ || $file === __DIR__.'/RouteOriginProvider.php') {
                 continue;
             }
-            if ($file === $healthRegistration && ltrim((string) $route->getControllerClass(), '\\') === HealthCheck::class) {
+            if ($file === $healthRegistration) {
                 return RouteOriginProvider::ROUTE_SERVICE_PROVIDER_ORIGIN;
             }
             if (str_starts_with($file, $framework.'Routing/')

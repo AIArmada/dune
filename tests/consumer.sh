@@ -381,14 +381,14 @@ test ! -e bootstrap/cache/platform.php
 
 # The framework's health route is exempt; project registrations of vendor handlers are not.
 cp routes/web.php routes/web.php.original
-printf '\n\\Illuminate\\Support\\Facades\\Route::get("/vendor-handler", \\Illuminate\\Foundation\\Http\\Controllers\\HealthCheck::class)->withoutMiddleware("web");\n' >> routes/web.php
+printf '\n\\Illuminate\\Support\\Facades\\Route::get("/vendor-handler", \\Illuminate\\Routing\\RedirectController::class)->withoutMiddleware("web");\n' >> routes/web.php
 if vendor/bin/dune cache:check > vendor-handler.json; then
     echo 'Project vendor-controller route unexpectedly passed middleware verification' >&2
     exit 1
 fi
 grep -F 'GET|HEAD vendor-handler' vendor-handler.json
 cp routes/web.php.original routes/web.php
-printf '\n\\Illuminate\\Support\\Facades\\Route::get("/up", \\Illuminate\\Foundation\\Http\\Controllers\\HealthCheck::class)->withoutMiddleware("web");\n' >> routes/web.php
+printf '\n\\Illuminate\\Support\\Facades\\Route::get("/up", \\Illuminate\\Routing\\RedirectController::class)->withoutMiddleware("web");\n' >> routes/web.php
 if vendor/bin/dune cache:check > project-health.json; then
     echo 'Project /up route unexpectedly passed middleware verification' >&2
     exit 1

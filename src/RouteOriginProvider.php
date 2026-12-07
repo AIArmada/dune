@@ -7,7 +7,9 @@ namespace AIArmada\Dune;
 use Closure;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollection;
+use Illuminate\Routing\RedirectController;
 use Illuminate\Routing\Router;
+use Illuminate\Routing\ViewController;
 use Illuminate\Support\ServiceProvider;
 use ReflectionClass;
 use ReflectionFunction;
@@ -60,7 +62,7 @@ final class RouteOriginProvider extends ServiceProvider
             if (is_string($controller)) {
                 $normalized = ltrim($controller, '\\');
                 if ($normalized !== ''
-                    && ! in_array($normalized, ['Illuminate\Routing\RedirectController', 'Illuminate\Routing\ViewController'], true)
+                    && ! in_array($normalized, [RedirectController::class, ViewController::class], true)
                     && class_exists($normalized)) {
                     return self::normalizePath(new ReflectionClass($normalized)->getFileName());
                 }

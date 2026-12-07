@@ -18,6 +18,8 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphPivot;
 use Illuminate\Database\Eloquent\Relations\Pivot;
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\App;
 use Illuminate\Support\Facades\Date;
@@ -67,7 +69,7 @@ final readonly class Architecture
 
     private const array ELOQUENT_BASES = [
         Model::class,
-        'Illuminate\Foundation\Auth\User',
+        User::class,
         Pivot::class,
         MorphPivot::class,
     ];
@@ -412,7 +414,7 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
-            if ($action && in_array($target, [Container::class, ContainerContract::class, 'Illuminate\Foundation\Application', ApplicationContract::class, ContainerInterface::class], true)) {
+            if ($action && in_array($target, [Container::class, ContainerContract::class, Application::class, ApplicationContract::class, ContainerInterface::class], true)) {
                 $report('banned-footgun', $line, 'Actions must inject their actual dependencies, not a service container: '.$target);
             }
             $targetNamespace = null;

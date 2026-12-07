@@ -10,8 +10,9 @@ use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
 use Illuminate\Container\Container;
 use Illuminate\Events\Dispatcher;
-use Illuminate\Foundation\Http\Controllers\HealthCheck;
+use Illuminate\Routing\RedirectController;
 use Illuminate\Routing\Router;
+use Illuminate\Routing\ViewController;
 use Symfony\Component\Process\Process;
 
 it('fails cache verification when route identity changes and cleans temporary caches', function (): void {
@@ -321,7 +322,7 @@ it('captures expanded middleware with -vv, rejects empty feature middleware, and
                 }
 
                 return json_encode([
-                    ['method' => 'ANY', 'uri' => 'package-shortcut', 'action' => 'Illuminate\Routing\RedirectController', 'path' => null, 'middleware' => []],
+                    ['method' => 'ANY', 'uri' => 'package-shortcut', 'action' => RedirectController::class, 'path' => null, 'middleware' => []],
                 ], JSON_THROW_ON_ERROR);
             }
         };
@@ -344,9 +345,9 @@ it('detects empty middleware in routes files, sibling monorepo packages, and pro
     $raw = json_encode([
         ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'web-closure', 'name' => 'web.closure', 'action' => 'Closure', 'path' => 'routes/web.php:5', 'vendor' => false, 'middleware' => []],
         ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'pkg-closure', 'name' => 'pkg.closure', 'action' => 'Closure', 'path' => 'tmp/mono/packages/pkg/src/routes.php:9', 'vendor' => false, 'middleware' => []],
-        ['domain' => null, 'method' => 'ANY', 'uri' => 'feature-redirect', 'name' => 'feature.redirect', 'action' => 'Illuminate\\Routing\\RedirectController', 'path' => null, 'vendor' => false, 'middleware' => []],
-        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'web-view', 'name' => 'web.view', 'action' => 'Illuminate\\Routing\\ViewController', 'path' => null, 'vendor' => false, 'middleware' => []],
-        ['domain' => null, 'method' => 'ANY', 'uri' => 'vendor-redirect', 'name' => 'vendor.redirect', 'action' => 'Illuminate\\Routing\\RedirectController', 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'ANY', 'uri' => 'feature-redirect', 'name' => 'feature.redirect', 'action' => RedirectController::class, 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'web-view', 'name' => 'web.view', 'action' => ViewController::class, 'path' => null, 'vendor' => false, 'middleware' => []],
+        ['domain' => null, 'method' => 'ANY', 'uri' => 'vendor-redirect', 'name' => 'vendor.redirect', 'action' => RedirectController::class, 'path' => null, 'vendor' => false, 'middleware' => []],
         ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'up', 'name' => null, 'action' => 'Illuminate\\Foundation\\Http\\Controllers\\HealthCheck', 'path' => null, 'vendor' => false, 'middleware' => []],
     ], JSON_THROW_ON_ERROR);
     $origins = [
@@ -422,7 +423,7 @@ it('defers autoload.files until artisan runs and captures actual project registr
     duneFixture(duneApp([
         'bootstrap/app.php' => '<?php declare(strict_types=1); return new stdClass;',
         'app/Platform/FeatureCatalog.php' => '<?php declare(strict_types=1); namespace App\\Platform; final class FeatureCatalog {}',
-        'routes/web.php' => '<?php $router->get("redirect", \Illuminate\Routing\RedirectController::class)->name("redirect"); $router->get("up", \Illuminate\Foundation\Http\Controllers\HealthCheck::class);',
+        'routes/web.php' => '<?php $router->get("redirect", \Illuminate\Routing\RedirectController::class)->name("redirect"); $router->get("up", \Illuminate\Routing\RedirectController::class);',
         'vendor/probe/routes.php' => '<?php $router->get("vendor-probe", static fn (): string => "ok")->name("vendor.probe");',
         'artisan' => <<<'PHP'
 #!/usr/bin/env php
@@ -476,9 +477,9 @@ PHP,
         $originsFile = $project->root.'/origins.json';
         RouteOriginProvider::writeOrigins($router, $originsFile);
         $raw = json_encode([
-            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'redirect', 'name' => 'redirect', 'action' => 'Illuminate\Routing\RedirectController', 'path' => null, 'middleware' => []],
+            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'redirect', 'name' => 'redirect', 'action' => RedirectController::class, 'path' => null, 'middleware' => []],
             ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'vendor-probe', 'name' => 'vendor.probe', 'action' => 'Closure', 'path' => 'vendor/probe/routes.php:1', 'vendor' => true, 'middleware' => []],
-            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'up', 'name' => null, 'action' => HealthCheck::class, 'path' => null, 'vendor' => true, 'middleware' => []],
+            ['domain' => null, 'method' => 'GET|HEAD', 'uri' => 'up', 'name' => null, 'action' => RedirectController::class, 'path' => null, 'vendor' => true, 'middleware' => []],
         ], JSON_THROW_ON_ERROR);
         $origins = RouteSnapshot::readOrigins($originsFile, RouteSnapshot::decode($raw));
         $redirect = RouteSnapshot::provenanceSignature(null, 'GET|HEAD', 'redirect', 'redirect');
