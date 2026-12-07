@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
 use Symfony\Component\Process\Process;
 
@@ -19,10 +20,13 @@ it('prepares balanced neutral trials without claiming agent performance', functi
             expect($trial['id'])->toMatch('/^[a-f0-9]{24}$/')
                 ->and(is_file($workspace.'/AGENTS.md'))->toBe(in_array($trial['arm'], ['guideline', 'both'], true))
                 ->and(is_file($workspace.'/.agents/skills/dune-development/SKILL.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true))
+                ->and(is_file($workspace.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true))
                 ->and(file_get_contents($workspace.'/phpunit.xml'))->toContain('cacheDirectory=".dune-evaluation-cache"');
         }
         expect(is_dir($root.'/tooling/tools/evaluation'))->toBeFalse()
-            ->and(is_dir($root.'/tooling/resources/boost'))->toBeFalse();
+            ->and(is_dir($root.'/tooling/resources/boost'))->toBeFalse()
+            ->and(is_dir($root.'/tooling/resources/scaffold'))->toBeTrue()
+            ->and(is_file($root.'/tooling/resources/scaffold/app/FeatureCatalog.php.stub'))->toBeTrue();
         $score = new Process([PHP_BINARY, $script, 'score', $root]);
         $score->mustRun();
         $report = json_decode($score->getOutput(), true, 512, JSON_THROW_ON_ERROR);
@@ -101,5 +105,83 @@ it('rejects identical-byte symlink replacements in protected evaluation files', 
         rename($root.'/.dune', $root.'/other');
         symlink($root.'/other', $root.'/.dune');
         expect(protectedFilesUnchanged($root, $expected))->toBeFalse();
+    });
+});
+
+it('rejects early-exit oracle outputs missing a valid nonce-bound JSON payload', function (): void {
+    duneFixture([], function (Project $project): void {
+        $tasks = json_decode((string) file_get_contents(dirname(__DIR__).'/tools/evaluation/tasks.json'), true, 512, JSON_THROW_ON_ERROR)['tasks'];
+        $task = $tasks[0];
+        $workspace = $project->root.'/workspace';
+        foreach ($task['files'] as $path => $content) {
+            $file = $workspace.'/'.$path;
+            if (! is_dir(dirname($file))) {
+                mkdir(dirname($file), 0775, true);
+            }
+            file_put_contents($file, $content);
+        }
+        symlink(dirname(__DIR__).'/vendor', $workspace.'/vendor');
+        $repair = new Process([PHP_BINARY, dirname(__DIR__).'/tests/evaluation-fixture-adapter.php'], $workspace);
+        $repair->mustRun();
+
+        file_put_contents($workspace.'/app/Features/Billing/Actions/CalculateFee.php', <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Actions;
+
+use App\Features\Billing\Api\FeeCalculator;
+
+final readonly class CalculateFee implements FeeCalculator
+{
+    public function handle(int $subtotal): int
+    {
+        exit(0);
+    }
+}
+
+PHP);
+        $payload = json_encode(['nonce' => 'nonce-123', 'cases' => [100, 200]], JSON_THROW_ON_ERROR);
+        $oracle = new Process([PHP_BINARY, dirname(__DIR__).'/tools/evaluation/oracle.php', $task['id'], $workspace, $payload], $workspace);
+        $oracle->run();
+        expect($oracle->isSuccessful())->toBeTrue()
+            ->and(json_decode($oracle->getOutput(), true))->toBeNull();
+
+        $root = $project->root.'/experiment';
+        $script = dirname(__DIR__).'/tools/evaluation/run.php';
+        new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a'])->mustRun();
+        $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
+        $trial = array_first(array_filter($assignments, static fn (array $row): bool => $row['task'] === $task['id'] && $row['arm'] === 'none'));
+        file_put_contents($root.'/assignments.json', json_encode([$trial], JSON_THROW_ON_ERROR));
+        $trialDir = $root.'/workspaces/'.$trial['id'];
+        mkdir($trialDir.'/vendor/bin', 0775, true);
+        file_put_contents($trialDir.'/vendor/autoload.php', "<?php\nrequire ".var_export(dirname(__DIR__).'/vendor/autoload.php', true).";\n");
+        file_put_contents($trialDir.'/vendor/bin/dune', "#!/usr/bin/env php\n<?php\nexit(0);\n");
+        $installer = new Installer(new Project($trialDir));
+        $installer->install();
+        mkdir($trialDir.'/app/Features/Billing/Api', 0775, true);
+        file_put_contents($trialDir.'/composer.lock', '{}');
+        file_put_contents($trialDir.'/app/Features/Billing/Actions/CalculateFee.php', (string) file_get_contents($workspace.'/app/Features/Billing/Actions/CalculateFee.php'));
+        file_put_contents($trialDir.'/app/Features/Billing/Api/FeeCalculator.php', (string) file_get_contents($workspace.'/app/Features/Billing/Api/FeeCalculator.php'));
+        file_put_contents($trialDir.'/app/Features/Shipping/Actions/Quote.php', (string) file_get_contents($workspace.'/app/Features/Shipping/Actions/Quote.php'));
+        mkdir($root.'/receipts');
+        require_once dirname(__DIR__).'/tools/evaluation/integrity.php';
+        $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys($installer->managedFiles()), ...array_keys($trial['testHashes'])];
+        $protectedHashes = [];
+        foreach ($protected as $path) {
+            $protectedHashes[$path] = hash_file('sha256', $trialDir.'/'.$path);
+        }
+        file_put_contents($root.'/receipts/'.$trial['id'].'.json', json_encode([
+            'agentExit' => 0,
+            'durationMs' => 10,
+            'protectedHashes' => $protectedHashes,
+            'protectedTreeHashes' => protectedTreeHashes($trialDir),
+        ], JSON_THROW_ON_ERROR));
+        new Process([PHP_BINARY, $script, 'score', $root])->mustRun();
+        $report = json_decode((string) file_get_contents($root.'/report.json'), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['trials'][0]['gate'])->toBeTrue()
+            ->and($report['trials'][0]['oracle'])->toBeFalse()
+            ->and($report['trials'][0]['status'])->toBe('fail');
     });
 });

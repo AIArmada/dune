@@ -1,25 +1,82 @@
-# Agent guidance and Boost integration
+# Agent Guidance and Boost Integration
 
-Dune owns its architecture context independently of Laravel Boost. The canonical guideline and skill are stored in `resources/boost`, the official Boost discovery layout. There is no Boost dependency and no Artisan requirement for native publishing.
+Dune ships and manages its own AI coding agent resources independently under `resources/boost/`, following the official Boost discovery layout:
 
-## Native installation
+- **`resources/boost/guidelines/core.blade.php`** — compact startup instructions (`<!-- dune:guidelines:start -->` ... `<!-- dune:guidelines:end -->`) telling coding assistants to run `vendor/bin/dune install`, `vendor/bin/dune rules`, `vendor/bin/dune inventory`, `vendor/bin/dune doctor`, and `composer test`.
+- **`resources/boost/skills/dune-development/SKILL.md`** — structured workflow covering post-require repository classification, scaffolding, hard invariants, and quality gates.
+- **`resources/boost/skills/dune-development/references/`** — reference manuals for post-require bootstrapping and hard-cutover migration (`bootstrap-and-conversion.md`), rule IDs and fixes (`rules-and-remediation.md`), and verification, caching, and distributed CI (`verification-and-ci.md`).
 
-Run `vendor/bin/dune install` (or `sync`). Dune manages a marked section in `AGENTS.md` and the reserved `.agents/skills/dune-development/SKILL.md` file. Existing consumer instructions outside the marked section and unrelated skills are preserved. Preview with `sync --dry-run`; commit the generated resources. Doctor, check and CI detect missing, stale or duplicated managed guidance.
+Neither Laravel Boost nor a bootable Artisan application is required to publish these assets.
 
-For additional agent destinations, set `extra.dune.agents` in the root Composer manifest to a list of `claude_code`, `cursor` and/or `copilot`. Codex-compatible AGENTS.md and .agents/skills are always installed. Claude Code also receives CLAUDE.md. Dune recognizes supported agents selected in boost.json; deselect an additional agent in both configurations and run Dune sync to remove its reserved Dune skill and marked guideline section while preserving consumer content. The reserved skill directory must contain only the canonical SKILL.md; conflicting content fails closed. Deselecting removes empty reserved directories as well. Unselected consumer-owned symlinks are ignored; selected and mandatory destinations must be regular files under real directories. Agent selections must be JSON arrays of strings, not null or objects. Boost-only agent names are left to Boost.
+---
 
-## Optional Boost
+## Native publishing via `dune install` and `dune sync`
 
-Install Laravel Boost in the consumer's development dependencies, then select Dune's package resources, desired agents and dune-development skill in Boost configuration.
+Running `vendor/bin/dune install` or `vendor/bin/dune sync` natively manages:
+
+1. A marker-bounded Dune section inside `AGENTS.md` (preserving all project instructions outside `<!-- dune:guidelines:start -->` / `<!-- dune:guidelines:end -->`).
+2. The Codex-compatible skill directory `.agents/skills/dune-development/` (`SKILL.md` and `references/*.md`), leaving unrelated skills untouched.
+
+Preview planned edits at any time with `vendor/bin/dune sync --dry-run` and commit the published agent resources alongside `.dune/*`. `dune doctor`, `dune check`, and `composer ci` automatically fail if managed agent guidelines or skill files are missing, stale, or duplicated.
+
+### Additional agent destinations
+
+Codex (`AGENTS.md` and `.agents/skills/dune-development/`) is always installed. To publish to additional coding agents, add their keys to `extra.dune.agents` in your root `composer.json` (or list supported agents in `boost.json` `"agents"`):
+
+```json
+{
+  "extra": {
+    "dune": {
+      "agents": ["claude_code", "cursor", "copilot"]
+    }
+  }
+}
+```
+
+Supported keys:
+- **`claude_code`** — manages a marker-bounded section in `CLAUDE.md` plus `.claude/skills/dune-development/`.
+- **`cursor`** — manages `.cursor/skills/dune-development/`.
+- **`copilot`** — manages `.github/skills/dune-development/`.
+
+Other agent names in `boost.json` are left to Laravel Boost.
+
+### Safety guarantees and cleanup
+
+Dune enforces strict ownership boundaries on agent resources and fails closed before modifying any files:
+
+- **No unowned files:** Reserved `dune-development/` and `dune-development/references/` directories must contain only canonical Dune files (`SKILL.md` and canonical `references/*.md`). Any unexpected file aborts the run without touching consumer data.
+- **No symlinks on managed destinations:** Selected or mandatory guideline/skill destinations (and all parent directories) must be real regular files/directories, never symlinks. Unselected consumer-owned symlinks (for example, `CLAUDE.md -> AGENTS.md` when `claude_code` is not enabled) are ignored cleanly.
+- **Strict JSON types:** `extra.dune.agents` and `boost.json` `"agents"` must be JSON arrays of nonempty strings (never `null`, scalars, or objects).
+- **Clean deselection removal:** Removing an optional agent from both `composer.json` (`extra.dune.agents`) and `boost.json` and running `vendor/bin/dune sync` strips only Dune's marker-bounded block from `CLAUDE.md` (deleting `CLAUDE.md` only if nothing else remains) and removes obsolete `SKILL.md`, `references/*.md`, empty `references/`, and empty `dune-development/` directories.
+
+---
+
+## Optional Laravel Boost integration
+
+If your repository also installs [Laravel Boost](https://github.com/laravel/boost) to supply Laravel ecosystem guidelines and optional MCP tooling, preconfigure `boost.json` with default paths (do not customize output paths for Dune resources):
+
+```json
+{
+  "agents": ["codex"],
+  "guidelines": true,
+  "skills": ["dune-development"],
+  "packages": ["aiarmada/dune"],
+  "cloud": false
+}
+```
+
+Then publish Boost and immediately reconcile with Dune:
 
 ```sh
-php artisan boost:install --guidelines --skills --no-interaction
+APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
 vendor/bin/dune sync
 vendor/bin/dune doctor
 ```
 
-Run Dune sync after Boost install/update. Boost discovers the same canonical resources and supplies its Laravel ecosystem context and optional MCP tooling. Dune prefers its marked section inside the Boost guideline block when present and removes redundant Dune-marked sections, preserving other instructions. The same reserved skill destination contains the canonical skill; do not customize it. If Boost does not publish Dune, native publishing fills the gap. Dune never invokes Artisan or modifies Boost configuration. Do not configure custom Boost output paths for Dune resources; the supported default destinations are used. When removing Boost, remove its generated blocks/configuration as appropriate and run Dune sync to restore native context.
+Run `vendor/bin/dune sync && vendor/bin/dune doctor` after every `php artisan boost:install` or `php artisan boost:update`. When Boost writes a `<laravel-boost-guidelines>` block containing Dune's marked section, `dune sync` preserves it in place and strips any duplicate native block while leaving consumer instructions intact. Dune never invokes Artisan or edits `boost.json`. During a clean cutover, delete any old hand-copied generic Dune instruction files separately, and if you later uninstall Boost, remove its generated blocks/config and run `vendor/bin/dune sync` to restore native sections.
 
-Remove superseded generic Dune instruction files during a clean cutover; preserve project-specific policy separately. No compatibility copies are maintained.
+---
 
-Use dune rules and dune coverage for exact mechanical enforcement. Agent guidance is not evidence; run architecture, check and tests. Do not put secrets into agent resources or verification evidence.
+## Treat agent context as navigation, not proof
+
+Published agent guidelines and skills help coding assistants follow repository conventions on the first pass, but **never replace executable verification**. Run `vendor/bin/dune rules`, `vendor/bin/dune check`, `vendor/bin/dune coverage`, and `composer test` to verify compliance, and never store tokens or credentials in agent files or verification evidence.

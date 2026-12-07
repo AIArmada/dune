@@ -6,23 +6,44 @@ namespace __PACKAGE_NAMESPACE__\Platform;
 
 use ReflectionClass;
 use RuntimeException;
+use stdClass;
 
 final class CatalogScanner
 {
     /** @return array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} */
     public static function scan(string $source, string $namespace, string $module): array
     {
+        $cleanSource = rtrim(DIRECTORY_SEPARATOR === '\\' ? str_replace('\\', '/', $source) : $source, '/');
+        if (is_link($cleanSource) || is_link($cleanSource.'/Features')) {
+            throw new RuntimeException('Symlinked feature directory: '.$source);
+        }
         $features = [];
         $owners = [];
         $writes = [];
         $extensions = [];
-        $paths = glob($source.'/Features/*', GLOB_ONLYDIR) ?: [];
+        $featuresDir = $cleanSource.'/Features';
+        $paths = [];
+        if (is_dir($featuresDir)) {
+            $entries = scandir($featuresDir);
+            if ($entries === false) {
+                throw new RuntimeException('Cannot scan feature directory: '.$featuresDir);
+            }
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                $candidate = $featuresDir.'/'.$entry;
+                if (is_dir($candidate) || is_link($candidate)) {
+                    $paths[] = $candidate;
+                }
+            }
+        }
         sort($paths, SORT_STRING);
         foreach ($paths as $folder) {
             $name = basename($folder);
             $manifest = $folder.'/feature.json';
             $prefix = $namespace.'\\Features\\'.$name.'\\';
-            if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name) || is_link($folder) || is_link($manifest) || ! is_file($manifest)) {
+            if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name) || is_link($folder) || self::hasSymlink($folder, 'feature.json') || ! is_file($manifest)) {
                 throw new RuntimeException('Invalid feature directory: '.$folder);
             }
             $moduleClass = self::localClass($folder, $prefix, $prefix.$module);
@@ -33,8 +54,8 @@ final class CatalogScanner
             if ($raw === false) {
                 throw new RuntimeException('Cannot read feature manifest: '.$manifest);
             }
-            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
-            if (! is_array($data) || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($data['owns'] ?? null)) {
+            $data = self::decodeManifest($raw, $manifest);
+            if (array_diff(array_keys($data), ['schema', 'name', 'owns', 'extensions']) !== [] || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($data['owns'] ?? null)) {
                 throw new RuntimeException('Invalid feature manifest: '.$manifest);
             }
             $features[$name] = 'Features/'.$name;
@@ -77,6 +98,47 @@ final class CatalogScanner
         return compact('features', 'owners', 'writes', 'extensions');
     }
 
+    /** @return array<string, mixed> */
+    private static function decodeManifest(string $json, string $manifest): array
+    {
+        $object = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        if (! $object instanceof stdClass) {
+            throw new RuntimeException('Invalid feature manifest: '.$manifest);
+        }
+        $stack = [];
+        if (preg_match_all('~"(?:[^"\\\\]++|\\\\.)*+"|[{}\[\]:,]~s', $json, $matches) === false) {
+            throw new RuntimeException('Cannot verify feature manifest keys: '.$manifest);
+        }
+        $tokens = $matches[0];
+        foreach ($tokens as $index => $token) {
+            if ($token === '{' || $token === '[') {
+                $stack[] = [];
+
+                continue;
+            }
+            if ($token === '}' || $token === ']') {
+                array_pop($stack);
+
+                continue;
+            }
+            if (! str_starts_with($token, '"') || ($tokens[$index + 1] ?? null) !== ':') {
+                continue;
+            }
+            $key = json_decode($token, true, 512, JSON_THROW_ON_ERROR);
+            $depth = array_key_last($stack);
+            if (! is_string($key) || $depth === null || isset($stack[$depth][$key])) {
+                throw new RuntimeException('Duplicate or invalid key in feature manifest: '.$manifest);
+            }
+            $stack[$depth][$key] = true;
+        }
+        $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($decoded)) {
+            throw new RuntimeException('Invalid feature manifest: '.$manifest);
+        }
+
+        return $decoded;
+    }
+
     /** @return class-string */
     private static function localClass(string $folder, string $prefix, string $class): string
     {
@@ -84,10 +146,11 @@ final class CatalogScanner
         if (! preg_match('/^[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*$/D', $relative)) {
             throw new RuntimeException('Invalid feature class: '.$class);
         }
-        $file = $folder.'/'.str_replace('\\', '/', $relative).'.php';
+        $relativePath = str_replace('\\', '/', $relative).'.php';
+        $file = $folder.'/'.$relativePath;
         $actual = realpath($file);
         $root = realpath($folder);
-        if ($actual === false || $root === false || is_link($file) || ! str_starts_with($actual, $root.DIRECTORY_SEPARATOR) || ! class_exists($class)) {
+        if ($actual === false || $root === false || self::hasSymlink($folder, $relativePath) || ! str_starts_with($actual, $root.DIRECTORY_SEPARATOR) || ! class_exists($class)) {
             throw new RuntimeException('Missing or escaped feature class: '.$class);
         }
         $reflection = new ReflectionClass($class);
@@ -97,5 +160,18 @@ final class CatalogScanner
         }
 
         return $class;
+    }
+
+    private static function hasSymlink(string $base, string $relative): bool
+    {
+        $current = rtrim($base, '/');
+        foreach (explode('/', $relative) as $segment) {
+            $current .= '/'.$segment;
+            if (is_link($current)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

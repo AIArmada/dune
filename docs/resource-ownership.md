@@ -1,6 +1,10 @@
-# Resource ownership
+# Resource Ownership
 
-A manifest declares a feature and its concrete local writers:
+Every durable resource—whether a database table (`table:<name>`) or a cache/filesystem store (`store:<name>`)—belongs to **one feature** declared in `feature.json`. Only concrete classes listed under that resource in `Actions\` or `Persistence\` may mutate it.
+
+---
+
+## Declaring ownership in `feature.json`
 
 ```json
 {
@@ -8,37 +12,63 @@ A manifest declares a feature and its concrete local writers:
   "name": "Billing",
   "owns": {
     "table:invoices": [
-      "Example\\Ledger\\Features\\Billing\\Actions\\IssueInvoice"
+      "App\\Features\\Billing\\Actions\\IssueInvoice",
+      "App\\Features\\Billing\\Persistence\\InvoiceWriter"
     ],
     "store:billing-cache": [
-      "Example\\Ledger\\Features\\Billing\\Persistence\\InvoiceCache"
+      "App\\Features\\Billing\\Persistence\\InvoiceCache"
     ]
   },
   "extensions": {}
 }
 ```
 
-Each writer must exist at its matching path in Actions or Persistence and be concrete. One owner per resource across source roots; multiple concrete writers in that owner are allowed. This is not runtime authorization.
+Manifest validation enforces strict rules (`manifest`):
+- Only top-level keys `schema` (`1`), `name` (matching the feature folder name), `owns`, and optional `extensions` are accepted; duplicate JSON keys and symlinks fail immediately.
+- Every listed writer must be a concrete PHP class matching its PSR-4 path under that feature's `Actions\` or `Persistence\` directory.
+- Across an entire project or monorepo, no two features can claim the same `table:*` or `store:*` resource.
 
-Use a literal protected table, or for modular package models a finite configured getter:
+---
 
-```php
-public function getTable(): string
-{
-    return match (config('ledger.table', 'invoices')) {
-        'invoices' => 'invoices',
-        'archived_invoices' => 'archived_invoices',
-        default => throw new RuntimeException('Unsupported table'),
-    };
-}
-```
+## How static ownership resolution works
 
-Declare every permitted table and its writer, including the fallback. No custom setTable or inherited/trait table overrides. Pivot writes target the actual pivot table. Cache writes including remember use a named Cache::store resource. Prefer typed Eloquent builders or chained literal DB::table targets; unresolved targets fail closed.
+Dune's PHPStan rule (`architecture.writeOwner`) requires a statically provable resource target at every mutation call site:
 
-## Shared schema
+1. **Eloquent models (`final` classes only):**
+   - Models in applications must declare a literal `protected $table = 'invoices';` without custom `getTable()` overrides.
+   - Modular package models may alternatively override `getTable()` with a finite, exhaustive `match (config('pkg.table', 'default'))` expression where **every** arm (plus fallback) returns an exact literal table owned by the feature and a default arm throws, with every table declared in `feature.json`:
+     ```php
+     public function getTable(): string
+     {
+         return match (config('ledger.table', 'invoices')) {
+             'invoices' => 'invoices',
+             'archived_invoices' => 'archived_invoices',
+             default => throw new RuntimeException('Unsupported table.'),
+         };
+     }
+     ```
+   - Models must not override `setTable()`, `getTouchedRelations()`, `setTouchedRelations()`, `touches()`, or `touchOwners()`, define non-empty `$touches`, or mutate `$this->table` or `$this->touches` (including `$this->touches[]` or `array_push`).
+   - Union types (`Invoice|Tag`) pass only when every arm resolves cleanly and the caller owns all resulting tables.
 
-Physical table ownership, schema extension and runtime write authorization are distinct. Conditional integration migrations may extend a shared table subject to consumer migration policy. That does not grant a second table owner or independent write rights. Expose narrow generic owner APIs with tenant/provider checks. Other packages supply business policy through typed requests, not unrestricted models or builders. Dune does not offer delegated column-level write authorization.
+2. **Chained literal builders & stores:**
+   - Plain query builders must chain from a literal `DB::table('invoices')->...->update(...)` (variable-assigned plain `Query\Builder` instances fail closed).
+   - Eloquent `Model::query()` builders retain their model target unless retargeted. Calling `from()`, `fromRaw()`, `fromSub()`, `setQuery()`, `setModel()`, `setTable()`, `setTouchedRelations()`, `withGlobalScope()`, or `getQuery()->from()` / `toBase()->from()` fails closed.
+   - Cache operations—including read-through helpers `remember()`, `rememberForever()`, `sear()`, `touch()`, and `flexible()`—require a named owned store (`Cache::store('billing-cache')->...`). Global destructive methods (`flush`, `clear`, `flushLocks`, `flushdb`, `flushall`, Redis `eval`/`command`/`pipeline`/`transaction`) always fail closed in runtime code.
+   - Filesystem disk operations (`Storage::disk('name')->...`) check destination ownership for `copyToDisk()` and **both** source and destination ownership for `moveToDisk()`.
 
-## Atomicity
+3. **Conditional builders (`when()`, `unless()`, `tap()`, `pipe()`):**
+   - Validated both when chained inside a write and when called standalone on an Eloquent model or builder.
+   - All callbacks (and optional condition closures or default branches) must statically preserve the builder target using safe query clauses (`where*`, `orderBy*`, `limit`, `lock*`, `withoutScopes`, `select*`, etc.) and must never alias `$q`, pass `$q` to external code, write properties, or rebind targets.
 
-Actions own transactions; concrete persistence implements writes. Do not declare abstract Eloquent bases as writers to hide inherited save/delete. Preserve authorization, row locks, stale-update detection, rollback and audit when moving mutations. Test negative controls and concurrent writes. Canonical migrations own schema changes; seeders/factories delegate direct durable writes to owning actions.
+4. **Pivot tables & raw SQL (`architecture.rawSql`):**
+   - Parent-table ownership never authorizes `BelongsToMany` pivot mutations (`sync`, `attach`, `detach`, `toggle`, `create`, `save`, etc.). Declare the pivot table in `feature.json` and mutate it through an explicit pivot `Model` or `DB::table('invoice_tag')`.
+   - Raw SQL fragments (`*Raw`, `rawValue`, `selectExpression`, `fromQuery`, `new Expression`) require a constant SQL template with bound parameters. SQL reads (`DB::select*`, `scalar`, `cursor`, `fromQuery`) reject mutating statements (`INSERT`/`UPDATE`/`DELETE`/`REPLACE`, modifying CTEs, `EXPLAIN ANALYZE`, stacked `;`, unclosed comments/strings) while allowing `FOR UPDATE` / `FOR NO KEY UPDATE`.
+
+---
+
+## Shared schemas and atomicity
+
+- **Shared schema extensions vs. write ownership:** An integration package migration may conditionally add columns to another package's table when consumer policy permits, **without granting duplicate ownership**. Cross-package callers must invoke narrow owner APIs that enforce authorization and invariants at runtime.
+- **Transactions & migrations:** Database transaction methods (`transaction`, `beginTransaction`, `commit`, `rollback`) belong exclusively in `Actions/` (`architecture.transactionOwner`). Schema DDL (`Schema::*`, raw `CREATE`/`ALTER`/`DROP`) belongs exclusively inside canonical `Migration` subclass files under `database/migrations/` or `Database/Migrations/` (`architecture.schemaMutation`). Root and package seeders and factories must delegate direct durable mutations to owning Actions or Persistence classes.
+
+Next: [Architectural rules](architectural-rules.md) · [Runtime components](runtime-components.md)

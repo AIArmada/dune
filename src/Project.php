@@ -102,8 +102,24 @@ final readonly class Project
     private function manifestPaths(): array
     {
         $manifests = ['composer.json'];
-        foreach (glob($this->root.'/packages/*/composer.json') ?: [] as $path) {
-            $manifests[] = substr($path, strlen($this->root) + 1);
+        $packagesRoot = $this->root.'/packages';
+        if (is_dir($packagesRoot)) {
+            $entries = scandir($packagesRoot);
+            if ($entries === false) {
+                throw new RuntimeException('Cannot scan packages directory: '.$packagesRoot);
+            }
+            $packageManifests = [];
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                $candidate = $packagesRoot.'/'.$entry.'/composer.json';
+                if (is_file($candidate) || is_link($candidate)) {
+                    $packageManifests[] = 'packages/'.$entry.'/composer.json';
+                }
+            }
+            sort($packageManifests, SORT_STRING);
+            array_push($manifests, ...$packageManifests);
         }
         $application = $this->applicationDirectory();
         if ($application !== null && $application !== '') {
@@ -111,6 +127,33 @@ final readonly class Project
         }
 
         return $manifests;
+    }
+
+    /** @return array<string, list<string>> */
+    public function autoloadFilesByManifest(): array
+    {
+        $byManifest = [];
+        foreach ($this->manifestPaths() as $file) {
+            $base = dirname($file);
+            $key = $base === '.' ? '' : $base;
+            $prefix = $key === '' ? '' : $key.'/';
+            $autoload = $this->manifest($file)['autoload'] ?? [];
+            $values = is_array($autoload) ? ($autoload['files'] ?? []) : [];
+            if (! is_array($values)) {
+                continue;
+            }
+            $files = [];
+            foreach ($values as $value) {
+                if (! is_string($value) || $value === '' || str_starts_with($value, '/') || str_contains($value, '..')) {
+                    continue;
+                }
+                $normalized = ltrim($value, './');
+                $files[] = trim($prefix.$normalized, '/');
+            }
+            $byManifest[$key] = $files;
+        }
+
+        return $byManifest;
     }
 
     public function usesExternalCi(): bool
@@ -189,8 +232,8 @@ final readonly class Project
                 throw new RuntimeException('Invalid PSR-4 mappings: '.$file);
             }
             foreach ($mappings as $namespace => $paths) {
-                if (! is_string($namespace) || $namespace === '') {
-                    throw new RuntimeException('Dune requires a nonempty PSR-4 namespace: '.$file);
+                if (! is_string($namespace) || $namespace === '' || preg_match('/^(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+$/D', $namespace) !== 1) {
+                    throw new RuntimeException('Dune requires a nonempty canonical PSR-4 namespace: '.$file);
                 }
                 if (($file === 'composer.json' || ($application !== null && $file === $application.'/composer.json')) && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
@@ -289,6 +332,20 @@ final readonly class Project
             $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
             if (! $covered || $this->hasSymlink($path) || str_ends_with($path, '.blade.php') || ($entry['kind'] === 'files' && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php'))) || ($entry['kind'] === 'classmap' && ! is_dir($this->root.'/'.$path) && (! is_file($this->root.'/'.$path) || ! str_ends_with($path, '.php')))) {
                 throw new RuntimeException('Production autoload '.$entry['kind'].' entry must be inside a scanned PSR-4 source root: '.$path);
+            }
+            if ($entry['kind'] === 'classmap' && is_dir($this->root.'/'.$path)) {
+                foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS)) as $item) {
+                    if (! $item instanceof SplFileInfo) {
+                        continue;
+                    }
+                    $itemPath = substr(str_replace('\\', '/', $item->getPathname()), strlen($this->root) + 1);
+                    if ($item->isLink()) {
+                        throw new RuntimeException('Symlinked entry in production autoload classmap: '.$itemPath);
+                    }
+                    if ($item->isFile() && (in_array(strtolower($item->getExtension()), ['inc', 'hh'], true) || str_ends_with(strtolower($item->getFilename()), '.blade.php'))) {
+                        throw new RuntimeException('Unsupported Composer classmap file extension outside Dune gates: '.$itemPath);
+                    }
+                }
             }
         }
         usort($sources, static fn (array $left, array $right): int => strlen($right['path']) <=> strlen($left['path']));

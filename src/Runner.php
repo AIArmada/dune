@@ -6,6 +6,7 @@ namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
 use RuntimeException;
+use Throwable;
 
 final readonly class Runner
 {
@@ -103,7 +104,7 @@ final readonly class Runner
             return 0;
         }
 
-        return $this->process(['composer', 'run-script', 'dune:prepare']);
+        return $this->process($this->composerCommand(['run-script', 'dune:prepare']), $this->composerEnvironment());
     }
 
     private function ci(): int
@@ -113,7 +114,7 @@ final readonly class Runner
         if ($drift !== []) {
             return $this->report($drift);
         }
-        $result = $this->process(['composer', 'test']);
+        $result = $this->process($this->composerCommand(['test']), $this->composerEnvironment());
         if ($result === 0 && $this->project->applicationDirectory() !== null) {
             return $this->cacheCheck();
         }
@@ -179,7 +180,7 @@ final readonly class Runner
         try {
             $metadata = $this->captureDiscovery($binary, $xml, $map);
             $discovery = $this->readEvidence($xml);
-            $missing = $inventory->missing($discovery, $metadata['files']);
+            $missing = $inventory->missing($discovery, $metadata['files'], $metadata['root']);
             if ($missing !== []) {
                 return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
             }
@@ -192,7 +193,7 @@ final readonly class Runner
                 throw new RuntimeException('Pest did not produce the required execution report.');
             }
 
-            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities']));
+            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities'], $metadata['root']));
         } finally {
             foreach ([$xml, $map, $junit] as $file) {
                 if (is_file($file)) {
@@ -223,7 +224,7 @@ final readonly class Runner
         return $this->output($scaffolder->plan($files, $apply, $args[0] === 'scaffold:sync'));
     }
 
-    /** @return array{files: array<string, mixed>, identities: array<string, mixed>} */
+    /** @return array{root: ?string, files: array<string, mixed>, identities: array<string, mixed>} */
     private function captureDiscovery(string $binary, string $xml, string $map): array
     {
         $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
@@ -232,15 +233,16 @@ final readonly class Runner
         return $this->discoveryMetadata($map);
     }
 
-    /** @return array{files: array<string, mixed>, identities: array<string, mixed>} */
+    /** @return array{root: ?string, files: array<string, mixed>, identities: array<string, mixed>} */
     private function discoveryMetadata(string $map): array
     {
         $metadata = JsonDocument::decode($this->readEvidence($map), 'Pest test discovery metadata');
-        if (! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
+        $root = $metadata['root'] ?? null;
+        if (($root !== null && ! is_string($root)) || ! is_array($metadata['files'] ?? null) || ! is_array($metadata['identities'] ?? null)) {
             throw new RuntimeException('Invalid Pest discovery metadata.');
         }
 
-        return ['files' => $metadata['files'], 'identities' => $metadata['identities']];
+        return ['root' => $root, 'files' => $metadata['files'], 'identities' => $metadata['identities']];
     }
 
     private function readEvidence(string $path): string
@@ -284,6 +286,10 @@ final readonly class Runner
 
     private function discoverTo(string $directory): int
     {
+        $binary = $this->project->root.'/vendor/bin/pest';
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: pest. Run composer install.');
+        }
         $inventory = new TestInventory($this->project);
         $errors = $inventory->configurationErrors();
         if ($errors !== []) {
@@ -291,10 +297,12 @@ final readonly class Runner
         }
         $directory = $this->evidenceDirectory($directory);
         $xml = $directory.'/discovery.xml';
-        $metadata = $this->captureDiscovery($this->project->root.'/vendor/bin/pest', $xml, $directory.'/metadata.json');
-        $missing = $inventory->missing($this->readEvidence($xml), $metadata['files']);
+        $metadata = $this->captureDiscovery($binary, $xml, $directory.'/metadata.json');
+        $discovery = $this->readEvidence($xml);
+        $missing = array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root']));
+        $identityErrors = $inventory->discoveryErrors($discovery, $metadata['identities']);
 
-        return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $missing));
+        return $this->report([...$missing, ...$identityErrors]);
     }
 
     private function discoveryDigest(string $directory): string
@@ -307,15 +315,21 @@ final readonly class Runner
         if (preg_match('~^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$~D', $selection, $parts) !== 1 || (int) $parts[1] > (int) $parts[2]) {
             throw new RuntimeException('Invalid shard selection; use index/total.');
         }
+        $binary = $this->project->root.'/vendor/bin/pest';
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: pest. Run composer install.');
+        }
         $inventory = new TestInventory($this->project);
         $errors = $inventory->configurationErrors();
         if ($errors !== []) {
             return $this->report($errors);
         }
+        $discovery = $this->readEvidence($discoveryDirectory.'/discovery.xml');
         $metadata = $this->discoveryMetadata($discoveryDirectory.'/metadata.json');
-        $missing = $inventory->missing($this->readEvidence($discoveryDirectory.'/discovery.xml'), $metadata['files']);
-        if ($missing !== []) {
-            return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $missing));
+        $missing = array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root']));
+        $identityErrors = $inventory->discoveryErrors($discovery, $metadata['identities']);
+        if ($missing !== [] || $identityErrors !== []) {
+            return $this->report([...$missing, ...$identityErrors]);
         }
         $digest = $this->discoveryDigest($discoveryDirectory);
         $arguments = $this->testArguments();
@@ -324,6 +338,7 @@ final readonly class Runner
         $status = $this->tool('pest', [...$arguments, '--shard='.$selection, '--log-junit', $junit]);
         $receipt = [
             'schema' => 1,
+            'root' => $this->project->root,
             'index' => (int) $parts[1],
             'total' => (int) $parts[2],
             'status' => $status,
@@ -349,12 +364,14 @@ final readonly class Runner
         $errors = $inventory->configurationErrors();
         $digest = $this->discoveryDigest($directory);
         $executions = [];
+        $executionRoots = [];
         $total = null;
         foreach ($reports as $report) {
             $receipt = JsonDocument::decode($this->readEvidence($report.'/receipt.json'), 'shard receipt');
             $index = $receipt['index'] ?? null;
             $count = $receipt['total'] ?? null;
-            if (($receipt['schema'] ?? null) !== 1 || ! is_int($index) || ! is_int($count) || $index < 1 || $count < $index || $count > 999999 || ($total !== null && $count !== $total) || isset($executions[$index]) || ($receipt['discovery'] ?? null) !== $digest) {
+            $shardRoot = $receipt['root'] ?? null;
+            if (($receipt['schema'] ?? null) !== 1 || ! is_int($index) || ! is_int($count) || $index < 1 || $count < $index || $count > 999999 || ($total !== null && $count !== $total) || isset($executions[$index]) || ($receipt['discovery'] ?? null) !== $digest || ($shardRoot !== null && ! is_string($shardRoot))) {
                 throw new RuntimeException('Invalid, duplicate or mismatched shard receipt: '.$report);
             }
             if (($receipt['status'] ?? null) !== 0) {
@@ -366,13 +383,15 @@ final readonly class Runner
             }
             $total = $count;
             $executions[$index] = $content;
+            $executionRoots[$index] = $shardRoot;
         }
         if ($total === null || count($executions) !== $total) {
             $errors[] = '[test-execution] Incomplete shard receipt set.';
         }
         ksort($executions);
+        ksort($executionRoots);
 
-        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'])]);
+        return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'], $metadata['root'], array_values($executionRoots))]);
     }
 
     /** @param list<string> $args */
@@ -399,42 +418,84 @@ final readonly class Runner
 
     private function cacheCheck(): int
     {
-        $prefix = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
-        $environment = ['APP_ROUTES_CACHE' => $prefix.'-routes.php', 'APP_CONFIG_CACHE' => $prefix.'-config.php'];
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
         $platform = is_file($root.'/app/Platform/FeatureCatalog.php');
-        if ($platform && is_file($root.'/bootstrap/cache/platform.php')) {
-            throw new RuntimeException('Existing platform cache detected. Clear it explicitly before cache verification.');
+        $tempDir = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
+        if (! mkdir($tempDir, 0700)) {
+            throw new RuntimeException('Cannot create temporary cache verification directory.');
         }
+        $tempDir = realpath($tempDir) ?: $tempDir;
+        $environment = [
+            'APP_ROUTES_CACHE' => $tempDir.'/routes.php',
+            'APP_CONFIG_CACHE' => $tempDir.'/config.php',
+            'APP_PLATFORM_CACHE' => $tempDir.'/platform.php',
+            'APP_SERVICES_CACHE' => $tempDir.'/services.php',
+            'APP_PACKAGES_CACHE' => $tempDir.'/packages.php',
+        ];
         $result = 0;
         $platformAttempted = false;
+        $primary = null;
         try {
             $before = $this->captureRoutes($environment);
             if ($platform) {
+                $catalogClass = 'App\\'.'Platform\\FeatureCatalog';
+                $autoload = is_file($root.'/vendor/autoload.php') ? $root.'/vendor/autoload.php' : $this->project->root.'/vendor/autoload.php';
+                $resolved = trim($this->executor->capture(
+                    [PHP_BINARY, '-r', 'require '.var_export($autoload, true).'; echo method_exists('.var_export($catalogClass, true).', "cachePath") ? '.$catalogClass.'::cachePath('.var_export($root, true).') : "";'],
+                    $root,
+                    $environment,
+                ));
+                if ($resolved !== $environment['APP_PLATFORM_CACHE']) {
+                    throw new RuntimeException('Platform FeatureCatalog does not support APP_PLATFORM_CACHE isolation; run dune scaffold:sync.');
+                }
                 $platformAttempted = true;
                 $result = $this->artisan(['platform:cache'], $environment);
+                if ($result === 0 && ! is_file($environment['APP_PLATFORM_CACHE'])) {
+                    throw new RuntimeException('Platform cache verification did not write the isolated platform cache.');
+                }
             }
             if ($result === 0) {
                 $result = $this->artisan(['config:cache'], $environment);
+                if ($result === 0 && ! is_file($environment['APP_CONFIG_CACHE'])) {
+                    throw new RuntimeException('Config cache verification did not write the isolated config cache.');
+                }
             }
-            if ($result === 0) {
+            $routesCached = false;
+            if ($result === 0 && $before !== []) {
                 $result = $this->artisan(['route:cache'], $environment);
+                if ($result === 0 && ! is_file($environment['APP_ROUTES_CACHE'])) {
+                    throw new RuntimeException('Route cache verification did not write the isolated route cache.');
+                }
+                $routesCached = $result === 0;
             }
             if ($result === 0) {
                 $comparison = RouteSnapshot::compare($before, $this->captureRoutes($environment));
-                $this->output($comparison);
+                $this->output([...$comparison, 'routesCached' => $routesCached]);
                 $result = $comparison['same'] ? 0 : 1;
             }
+        } catch (Throwable $error) {
+            $primary = $error;
+
+            throw $error;
         } finally {
             try {
                 if ($platformAttempted) {
-                    $result = max($result, $this->artisan(['platform:clear'], $environment));
+                    try {
+                        $result = max($result, $this->artisan(['platform:clear'], $environment));
+                    } catch (Throwable $cleanupError) {
+                        if ($primary === null) {
+                            throw $cleanupError;
+                        }
+                    }
                 }
             } finally {
-                foreach ($environment as $file) {
-                    if (is_file($file) && ! unlink($file)) {
+                foreach (glob($tempDir.'/*') ?: [] as $file) {
+                    if ((is_file($file) || is_link($file)) && ! unlink($file)) {
                         $result = max($result, 1);
                     }
+                }
+                if (is_dir($tempDir) && ! rmdir($tempDir)) {
+                    $result = max($result, 1);
                 }
             }
         }
@@ -443,7 +504,34 @@ final readonly class Runner
     }
 
     /**
-     * @param  array<string, string>  $environment
+     * @param  list<string>  $arguments
+     * @return list<string>
+     */
+    private function composerCommand(array $arguments): array
+    {
+        $binary = $_SERVER['COMPOSER_BINARY'] ?? getenv('COMPOSER_BINARY');
+        if (! is_string($binary) || $binary === '') {
+            return ['composer', ...$arguments];
+        }
+        $header = is_file($binary) ? file_get_contents($binary, false, null, 0, 32) : false;
+        if (is_string($header) && str_starts_with($header, '<?php')) {
+            return [PHP_BINARY, $binary, ...$arguments];
+        }
+
+        return is_executable($binary) ? [$binary, ...$arguments] : [PHP_BINARY, $binary, ...$arguments];
+    }
+
+    /** @return array<string, string|false> */
+    private function composerEnvironment(): array
+    {
+        return [
+            'COMPOSER' => $this->project->root.'/composer.json',
+            'COMPOSER_SKIP_SCRIPTS' => false,
+        ];
+    }
+
+    /**
+     * @param  array<string, string|false>  $environment
      * @return list<array<string, mixed>>
      */
     private function captureRoutes(array $environment): array
@@ -455,7 +543,7 @@ final readonly class Runner
 
     /**
      * @param  list<string>  $args
-     * @param  array<string, string>  $environment
+     * @param  array<string, string|false>  $environment
      */
     private function artisan(array $args, array $environment): int
     {
@@ -466,7 +554,7 @@ final readonly class Runner
 
     /**
      * @param  list<string>  $command
-     * @param  array<string, string>  $environment
+     * @param  array<string, string|false>  $environment
      */
     private function process(array $command, array $environment = []): int
     {

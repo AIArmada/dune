@@ -6,8 +6,19 @@ it('ships bounded Boost context in the official package discovery paths', functi
     $root = dirname(__DIR__).'/resources/boost';
     $guideline = file_get_contents($root.'/guidelines/core.blade.php');
     $skill = file_get_contents($root.'/skills/dune-development/SKILL.md');
-    expect($guideline)->toBeString()->toContain('composer test')
+    $references = [
+        $root.'/skills/dune-development/references/bootstrap-and-conversion.md',
+        $root.'/skills/dune-development/references/rules-and-remediation.md',
+        $root.'/skills/dune-development/references/verification-and-ci.md',
+    ];
+    expect($guideline)->toBeString()->toContain('composer test', 'vendor/bin/dune rules', '<!-- dune:guidelines:start -->', '<!-- dune:guidelines:end -->')
+        ->and(substr_count($guideline, 'vendor/bin/dune rules'))->toBe(1)
         ->and(strlen($guideline))->toBeLessThanOrEqual(512)
         ->and($skill)->toBeString()->toStartWith("---\nname: dune-development\n")
         ->and(strlen($skill))->toBeLessThanOrEqual(2048);
+
+    foreach ($references as $reference) {
+        expect(is_file($reference))->toBeTrue()
+            ->and(trim((string) file_get_contents($reference)))->not->toBe('');
+    }
 });

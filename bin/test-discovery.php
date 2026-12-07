@@ -9,17 +9,20 @@ use PHPUnit\Event\Facade;
 use PHPUnit\Event\TestSuite\Loaded;
 use PHPUnit\Event\TestSuite\LoadedSubscriber;
 
-$root = getcwd() ?: throw new RuntimeException('Cannot determine working directory.');
+$workingDirectory = getcwd() ?: throw new RuntimeException('Cannot determine working directory.');
+$root = rtrim(str_replace('\\', '/', realpath($workingDirectory) ?: $workingDirectory), '/');
 require_once $root.'/vendor/autoload.php';
 
-$subscriber = new class implements LoadedSubscriber
+$subscriber = new class($root) implements LoadedSubscriber
 {
     /** @var array<string, string> */
     public array $identities = [];
 
+    public function __construct(private readonly string $root) {}
+
     public function notify(Loaded $event): void
     {
-        $converter = new Converter(getcwd() ?: throw new RuntimeException('Cannot determine working directory.'));
+        $converter = new Converter($this->root);
         foreach ($event->testSuite()->tests()->asArray() as $test) {
             if ($test instanceof TestMethod) {
                 $this->identities[$test->id()] = $converter->getTrimmedTestClassName($test).'::'.$converter->getTestCaseMethodName($test);
@@ -29,7 +32,7 @@ $subscriber = new class implements LoadedSubscriber
 };
 Facade::instance()->registerSubscriber($subscriber);
 
-register_shutdown_function(static function () use ($subscriber): void {
+register_shutdown_function(static function () use ($subscriber, $root): void {
     $destination = getenv('DUNE_TEST_DISCOVERY_MAP');
     if ($destination === false || $destination === '') {
         return;
@@ -43,11 +46,14 @@ register_shutdown_function(static function () use ($subscriber): void {
         if ($property->isStatic() && $property->isInitialized()) {
             $file = $property->getValue();
             if (is_string($file)) {
-                $files[$class] = $file;
+                $normalized = str_replace('\\', '/', realpath($file) ?: $file);
+                $files[$class] = str_starts_with($normalized, $root.'/')
+                    ? substr($normalized, strlen($root) + 1)
+                    : $normalized;
             }
         }
     }
-    if (file_put_contents($destination, json_encode(['files' => (object) $files, 'identities' => (object) $subscriber->identities], JSON_THROW_ON_ERROR)) === false) {
+    if (file_put_contents($destination, json_encode(['root' => $root, 'files' => (object) $files, 'identities' => (object) $subscriber->identities], JSON_THROW_ON_ERROR)) === false) {
         throw new RuntimeException('Cannot write test discovery metadata.');
     }
 });

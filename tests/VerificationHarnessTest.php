@@ -53,3 +53,34 @@ it('runs the project verification journey and preserves new evidence through cle
         }
     });
 })->with([[0, false], [1, false], [0, true]]);
+
+it('preserves primary step exceptions even when cleanup also throws', function (): void {
+    $manifest = '{"schema":1,"journeys":{"sample":{"launch":["launch"],"doctor":["doctor"],"drive":["drive"],"evidence":["evidence"],"cleanup":["cleanup"],"artifacts":["verify/evidence/sample/proof.json"]}}}';
+    duneFixture(duneApp(['verify/harness.json' => $manifest]), function (Project $project): void {
+        $executor = new class implements ProcessExecutor
+        {
+            public array $commands = [];
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->commands[] = $command[0];
+                if ($command[0] === 'drive') {
+                    throw new RuntimeException('Primary drive failure.');
+                }
+                if ($command[0] === 'cleanup') {
+                    throw new RuntimeException('Secondary cleanup failure.');
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                throw new LogicException('Unexpected capture.');
+            }
+        };
+        $harness = new VerificationHarness($project, $executor);
+        expect(fn () => $harness->run('sample'))->toThrow(RuntimeException::class, 'Primary drive failure.')
+            ->and($executor->commands)->toBe(['launch', 'doctor', 'drive', 'cleanup']);
+    });
+});

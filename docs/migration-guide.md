@@ -1,20 +1,76 @@
-# Hard-cutover adoption
+# Migration Guide (Hard-Cutover Adoption)
 
-1. Pin baseline and inventory tests, routes, behavior, ownership and CI.
-2. Require Dune directly in root require-dev; move test mappings and configure explicit host/external CI.
-3. Preview installer; resolve invalid manifests and duplicate resource ownership before wider scans.
-4. Group diagnostics by root cause. Move entrypoints, introduce needed immutable APIs, consolidate writes, prove table targets and remove prohibited patterns.
-5. Preview and synchronize canonical Platform per modular root; preserve actual feature modules.
-6. Replace all embedded generic tooling/Boost copies atomically; preserve consumer-specific policies. No backward compatibility, legacy, leftovers or backfill.
-7. Run all static checks, strict tests, distributed CI, fresh migrations, route/cache parity and production boot.
-8. Fix genuine generic framework defects upstream with minimal reproductions; no product-specific exceptions.
+Dune enforces a **clean, single-path architecture**: rather than maintaining legacy compatibility shims, duplicate classes, or `class_alias()` bridges, migrate capabilities incrementally behind clean `feature.json` boundaries and delete superseded code immediately.
 
-## Verification journeys
+---
 
-Define verify/harness.json with schema 1 and a journeys object. Each journey has literal argv arrays named launch, doctor, drive, evidence and cleanup, plus nonempty artifacts under verify/evidence/<journey>/.
+## Step-by-step adoption plan
+
+1. **Pin a clean git baseline and snapshot existing routes.**
+   In Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
+   ```sh
+   vendor/bin/dune routes:snapshot > /tmp/routes-before.json
+   ```
+
+2. **Install Dune in `require-dev` and normalize Composer autoloading.**
+   - Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo).
+   - Move test namespaces (`Tests\*`) into `autoload-dev`, move helpers into scanned PSR-4 roots, and set `extra.dune.application` / `extra.dune.ci` if converting a monorepo.
+   - Preview and run installer:
+     ```sh
+     vendor/bin/dune install --dry-run
+     vendor/bin/dune install
+     ```
+
+3. **Scaffold `Platform/` and create feature manifests first.**
+   Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
+   - Fix any duplicate `table:*` or `store:*` ownership claims across features/packages.
+   - Ensure every listed writer is a concrete class in `Actions/` or `Persistence/`.
+   - Register only `App\Platform\PlatformServiceProvider` in `bootstrap/providers.php` (apps) or wire `FeatureCatalog::load()` cleanly (modular packages).
+
+4. **Resolve static diagnostics by root cause, one capability at a time.**
+   - Introduce immutable `Api/` DTOs, enums, and interfaces for cross-feature callers.
+   - Extract external SDKs, HTTP clients, `Filesystem`, and `Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts in `Shared/Contracts/` or `Contracts/`.
+   - Move database transactions and durable mutations into `Actions/` and `Persistence/`, eliminate model `$touches` and table overrides, and replace narrative comments with clean types and tests.
+   - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
+
+5. **Synchronize agent context atomically.**
+   Replace legacy generic architecture prompts cleanly with Laravel Boost's published `aiarmada/dune` guidelines and `dune-development` skill while keeping your product-specific rules intact.
+
+6. **Verify full parity and production `--no-dev` boot.**
+   ```sh
+   vendor/bin/dune routes:snapshot > /tmp/routes-after.json
+   vendor/bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
+   vendor/bin/dune cache:check
+   composer ci
+   ```
+   Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan platform:cache`.
+
+7. **Report generic framework defects cleanly.**
+   If you hit a genuine false positive on valid Laravel/PHP patterns, isolate a minimal positive and negative reproduction against the current commit instead of adding project-specific waivers or suppressions.
+
+---
+
+## Setting up a verification journey (`verify/harness.json`)
+
+For critical end-to-end flows, create a disposable consumer harness in `verify/harness.json` (`schema: 1`) paired with documentation in `verify/feature-map/<feature>.md`:
 
 ```json
-{"schema":1,"journeys":{"checkout":{"launch":["php","verify/launch.php"],"doctor":["php","verify/doctor.php"],"drive":["php","verify/drive.php"],"evidence":["php","verify/evidence.php"],"cleanup":["php","verify/cleanup.php"],"artifacts":["verify/evidence/checkout/result.json"]}}}
+{
+  "schema": 1,
+  "journeys": {
+    "checkout": {
+      "launch": ["php", "verify/launch.php"],
+      "doctor": ["php", "verify/doctor.php"],
+      "drive": ["php", "verify/drive.php"],
+      "evidence": ["php", "verify/evidence.php"],
+      "cleanup": ["php", "verify/cleanup.php"],
+      "artifacts": ["verify/evidence/checkout/result.json"]
+    }
+  }
+}
 ```
 
-These scripts are consumer-provided, not built-in. Use disposable services, capture action/response/independent persistence evidence and clean up only what was launched. Preview verify:run checkout --dry-run, then execute. Stale, missing, empty or symlinked evidence fails; cleanup must preserve evidence. See [VerificationMap](../src/VerificationMap.php) for exact required headings. Dune verifies orchestration, not truth of business assertions.
+- Every script array is consumer-provided and executed directly (never shell-interpolated).
+- Target disposable services/ports; write concrete request + independent persistence evidence to `verify/evidence/<journey>/`, keeping secrets out of output artifacts.
+- Preview with `vendor/bin/dune verify:run checkout --dry-run` before running; Dune executes `cleanup` even on failures and verifies artifacts survive cleanup untouched.
+- Required sections for `verify/feature-map/*.md` are enforced by `VerificationMap` (`vendor/bin/dune verify:map`).

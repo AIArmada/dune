@@ -174,3 +174,81 @@ it('writes a shard receipt even when Pest leaves empty or missing execution evid
             ->and($receipt['junit'])->toBeNull();
     });
 })->with([[1, 'empty'], [1, 'missing'], [1, 'symlink'], [0, 'empty'], [0, 'missing'], [0, 'symlink']]);
+
+it('exempts declaration-only abstract test base classes without exempting concrete or Pest-call test files', function (): void {
+    duneFixture(duneApp([
+        'tests/BaseContractTest.php' => '<?php declare(strict_types=1); namespace Tests; use PHPUnit\Framework\TestCase; abstract class BaseContractTest extends TestCase {}',
+        'tests/ConcreteTest.php' => '<?php declare(strict_types=1); namespace Tests; final class ConcreteTest extends BaseContractTest {}',
+        'tests/PestCallsTest.php' => '<?php declare(strict_types=1); namespace Tests; abstract class Helper {} it("runs", function (): void {});',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $wrap = static fn (string $content): string => '<testSuite><tests>'.$content.'</tests></testSuite>';
+        $root = '<testClass name="P\Tests\ConcreteTest" file="tests/ConcreteTest.php"><testMethod id="one"/></testClass>';
+        expect($inventory->missing($wrap(''), []))->toBe(['tests/ConcreteTest.php', 'tests/PestCallsTest.php'])
+            ->and($inventory->missing($wrap($root.'<testClass name="P\Tests\PestCallsTest" file="tests/PestCallsTest.php"><testMethod id="two"/></testClass>'), []))->toBe([]);
+    });
+});
+
+it('rejects empty test discovery suites cleanly before shard execution', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/pest' => '',
+    ]), function (Project $project): void {
+        $executor = new readonly class implements ProcessExecutor
+        {
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                $args = array_values($command);
+                $xmlIndex = array_search('--list-tests-xml', $args, true);
+                if (is_int($xmlIndex) && isset($args[$xmlIndex + 1])) {
+                    file_put_contents($args[$xmlIndex + 1], '<testSuite/>');
+                }
+                if (isset($environment['DUNE_TEST_DISCOVERY_MAP'])) {
+                    file_put_contents($environment['DUNE_TEST_DISCOVERY_MAP'], json_encode([
+                        'schema' => 1,
+                        'root' => $directory,
+                        'files' => [],
+                        'identities' => [],
+                    ], JSON_THROW_ON_ERROR));
+                }
+
+                return '';
+            }
+        };
+        $inventory = new TestInventory($project);
+        expect($inventory->discoveryErrors('<testSuite/>', []))->toContain('[test-discovery] Discovery selected no test identities.')
+            ->and(new Runner($project->root, $executor)->run(['tests:discover', $project->root.'/discovery']))->toBe(1);
+    });
+});
+
+it('reconciles relative discovery metadata and PHPT tests across separate checkout paths', function (): void {
+    duneFixture(duneApp([
+        'tests/Feature/SampleTest.php' => '<?php declare(strict_types=1);',
+        'tests/SamplePhptTest.phpt' => "--TEST--\nsample\n--FILE--\n<?php echo 'ok';\n--EXPECT--\nok",
+    ]), function (Project $reconcileProject): void {
+        duneFixture(duneApp([
+            'tests/Feature/SampleTest.php' => '<?php declare(strict_types=1);',
+            'tests/SamplePhptTest.phpt' => "--TEST--\nsample\n--FILE--\n<?php echo 'ok';\n--EXPECT--\nok",
+        ]), function (Project $discoveryProject) use ($reconcileProject): void {
+            $inventory = new TestInventory($reconcileProject);
+            $discovery = '<testSuite><tests>'
+                .'<testClass name="P\Tests\Feature\SampleTest" file="'.$discoveryProject->root.'/tests/Feature/SampleTest.php">'
+                .'<testMethod id="P\Tests\Feature\SampleTest::it passes" name="it passes"/>'
+                .'</testClass>'
+                .'<phpt file="'.$discoveryProject->root.'/tests/SamplePhptTest.phpt"/>'
+                .'</tests></testSuite>';
+            $files = ['P\Tests\Feature\SampleTest' => $discoveryProject->root.'/tests/Feature/SampleTest.php'];
+            $identities = ['P\Tests\Feature\SampleTest::it passes' => 'Tests\Feature\SampleTest::it passes'];
+            $shardOneRoot = $reconcileProject->root.'-shard-1';
+            $shardTwoRoot = $reconcileProject->root.'-shard-2';
+            $junitOne = '<testsuites><testsuite><testcase class="Tests\Feature\SampleTest" name="it passes" file="'.$shardOneRoot.'/tests/Feature/SampleTest.php"/></testsuite></testsuites>';
+            $junitTwo = '<testsuites><testsuite><testcase class="" name="'.$shardTwoRoot.'/tests/SamplePhptTest.phpt" file="'.$shardTwoRoot.'/tests/SamplePhptTest.phpt"/></testsuite></testsuites>';
+            expect($inventory->missing($discovery, $files, $discoveryProject->root))->toBe([])
+                ->and($inventory->distributedExecutionErrors($discovery, [$junitOne, $junitTwo], $identities, $discoveryProject->root, [$shardOneRoot, $shardTwoRoot]))->toBe([]);
+        });
+    });
+});

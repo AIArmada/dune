@@ -1,20 +1,23 @@
 # Troubleshooting
 
-| Symptom | Correction |
-| --- | --- |
-| Dependency conflict | Check PHP and compatible Composer constraints, composer why-not |
-| Test namespace in production | Move to autoload-dev, correct generator |
-| Ambiguous/symlinked roots | Align manifests and actual PSR-4 paths |
-| Abstract/missing writer | Transfer real writes to concrete local action/persistence |
-| Duplicate resource | One owner, explicit owner API |
-| Unresolved model table | Literal or finite declared targets |
-| Managed configuration drift | Preview and run dune sync |
-| Scaffold collision | Review existing files; sync only canonical Platform |
-| Test skipped/missing | Correct environment, services and selection |
-| Receipt failure | Verify all exits, artifacts, revision, shard set |
-| Cache parity failure | Check stale caches, registration and route groups |
-| Production Dune dependency | Remove runtime imports and stale caches |
-| Dune agent resources missing or stale | Run dune sync --dry-run, then dune sync; verify with dune doctor |
-| Boost context absent | Verify Boost package selection, skill and default agent paths; run Boost update, then dune sync |
+Use the table below to resolve common installation, static-analysis, test-discovery, and caching errors cleanly—without editing `.dune/*` or suppressing checks.
 
-Reduce potential framework false positives to a minimal positive/negative fixture, exact revision and rule ID. No blanket waivers.
+| Symptom | Likely cause | Resolution |
+| --- | --- | --- |
+| Composer install/update conflict | Incompatible PHP version (`^8.5`), Pest (`^5.3.7`), or PHPStan (`^2.3.5`) constraints | Run `composer why-not aiarmada/dune` and align PHP / dev tooling versions. |
+| Test namespace reported in `autoload` | `Tests\*` or a `tests/` directory lives under Composer `autoload.psr-4` | Move test PSR-4 mappings cleanly into `autoload-dev`. |
+| Ambiguous or symlinked source roots | Overlapping PSR-4 folders, duplicate namespaces across paths, or symlinks inside source/`tests/`/`.dune/` | Replace symlinks with real directories/files and give each PSR-4 namespace an unambiguous directory. |
+| Abstract or missing manifest writer | Class listed in `feature.json` `owns` is abstract, missing, or outside `Actions\`/`Persistence\` | Point ownership to concrete `final` classes inside `Actions\` or `Persistence\`. |
+| Duplicate resource error across features | Two features or monorepo packages declare the same `table:*` or `store:*` | Assign the durable resource to one feature and delegate cross-feature writes through its public `Api/` contract. |
+| `architecture.writeOwner` on Eloquent model/builder | Missing literal `$table`, inherited/trait `setTable`/`getTouchedRelations`/`touches`/`touchOwners` overrides, `$touches` array property/append mutation, retargeted `from()`/`setQuery()`/`withGlobalScope()`/`getQuery()->from()`, or unsafe `when`/`unless`/`tap`/`pipe` | Declare `final class ... extends Model` with literal `$table`, remove `$touches` and table overrides, keep `when`/`unless`/`tap`/`pipe` callbacks target-preserving, or write directly via `Actions`/`Persistence`. |
+| `route-group` on nested/parameterized route | Repeated `middleware()` overwrote earlier group middleware, `array` first variadic `middleware(['a'], 'b')`, or `withoutMiddleware(Foo::class)` stripped `'Foo:arg'` leaving empty middleware | Ensure valid non-empty middleware remains after exclusions, use `as` (not `name`) in array `Route::group([...])`, and use non-static closures in `Routes/console.php`. |
+| `dune doctor` reports managed drift | Someone hand-edited `.dune/phpstan.neon`, `.dune/pint.json`, `.dune/rector.php`, `.github/workflows/dune.yml`, or Composer `dune:*` scripts | Preview changes with `vendor/bin/dune sync --dry-run` and reapply cleanly via `vendor/bin/dune sync`. |
+| Scaffold collision error | Target `Platform/`, provider, or feature file already exists | Review differences manually or use `vendor/bin/dune scaffold:sync <src>` to update only canonical `Platform/` templates. |
+| Test skipped, missing, or omitted | `phpunit.xml` filters a suite/group, missing local DB/service skipped a test dynamically, or a `*Test.php` file was not discovered | Remove `defaultTestSuite`/`<groups>`, ensure required services are running cleanly, and verify naming matches PHPUnit/Pest config. |
+| Shard receipt reconciliation failure | Missing/duplicate shard index, failing shard exit, different source checkout commit, or altered JUnit report | Run discovery once cleanly (`tests:discover`), pass identical code & discovery artifacts to all `1..N` shards (`tests:shard`), and reconcile all receipts together (`tests:reconcile`). |
+| `cache:check` route mismatch or console failure | `Routes/console.php` duplicated by a manual `require` or registered via `loadRoutesFrom()` instead of letting `App\Platform\FeatureModule::boot()` load it, `Artisan::command` closure marked `static`, dynamic closure routes, or stale `FeatureCatalog` | Let `App\Platform\FeatureModule::boot()` load `Routes/console.php` automatically once using non-static `Artisan::command` closures, run `vendor/bin/dune scaffold:sync <app-src> --apply`, and test with `cache:check`. |
+| `aiarmada/dune` present in `--no-dev` build | `aiarmada/dune` placed in `require`, runtime imports of `AIArmada\Dune\*`, or stale `bootstrap/cache/packages.php` copied into production | Keep Dune in `require-dev`, remove all runtime `AIArmada\Dune\*` references, and clear stale cache files before running `composer install --no-dev --optimize-autoloader --classmap-authoritative`. |
+| Dune agent resources missing, stale, or rejected | Hand-edited `AGENTS.md`/`CLAUDE.md` markers, unexpected files or symlinks inside a reserved `dune-development/` or `references/` directory, or stale `extra.dune.agents` selection | Remove unowned files or symlinks inside reserved `dune-development/` directories, run `vendor/bin/dune sync --dry-run && vendor/bin/dune sync`, and verify with `vendor/bin/dune doctor`. |
+| Boost context absent | `php artisan boost:install` hasn't been run, package selection excluded `aiarmada/dune`, or custom output paths hid default destinations | Run `php artisan boost:install --guidelines --skills --no-interaction` selecting `aiarmada/dune` and `dune-development` with default paths, then run `vendor/bin/dune sync && vendor/bin/dune doctor`. |
+
+If you uncover a genuine bug in Dune itself rather than a project rule violation, reproduce it with a minimal passing-and-failing PHP fixture and report it with the rule ID and exact commit revision—never silence checks with blanket waivers or suppressions.
