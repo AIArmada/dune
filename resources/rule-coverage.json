@@ -114,7 +114,7 @@
         "tests/ArchitectureTest.php",
         "tests/consumer.sh"
       ],
-      "limitation": "Recognized HTTP Route facade calls, including query, addRoute, softDeletableResources, singletons, apiSingletons and the global alias, require owning Routes paths and explicit nested group context with nonempty, type-appropriate literal attributes; group arrays require the 'as' key rather than 'name', and middleware exclusions must leave valid group middleware intact. Dynamic attribute values require runtime evidence. Deferred non-group closures cannot inherit group flags. Closure-based grouping in the same route file is required; grouping a separately included route file does not prove exclusive grouped registration. Dynamic router expressions and Artisan console registrations are outside this check."
+      "limitation": "Recognized HTTP Route facade calls, including query, addRoute, softDeletableResources, singletons, apiSingletons and the global alias, require owning Routes paths and explicit nested group context with nonempty, type-appropriate literal attributes; group arrays require the 'as' key rather than 'name', and middleware exclusions must leave valid literal group middleware intact (treating bare exclusions conservatively per Laravel 13.45+ even when Laravel 13.0 retained parameterized variants). Static analysis does not expand runtime middleware groups, aliases or controller middleware; use cache:check and routes:snapshot (route:list --json -vv) to verify resolved runtime middleware. Dynamic attribute values require runtime evidence. Deferred non-group closures cannot inherit group flags. Closure-based grouping in the same route file is required; grouping a separately included route file does not prove exclusive grouped registration. Dynamic router expressions and Artisan console registrations are outside this check."
     },
     {
       "id": "extensions",
@@ -168,7 +168,7 @@
         "tests/consumer.sh",
         "tests/CacheCheckTest.php"
       ],
-      "limitation": "Laravel CI verifies isolated route/config/platform/service/package caches, enforces APP_PLATFORM_CACHE preflight, checks written artifacts, compares route identities (reporting routesCached=false when no HTTP routes exist) and cleans temporary directories without touching live caches; fixture covers optimize lifecycle and console route/schedule preservation. Generated bootstrap caches are excluded from analysis, Pint and Rector. Production memoization and arbitrary runtime behavior need consumer proof."
+      "limitation": "Laravel CI verifies isolated route/config/platform/service/package caches using route:list --json -vv so expanded middleware groups are compared, enforces APP_PLATFORM_CACHE preflight, checks written artifacts, rejects empty resolved middleware on application feature routes, compares route identities (reporting routesCached=false when no HTTP routes exist) and cleans temporary directories without touching live caches; fixture covers optimize lifecycle and console route/schedule preservation. Generated bootstrap caches are excluded from analysis, Pint and Rector. Production memoization and arbitrary runtime behavior need consumer proof."
     },
     {
       "id": "host-adapters",

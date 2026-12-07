@@ -53,8 +53,6 @@ final class RouteGroupCheck
 
             /** @var array<int|string, list<string|true>> $effectiveAdded */
             $effectiveAdded = [];
-            /** @var array<int|string, list<string>> $groupAdded */
-            $groupAdded = [];
             /** @var array<int|string, list<string>> $effectiveRemoved */
             $effectiveRemoved = [];
 
@@ -102,24 +100,28 @@ final class RouteGroupCheck
             $actionParam = self::routeActionParameter($routeMethod);
             if ($actionParam !== null) {
                 $actionArg = self::actionArgument($call->args, $actionParam['name'], $actionParam['position'], $hasDynamicExclusion);
-                if ($actionArg !== null && $actionArg->value instanceof Node\Expr\Array_) {
-                    self::extractActionExclusions(
-                        $actionArg->value,
-                        $actionRemoved,
-                        $hasActionExcludedKey,
-                        $actionExcludedIsScalar,
-                        $actionRemovedFor,
-                        $actionAdded,
-                        $actionMiddlewareFor,
-                        $hasActionMiddlewareKey,
-                        $hasOptionsOnly,
-                        $optionsOnly,
-                        $optionsExcept,
-                        $optionsCreatable,
-                        $optionsDestroyable,
-                        $hasDynamicExclusion,
-                        $isResource,
-                    );
+                if ($actionArg !== null) {
+                    if ($actionArg->value instanceof Node\Expr\Array_) {
+                        self::extractActionExclusions(
+                            $actionArg->value,
+                            $actionRemoved,
+                            $hasActionExcludedKey,
+                            $actionExcludedIsScalar,
+                            $actionRemovedFor,
+                            $actionAdded,
+                            $actionMiddlewareFor,
+                            $hasActionMiddlewareKey,
+                            $hasOptionsOnly,
+                            $optionsOnly,
+                            $optionsExcept,
+                            $optionsCreatable,
+                            $optionsDestroyable,
+                            $hasDynamicExclusion,
+                            $isResource,
+                        );
+                    } elseif ($isResource) {
+                        $hasDynamicExclusion = true;
+                    }
                 }
             }
 
@@ -159,21 +161,7 @@ final class RouteGroupCheck
                 $hasDynamicMiddleware = $hasDynamicMiddleware || $info['dynamicAdded'];
                 $hasDynamicExclusion = $hasDynamicExclusion || $info['dynamicRemoved'];
                 self::mergeRecursiveEntries($effectiveAdded, $info['added']);
-                foreach ($info['added'] as $key => $value) {
-                    if (is_string($value)) {
-                        if (is_int($key)) {
-                            $groupAdded[] = [$value];
-                        } else {
-                            $groupAdded[$key][] = $value;
-                        }
-                    }
-                }
                 self::mergeRecursiveEntries($effectiveRemoved, $info['removed']);
-            }
-
-            $addedMiddleware = [];
-            foreach ($groupAdded as $entries) {
-                array_push($addedMiddleware, ...$entries);
             }
 
             if ($isResource) {
@@ -181,7 +169,6 @@ final class RouteGroupCheck
                     $routeMethod,
                     $effectiveAdded,
                     $effectiveRemoved,
-                    $addedMiddleware,
                     $hasRegistrarMiddleware,
                     $registrarAdded,
                     $hasActionMiddlewareKey,
@@ -217,13 +204,19 @@ final class RouteGroupCheck
                         self::collectExclusionEntries($postCall->args, $callMap, $hasDynamicExclusion);
                         self::mergeOverwriteEntries($effectiveRemoved, $callMap);
                     } elseif ($postMethod === 'middleware') {
-                        $callAdded = self::collectCallMiddlewareMap($postCall->args, $hasDynamicMiddleware);
+                        if ($postCall->args === [] || (count($postCall->args) === 1 && $postCall->args[0] instanceof Node\Arg && ! $postCall->args[0]->unpack && (self::isNullLiteral($postCall->args[0]->value) || ($postCall->args[0]->value instanceof Node\Expr\Array_ && $postCall->args[0]->value->items === [])))) {
+                            continue;
+                        }
+                        $callAdded = [];
+                        if (! self::parseMiddlewareArgs($postCall->args, $callAdded, $hasDynamicMiddleware)) {
+                            $hasDynamicExclusion = true;
+                        }
                         self::mergeOverwriteEntries($effectiveAdded, $callAdded);
                     }
                 }
 
                 $middlewareStripped = self::hasMiddlewareCollision($effectiveAdded, $effectiveRemoved)
-                    || self::stripsAllMiddleware($effectiveRemoved, $addedMiddleware, $hasDynamicExclusion);
+                    || self::stripsAllMiddleware($effectiveRemoved, self::literalMiddlewareList($effectiveAdded), $hasDynamicExclusion);
             }
 
             if (! $insideRoutes || $flags !== 7 || $middlewareStripped) {
@@ -417,6 +410,24 @@ final class RouteGroupCheck
     }
 
     /**
+     * @param  array<int|string, list<string|true>>  $effectiveAdded
+     * @return list<string>
+     */
+    private static function literalMiddlewareList(array $effectiveAdded): array
+    {
+        $literals = [];
+        foreach ($effectiveAdded as $entries) {
+            foreach ($entries as $entry) {
+                if (is_string($entry)) {
+                    $literals[] = $entry;
+                }
+            }
+        }
+
+        return $literals;
+    }
+
+    /**
      * @template TValue of string|true
      *
      * @param  array<int|string, list<TValue>>  $target
@@ -453,7 +464,6 @@ final class RouteGroupCheck
     /**
      * @param  array<int|string, list<string|true>>  $groupEffectiveAdded
      * @param  array<int|string, list<string>>  $groupEffectiveRemoved
-     * @param  list<string>  $addedMiddleware
      * @param  array<int|string, string|true>  $registrarAdded
      * @param  array<int|string, string|true>  $actionAdded
      * @param  array<string, array<int|string, string|true>>  $actionMiddlewareFor
@@ -468,7 +478,6 @@ final class RouteGroupCheck
         string $routeMethod,
         array $groupEffectiveAdded,
         array $groupEffectiveRemoved,
-        array $addedMiddleware,
         bool $hasRegistrarMiddleware,
         array $registrarAdded,
         bool $hasActionMiddlewareKey,
@@ -495,6 +504,9 @@ final class RouteGroupCheck
         $optionsMiddlewareFor = $actionMiddlewareFor;
         $optionsExcludedFor = $actionRemovedFor;
         $effectiveOnly = $hasOptionsOnly ? $optionsOnly : self::initialApiOnlyFilter($routeMethod);
+        if (! $hasOptionsOnly && $effectiveOnly !== null && $optionsExcept !== []) {
+            $effectiveOnly = array_values(array_diff($effectiveOnly, $optionsExcept));
+        }
 
         foreach ($postCalls as $postCall) {
             if (! $postCall->name instanceof Node\Identifier) {
@@ -581,7 +593,7 @@ final class RouteGroupCheck
             }
 
             if (self::hasMiddlewareCollision($methodEffectiveAdded, $methodEffectiveRemoved)
-                || self::stripsAllMiddleware($methodEffectiveRemoved, $addedMiddleware, false)) {
+                || self::stripsAllMiddleware($methodEffectiveRemoved, self::literalMiddlewareList($methodEffectiveAdded), false)) {
                 return true;
             }
         }
@@ -882,10 +894,11 @@ final class RouteGroupCheck
             $key = $item->key->value;
             if ($key === 'excluded_middleware') {
                 $hasExcludedKey = true;
-                $excludedIsScalar = ! $item->value instanceof Node\Expr\Array_;
+                $excludedIsScalar = ! $item->value instanceof Node\Expr\Array_ && ! self::isNullLiteral($item->value);
                 $removed = [];
                 self::collectExclusionMapFromValue($item->value, $removed, $dynamicExclusion);
             } elseif ($isResource && $key === 'excluded_middleware_for') {
+                $removedFor = [];
                 if (! $item->value instanceof Node\Expr\Array_) {
                     $dynamicExclusion = true;
 
@@ -921,6 +934,7 @@ final class RouteGroupCheck
                     $added = $parsed;
                 }
             } elseif ($isResource && $key === 'middleware_for') {
+                $middlewareFor = [];
                 if (! $item->value instanceof Node\Expr\Array_) {
                     $dynamicExclusion = true;
 
@@ -958,6 +972,9 @@ final class RouteGroupCheck
     /** @param array<int|string, string> $removed */
     private static function collectExclusionMapFromValue(Node\Expr $value, array &$removed, bool &$dynamicRemoved): void
     {
+        if (self::isNullLiteral($value)) {
+            return;
+        }
         if ($value instanceof Node\Expr\Array_) {
             $entries = [];
             $entryDynamic = false;
@@ -1004,10 +1021,15 @@ final class RouteGroupCheck
 
             return;
         }
-        if (count($args) === 1 && $args[0] instanceof Node\Arg && ! $args[0]->unpack && $args[0]->value instanceof Node\Expr\Array_) {
-            self::collectExclusionMapFromValue($args[0]->value, $removed, $dynamicRemoved);
+        if (count($args) === 1 && $args[0] instanceof Node\Arg && ! $args[0]->unpack) {
+            if (self::isNullLiteral($args[0]->value)) {
+                return;
+            }
+            if ($args[0]->value instanceof Node\Expr\Array_) {
+                self::collectExclusionMapFromValue($args[0]->value, $removed, $dynamicRemoved);
 
-            return;
+                return;
+            }
         }
         foreach ($args as $arg) {
             $excluded = [];
@@ -1025,6 +1047,11 @@ final class RouteGroupCheck
                 }
             }
         }
+    }
+
+    private static function isNullLiteral(Node\Expr $expr): bool
+    {
+        return $expr instanceof Node\Expr\ConstFetch && strtolower($expr->name->toString()) === 'null';
     }
 
     /** @param array<int|string, string|true> $literals */

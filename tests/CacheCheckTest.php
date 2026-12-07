@@ -200,3 +200,86 @@ PHP,
             ->and($executor->executed)->toBe([]);
     });
 });
+
+it('captures expanded middleware with -vv, rejects empty feature middleware, and cleans bracketed TMPDIR paths', function (): void {
+    duneFixture(duneApp([
+        'artisan' => '',
+        'app/Platform/FeatureCatalog.php' => '<?php declare(strict_types=1); namespace App\Platform; final class FeatureCatalog {}',
+    ]), function (Project $project): void {
+        $executor = new class implements ProcessExecutor
+        {
+            public array $routeListCommand = [];
+
+            private int $call = 0;
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                foreach (['platform:cache' => 'APP_PLATFORM_CACHE', 'config:cache' => 'APP_CONFIG_CACHE', 'route:cache' => 'APP_ROUTES_CACHE'] as $artisan => $key) {
+                    if ($command[2] === $artisan) {
+                        file_put_contents($environment[$key], 'test');
+                    }
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                if (($command[1] ?? null) === '-r') {
+                    return $environment['APP_PLATFORM_CACHE'];
+                }
+                $this->routeListCommand = $command;
+                $this->call++;
+                if ($this->call <= 2) {
+                    return json_encode([['method' => 'GET', 'uri' => 'billing', 'action' => 'App\Features\Billing\EntryPoints\Http\ShowController', 'middleware' => []]], JSON_THROW_ON_ERROR);
+                }
+
+                return json_encode([
+                    ['method' => 'GET', 'uri' => 'up', 'action' => 'Closure', 'path' => null, 'vendor' => false, 'middleware' => []],
+                    ['method' => 'GET', 'uri' => 'billing', 'action' => 'Closure', 'path' => 'app/Features/Billing/Routes/web.php:5', 'vendor' => false, 'middleware' => ['web']],
+                ], JSON_THROW_ON_ERROR);
+            }
+        };
+
+        $runner = new Runner($project->root, $executor);
+        expect($runner->run(['cache:check']))->toBe(1)
+            ->and($executor->routeListCommand)->toContain('--json', '-vv');
+
+        $viewExecutor = new class implements ProcessExecutor
+        {
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                foreach (['platform:cache' => 'APP_PLATFORM_CACHE', 'config:cache' => 'APP_CONFIG_CACHE', 'route:cache' => 'APP_ROUTES_CACHE'] as $artisan => $key) {
+                    if ($command[2] === $artisan) {
+                        file_put_contents($environment[$key], 'test');
+                    }
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                if (($command[1] ?? null) === '-r') {
+                    return $environment['APP_PLATFORM_CACHE'];
+                }
+
+                return json_encode([
+                    ['method' => 'GET|HEAD', 'uri' => 'promo', 'action' => '\Illuminate\Routing\ViewController', 'path' => null, 'vendor' => false, 'middleware' => []],
+                ], JSON_THROW_ON_ERROR);
+            }
+        };
+        expect(new Runner($project->root, $viewExecutor)->run(['cache:check']))->toBe(1);
+
+        $bracketTmp = $project->root.'/cache[fixture]';
+        mkdir($bracketTmp, 0700);
+        $previousTmp = getenv('TMPDIR');
+        putenv('TMPDIR='.$bracketTmp);
+        try {
+            expect($runner->run(['cache:check']))->toBe(0);
+            expect(array_values(array_diff(scandir($bracketTmp) ?: [], ['.', '..'])))->toBe([]);
+        } finally {
+            putenv($previousTmp === false ? 'TMPDIR' : 'TMPDIR='.$previousTmp);
+        }
+    });
+});

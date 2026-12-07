@@ -123,6 +123,14 @@ final class SqlSafety
 
                 continue;
             }
+            if ($word === 'REPLACE') {
+                $isFunctionCall = $index > 0 && ($tokens[$index + 1]['type'] ?? null) === 'OTHER' && $tokens[$index + 1]['value'] === '(';
+                if (! $isFunctionCall) {
+                    return false;
+                }
+
+                continue;
+            }
             if (in_array($word, self::FORBIDDEN_READ_KEYWORDS, true)) {
                 return false;
             }

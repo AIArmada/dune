@@ -1572,6 +1572,7 @@ PHP;
 it('rejects unsafe SQL fragments, modifying CTEs, REPLACE and stacked statements while allowing read locks', function (): void {
     expect(SqlSafety::isProvablyReadOnly('SELECT * FROM invoices FOR UPDATE'))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly('SELECT * FROM invoices FOR NO KEY UPDATE'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT replace(?, ?, ?)'))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly('WITH active AS (SELECT id FROM invoices) SELECT * FROM active'))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly("SELECT 'a; DELETE FROM invoices' /* ; DROP TABLE invoices */"))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly('WITH deleted AS (DELETE FROM invoices RETURNING id) SELECT * FROM deleted'))->toBeFalse()
@@ -1883,6 +1884,7 @@ final readonly class SqlRead {
     public function ok(): void {
         DB::select('SELECT * FROM invoices FOR UPDATE');
         DB::select('WITH x AS (SELECT 1) SELECT * FROM x');
+        DB::select('SELECT replace(?, ?, ?)', ['sample', 's', 'S']);
     }
     public function bad(): void {
         DB::select('WITH x AS (DELETE FROM invoices RETURNING *) SELECT * FROM x');
@@ -2447,6 +2449,33 @@ it('matches Laravel 13 apiResource and apiSingleton action filters including cre
             'a4.php',
             'a5.php',
             'a6.php',
+        );
+    });
+});
+
+it('handles post-override route middleware, constructor resource except filters, null exclusions, dynamic options and trait unguard calls', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Concern.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait Concern { public static function reset(): void { self::unguard(); static::unguarded(static fn (): bool => true); } }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { use Concern; protected $table = "invoices"; }',
+        'app/Features/Billing/Routes/bad_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "bad")->middleware(["slot" => "second"])->withoutMiddleware("second"); });',
+        'app/Features/Billing/Routes/ok_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->middleware(["slot" => "second"])->withoutMiddleware("first"); });',
+        'app/Features/Billing/Routes/ok_constructor_except.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C", ["except" => ["show"]])->except(["index"])->withoutMiddlewareFor("show", "first"); Route::apiSingleton("profile", "C", ["except" => ["destroy"]])->destroyable()->withoutMiddlewareFor("destroy", "first"); });',
+        'app/Features/Billing/Routes/bad_dynamic_options.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $options = ["excluded_middleware" => ["first"]]; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", $options)->only("index"); });',
+        'app/Features/Billing/Routes/ok_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["index"]); Route::resource("other", "C", [...["middleware_for" => ["index" => ["a" => "x"]]], "middleware_for" => ["index" => ["a" => "y"]]])->only(["index"]); });',
+        'app/Features/Billing/Routes/bad_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["show"]); });',
+        'app/Features/Billing/Routes/ok_null_exclusion.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::get("/n", fn () => "ok")->withoutMiddleware(null); Route::resource("nitems", "C", ["excluded_middleware" => null])->withoutMiddlewareFor("index", null); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'Concern.php:1 [banned-footgun]',
+            'bad_override_slot.php:1 [route-group]',
+            'bad_dynamic_options.php:1 [route-group]',
+            'bad_spread_for.php:1 [route-group]',
+        )->not->toContain(
+            'ok_override_slot.php',
+            'ok_constructor_except.php',
+            'ok_spread_for.php',
+            'ok_null_exclusion.php',
         );
     });
 });

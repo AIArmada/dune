@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Pest\Contracts\HasPrintableTestCaseName;
 use Pest\Logging\Converter;
+use Pest\TestSuite;
 use PHPUnit\Event\Code\TestMethod;
 use PHPUnit\Event\Facade;
 use PHPUnit\Event\TestSuite\Loaded;
@@ -53,7 +54,8 @@ register_shutdown_function(static function () use ($subscriber, $root): void {
             }
         }
     }
-    if (file_put_contents($destination, json_encode(['root' => $root, 'files' => (object) $files, 'identities' => (object) $subscriber->identities], JSON_THROW_ON_ERROR)) === false) {
+    $pestRoot = rtrim(str_replace('\\', '/', TestSuite::getInstance()->rootPath), '/');
+    if (file_put_contents($destination, json_encode(['root' => $root, 'pestRoot' => $pestRoot, 'files' => (object) $files, 'identities' => (object) $subscriber->identities], JSON_THROW_ON_ERROR)) === false) {
         throw new RuntimeException('Cannot write test discovery metadata.');
     }
 });

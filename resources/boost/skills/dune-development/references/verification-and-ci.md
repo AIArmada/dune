@@ -34,8 +34,9 @@ Required file layout (non-`README.md` `*.md` files under `verify/feature-map/`, 
 Parser rules:
 - Exactly these 4 `## ` H2 headings outside code fences (`~~~` or triple-backtick opening lines).
 - HTML comments (`<!-- ... -->`) are stripped outside inline backtick spans before checking opening fences or empty sections (`<!-- ... -->`-wrapped fences are ignored rather than treated as code blocks).
-- All code fences must be properly closed.
-- Must not contain real secrets/credentials.
+- Top-level code fences (` ``` ` or `~~~`) must be explicitly closed before EOF (fences inside container blocks such as blockquotes or list items close automatically when their container ends).
+- CommonMark 0.31.2 HTML blocks (Types 1–7, including `<pre>`, `<script>`, `<style>`, `<div>` / block tags, and blank-line-delimited custom tags), link reference definitions (including multiline destinations/titles), and container lazy-continuation rules apply.
+- Must not contain real secrets/credentials; non-rendering constructs (empty links, whitespace-only multiline code spans, inline comments, link ref definitions) do not count as visible instructions after `Preconditions:`.
 
 ## 4. Verification harness (`verify/harness.json` + `dune verify:run <journey>`)
 

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\AgentResources;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
 
@@ -301,5 +302,30 @@ it('rejects unexpected files and symlinks inside reserved skill references direc
         symlink($root.'/composer.json', $root.'/.cursor/skills/dune-development/references/rules-and-remediation.md');
         expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unsafe Dune agent resource: .cursor/skills/dune-development/references/rules-and-remediation.md')
             ->and(is_file($root.'/AGENTS.md'))->toBeFalse();
+    });
+});
+
+it('validates canonical reference completeness and rejects symlinked canonical package resources', function (): void {
+    duneFixture([], function (Project $project): void {
+        $pkg = $project->root.'/pkg';
+        $refsDir = $pkg.'/resources/boost/skills/dune-development/references';
+        mkdir($pkg.'/resources/boost/guidelines', 0775, true);
+        mkdir($refsDir, 0775, true);
+        copy(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php', $pkg.'/resources/boost/guidelines/core.blade.php');
+        copy(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md', $pkg.'/resources/boost/skills/dune-development/SKILL.md');
+        foreach (AgentResources::SKILL_REFERENCES as $name) {
+            copy(dirname(__DIR__).'/resources/boost/skills/dune-development/references/'.$name, $refsDir.'/'.$name);
+        }
+
+        expect(array_keys(AgentResources::canonicalSkillResources($pkg)))->toContain('SKILL.md', 'references/verification-and-ci.md');
+
+        $missingTarget = $refsDir.'/verification-and-ci.md';
+        unlink($missingTarget);
+        expect(fn () => AgentResources::canonicalSkillResources($pkg))
+            ->toThrow(RuntimeException::class, 'Missing or unexpected canonical Dune skill references.');
+
+        symlink(dirname(__DIR__).'/resources/boost/skills/dune-development/references/verification-and-ci.md', $missingTarget);
+        expect(fn () => AgentResources::canonicalSkillResources($pkg))
+            ->toThrow(RuntimeException::class, 'Unsafe canonical Dune resource: skills/dune-development/references/verification-and-ci.md');
     });
 });

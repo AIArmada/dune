@@ -484,18 +484,21 @@ final readonly class Architecture
             $anonymousModel = $enclosingClass instanceof Node\Stmt\Class_ && $enclosingClass->name === null && $enclosingClass->extends !== null
                 ? self::isEloquentModel($enclosingClass->extends->toString(), $classes)
                 : false;
+            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_;
         } elseif ($lowerClass === 'parent') {
             $class = ($enclosingClass instanceof Node\Stmt\Class_ ? $enclosingClass->extends?->toString() : null) ?? $rawClass;
             $anonymousModel = false;
+            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_;
         } else {
             $class = self::GLOBAL_CLASS_ALIASES[$lowerClass] ?? $rawClass;
             $anonymousModel = false;
+            $traitSelfCall = false;
         }
         $method = strtolower($call->name->toString());
         if ($action && in_array($class, [App::class, Container::class], true) && in_array($method, ['make', 'makewith', 'resolve', 'get', 'getinstance', 'call'], true)) {
             $report('banned-footgun', $call->getStartLine(), 'Inject action dependencies rather than resolving them from the container.');
         }
-        $isModelReceiver = $anonymousModel || $class === Model::class || self::isEloquentModel($class, $classes);
+        $isModelReceiver = $anonymousModel || $traitSelfCall || $class === Model::class || self::isEloquentModel($class, $classes);
         if ($source !== null && (($isModelReceiver && in_array($method, ['unguard', 'unguarded'], true)) || ($class === Sleep::class && in_array($method, ['for', 'sleep', 'usleep'], true)))) {
             $report('banned-footgun', $call->getStartLine(), 'Global unguard or imperative sleep is prohibited.');
         }

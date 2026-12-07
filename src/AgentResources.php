@@ -24,17 +24,28 @@ final readonly class AgentResources
         'copilot' => '.github/skills',
     ];
 
+    public const array SKILL_REFERENCES = [
+        'bootstrap-and-conversion.md',
+        'rules-and-remediation.md',
+        'verification-and-ci.md',
+    ];
+
     public function __construct(private Project $project) {}
 
     /** @return array<string, string|null> */
     public function plannedFiles(): array
     {
         $self = ($this->project->manifest()['name'] ?? null) === 'aiarmada/dune';
-        $guideline = $this->resource('guidelines/core.blade.php');
+        $guideline = self::canonicalGuideline(dirname(__DIR__));
         if ($self) {
             $guideline = str_replace('vendor/bin/dune', 'bin/dune', $guideline);
         }
-        $skillResources = $this->skillResources($self);
+        $skillResources = self::canonicalSkillResources(dirname(__DIR__));
+        if ($self) {
+            foreach ($skillResources as $relative => $content) {
+                $skillResources[$relative] = str_replace('vendor/bin/dune', 'bin/dune', $content);
+            }
+        }
         $files = ['AGENTS.md' => $this->guideline('AGENTS.md', $guideline)];
         $agents = $this->agents();
         if (in_array('claude_code', $agents, true)) {
@@ -124,36 +135,64 @@ final readonly class AgentResources
         return $agents;
     }
 
+    public static function canonicalGuideline(string $packageRoot): string
+    {
+        return self::canonicalResource($packageRoot, 'guidelines/core.blade.php');
+    }
+
     /** @return array<string, string> */
-    private function skillResources(bool $self): array
+    public static function canonicalSkillResources(string $packageRoot): array
     {
         $resources = [];
-        $referencesRoot = dirname(__DIR__).'/resources/boost/skills/dune-development/references';
-        if (is_dir($referencesRoot)) {
-            $entries = scandir($referencesRoot);
-            if ($entries === false) {
-                throw new RuntimeException('Cannot scan canonical Dune skill references directory.');
-            }
-            sort($entries, SORT_STRING);
-            foreach ($entries as $entry) {
-                if ($entry === '.' || $entry === '..') {
-                    continue;
-                }
-                $file = $referencesRoot.'/'.$entry;
-                if (is_link($file) || ! is_file($file) || ! str_ends_with($entry, '.md')) {
-                    throw new RuntimeException('Invalid canonical Dune resource: skills/dune-development/references/'.$entry);
-                }
-                $resources['references/'.$entry] = $this->resource('skills/dune-development/references/'.$entry);
-            }
+        $referencesRelative = 'skills/dune-development/references';
+        self::assertNoSymlinkPath($packageRoot, $referencesRelative);
+        $referencesRoot = rtrim($packageRoot, '/').'/resources/boost/'.$referencesRelative;
+        if (! is_dir($referencesRoot)) {
+            throw new RuntimeException('Missing canonical Dune resource: '.$referencesRelative);
         }
-        $resources['SKILL.md'] = $this->resource('skills/dune-development/SKILL.md');
-        if ($self) {
-            foreach ($resources as $relative => $content) {
-                $resources[$relative] = str_replace('vendor/bin/dune', 'bin/dune', $content);
-            }
+        $entries = scandir($referencesRoot);
+        if ($entries === false) {
+            throw new RuntimeException('Cannot scan canonical Dune skill references directory.');
         }
+        $actual = array_values(array_diff($entries, ['.', '..']));
+        sort($actual, SORT_STRING);
+        $expected = self::SKILL_REFERENCES;
+        sort($expected, SORT_STRING);
+        if ($actual !== $expected) {
+            throw new RuntimeException('Missing or unexpected canonical Dune skill references.');
+        }
+        foreach ($expected as $entry) {
+            $resources['references/'.$entry] = self::canonicalResource($packageRoot, $referencesRelative.'/'.$entry);
+        }
+        $resources['SKILL.md'] = self::canonicalResource($packageRoot, 'skills/dune-development/SKILL.md');
 
         return $resources;
+    }
+
+    private static function canonicalResource(string $packageRoot, string $path): string
+    {
+        self::assertNoSymlinkPath($packageRoot, $path);
+        $cursor = rtrim($packageRoot, '/').'/resources/boost/'.$path;
+        $content = is_file($cursor) ? file_get_contents($cursor) : false;
+        if ($content === false || trim($content) === '') {
+            throw new RuntimeException('Missing canonical Dune resource: '.$path);
+        }
+
+        return $content;
+    }
+
+    private static function assertNoSymlinkPath(string $packageRoot, string $relative): void
+    {
+        $cursor = rtrim($packageRoot, '/').'/resources';
+        foreach (['boost', ...explode('/', $relative)] as $segment) {
+            if (is_link($cursor)) {
+                throw new RuntimeException('Unsafe canonical Dune resource: '.$relative);
+            }
+            $cursor .= '/'.$segment;
+        }
+        if (is_link($cursor)) {
+            throw new RuntimeException('Unsafe canonical Dune resource: '.$relative);
+        }
     }
 
     /** @param list<string> $canonicalRelativePaths */
@@ -199,16 +238,6 @@ final readonly class AgentResources
                 throw new RuntimeException('Unsafe Dune agent resource: '.$referencesDir.'/'.$entry);
             }
         }
-    }
-
-    private function resource(string $path): string
-    {
-        $content = file_get_contents(dirname(__DIR__).'/resources/boost/'.$path);
-        if ($content === false || trim($content) === '') {
-            throw new RuntimeException('Missing canonical Dune resource: '.$path);
-        }
-
-        return $content;
     }
 
     private function read(string $path): string

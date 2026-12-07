@@ -11,7 +11,7 @@ Keep PSR-4 declarations clean across root and packages:
 - Every root PSR-4 namespace and every `packages/*/composer.json` production root must resolve unambiguously without overlapping paths (`namespace-path`, overlapping-root checks).
 - Move shared or centralized test namespaces (`Tests\*`, `*\Tests\*`) out of `autoload` into `autoload-dev`.
 - Keep any `autoload.files` or `autoload.classmap` entries inside scanned PSR-4 production directories, and never map symlinks or non-PHP files as classmaps.
-- Use standard `Database\Factories\` and `Database\Seeders\` paths inside root or `packages/*/` for auxiliary seeders and factories.
+- Map `Database\Factories\` -> `database/factories/` and `Database\Seeders\` -> `database/seeders/` in the root or nested application manifest; inside `packages/*/`, use package-prefixed `<PackageNamespace>\Database\Factories\` -> `database/factories/` and `<PackageNamespace>\Database\Seeders\` -> `database/seeders/` so PSR-4 namespaces stay unique across packages.
 
 ---
 

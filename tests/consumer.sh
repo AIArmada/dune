@@ -364,7 +364,7 @@ cp bootstrap/cache/platform.php relocated/bootstrap/cache/platform.php
 php -r 'require "vendor/autoload.php"; $catalog = App\Platform\FeatureCatalog::load(getcwd()."/relocated"); if ($catalog["features"] !== ["Greeting" => "Features/Greeting"]) { exit(1); }'
 rm -r relocated
 mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
-php artisan route:list --json > platform-cached.json
+php artisan route:list --json -vv > platform-cached.json
 mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
 vendor/bin/dune routes:compare before.json platform-cached.json
 php artisan greeting:say | grep -F 'Hello Console'
@@ -374,7 +374,7 @@ php artisan optimize
 test -f bootstrap/cache/platform.php
 php artisan greeting:say | grep -F 'Hello Console'
 php artisan schedule:list | grep -F 'greeting:say'
-php artisan route:list --json > optimized.json
+php artisan route:list --json -vv > optimized.json
 vendor/bin/dune routes:compare before.json optimized.json
 php artisan optimize:clear
 test ! -e bootstrap/cache/platform.php

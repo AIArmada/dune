@@ -80,7 +80,7 @@ Always preview without `--apply` first, inspect collisions, then apply:
 - **Modular package**:
   1. `bin/dune scaffold:package <source-root> --apply`.
   2. In the package service provider:
-     - Load catalog via `FeatureCatalog::load($packageRoot, __NAMESPACE__)`.
+     - Load catalog via `FeatureCatalog::load($packageRoot, __NAMESPACE__, '<source-dir>')` (3rd parameter defaults to `'src'`; pass e.g. `'lib'` when the package source directory is not `src`).
      - Bind `ExtensionRegistry` with `$catalog['extensions']`.
      - Validate every `Features\<Name>\FeatureModule` implements `<PkgNamespace>\Platform\FeatureModule` before `register($this->app)` and `boot($this->app)`.
      - Never import `App\*` or mutate host globals (`Model::unguard`, `Model::shouldBeStrict`, `Date::use`, etc.).

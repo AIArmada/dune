@@ -66,12 +66,18 @@ final class VerificationMap
         $htmlBlockEnd = null;
         $inInlineComment = false;
         $codeSpanTicks = 0;
+        $codeSpanHasContent = false;
         $inParagraph = false;
         $paragraphLines = 0;
         $expectLinkDefDest = false;
+        $expectLinkDefTitle = false;
+        $skipUntilLine = -1;
         $index = -1;
         $lines = preg_split('/\R/', $contents) ?: [];
         foreach ($lines as $lineIdx => $line) {
+            if ($lineIdx <= $skipUntilLine) {
+                continue;
+            }
             $prevDepth = count($containers);
             $matched = 0;
             $rest = $line;
@@ -105,19 +111,26 @@ final class VerificationMap
                 }
             }
 
+            $lazyContinuation = false;
             if ($matched < $prevDepth) {
-                $containers = array_slice($containers, 0, $matched);
-                $inParagraph = false;
-                $paragraphLines = 0;
-                $codeSpanTicks = 0;
-                $inInlineComment = false;
-                $expectLinkDefDest = false;
-                if ($htmlBlockDepth !== null && $matched < $htmlBlockDepth) {
-                    $htmlBlockDepth = null;
-                    $htmlBlockEnd = null;
-                }
-                if ($fence !== '' && $matched < $fenceDepth) {
-                    $fence = '';
+                if ($inParagraph && $fence === '' && $htmlBlockEnd === null && self::isLazyContinuation($rest, $col)) {
+                    $lazyContinuation = true;
+                } else {
+                    $containers = array_slice($containers, 0, $matched);
+                    $inParagraph = false;
+                    $paragraphLines = 0;
+                    $codeSpanTicks = 0;
+                    $codeSpanHasContent = false;
+                    $inInlineComment = false;
+                    $expectLinkDefDest = false;
+                    $expectLinkDefTitle = false;
+                    if ($htmlBlockDepth !== null && $matched < $htmlBlockDepth) {
+                        $htmlBlockDepth = null;
+                        $htmlBlockEnd = null;
+                    }
+                    if ($fence !== '' && $matched < $fenceDepth) {
+                        $fence = '';
+                    }
                 }
             }
 
@@ -136,20 +149,30 @@ final class VerificationMap
             }
 
             if ($htmlBlockEnd !== null && $htmlBlockDepth === $depth) {
-                if (! $blankInsideList && stripos($rest, $htmlBlockEnd) !== false) {
+                if ($htmlBlockEnd === '') {
+                    if (! $blankInsideList && trim($rest) !== '') {
+                        continue;
+                    }
                     $htmlBlockDepth = null;
                     $htmlBlockEnd = null;
-                }
+                } else {
+                    if (! $blankInsideList && self::htmlBlockEndsOnLine($rest, $htmlBlockEnd)) {
+                        $htmlBlockDepth = null;
+                        $htmlBlockEnd = null;
+                    }
 
-                continue;
+                    continue;
+                }
             }
 
             if ($blankInsideList || trim($rest) === '') {
                 $inParagraph = false;
                 $paragraphLines = 0;
                 $codeSpanTicks = 0;
+                $codeSpanHasContent = false;
                 $inInlineComment = false;
                 $expectLinkDefDest = false;
+                $expectLinkDefTitle = false;
 
                 continue;
             }
@@ -157,22 +180,33 @@ final class VerificationMap
             if ($codeSpanTicks > 0) {
                 $closePos = self::findClosingBackticks($rest, 0, $codeSpanTicks);
                 if ($closePos === null) {
-                    if ($index >= 0 && trim($rest) !== '') {
-                        $sections[$index][] = $depth === 0 ? trim($rest) : '> '.trim($rest);
-                        if ($inParagraph) {
-                            $paragraphLines++;
+                    $trimmedLine = trim($rest);
+                    if ($trimmedLine !== '') {
+                        $codeSpanHasContent = true;
+                        if ($index >= 0) {
+                            $sections[$index][] = $depth === 0 ? $trimmedLine : '> '.$trimmedLine;
+                            if ($inParagraph) {
+                                $paragraphLines++;
+                            }
                         }
                     }
 
                     continue;
                 }
+                $spanBeforeClose = substr($rest, 0, $closePos);
+                if (trim($spanBeforeClose) !== '') {
+                    $codeSpanHasContent = true;
+                }
                 $endSpan = $closePos + $codeSpanTicks;
-                $prefix = substr($rest, 0, $endSpan);
                 $tail = substr($rest, $endSpan);
+                $closedHasContent = $codeSpanHasContent;
                 $codeSpanTicks = 0;
-                $visible = $prefix.self::stripInlineHtmlComments($tail, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers);
-                if ($index >= 0 && self::hasVisibleInlineText($visible)) {
-                    $sections[$index][] = $depth === 0 ? trim($visible) : '> '.trim($visible);
+                $codeSpanHasContent = false;
+                $visible = self::stripInlineHtmlComments($tail, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers, $codeSpanHasContent);
+                if ($index >= 0 && ($closedHasContent || self::hasVisibleInlineText($visible))) {
+                    $combined = trim($spanBeforeClose.$visible);
+                    $entry = $combined !== '' ? $combined : '`';
+                    $sections[$index][] = $depth === 0 ? $entry : '> '.$entry;
                     if ($inParagraph) {
                         $paragraphLines++;
                     }
@@ -182,7 +216,7 @@ final class VerificationMap
             }
 
             if ($inInlineComment) {
-                $visible = self::stripInlineHtmlComments($rest, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers);
+                $visible = self::stripInlineHtmlComments($rest, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers, $codeSpanHasContent);
                 if ($index >= 0 && self::hasVisibleInlineText($visible)) {
                     $sections[$index][] = $depth === 0 ? trim($visible) : '> '.trim($visible);
                     if ($inParagraph) {
@@ -195,102 +229,124 @@ final class VerificationMap
 
             if ($expectLinkDefDest) {
                 $expectLinkDefDest = false;
-                if (preg_match('/^ {0,3}(?:<[^<>\r\n]*>|[^\s<>]+)(?:[ \t]+(?:"[^"]*"|\'[^\']*\'|\([^)]*\)))?[ \t]*$/D', $rest) === 1) {
+                $destResult = self::parseLinkDefDestinationAndOptionalTitle($rest, $lines, $lineIdx, $containers);
+                if ($destResult !== null) {
+                    $expectLinkDefTitle = ! $destResult['hasTitle'];
+                    $skipUntilLine = $destResult['endLine'];
+
                     continue;
                 }
             }
 
-            if ($depth === 0 && $inParagraph && preg_match('/^ {0,3}(=+|-+)[ \t]*$/D', $rest, $setext) === 1) {
-                $inParagraph = false;
-                $popped = [];
-                if ($index >= 0 && $paragraphLines > 0) {
-                    $popped = array_splice($sections[$index], -$paragraphLines);
-                }
-                $paragraphLines = 0;
-                if ($setext[1][0] === '-' && $popped !== []) {
-                    $headings[] = trim(implode(' ', $popped));
-                    $index++;
-                    $sections[$index] = [];
-                }
+            if ($expectLinkDefTitle) {
+                $expectLinkDefTitle = false;
+                $titleInput = ltrim($rest, " \t");
+                $titleEnd = $titleInput !== '' ? self::findMultilineLinkTitleEnd($titleInput, $lines, $lineIdx, $containers) : null;
+                if ($titleEnd !== null) {
+                    $skipUntilLine = $titleEnd;
 
-                continue;
+                    continue;
+                }
             }
 
-            while (trim($rest) !== '') {
-                $bq = self::matchBlockquoteMarker($rest, $col);
-                if ($bq !== null) {
-                    $containers[] = ['kind' => 'blockquote'];
-                    $rest = $bq['rest'];
-                    $col = $bq['col'];
+            if (! $lazyContinuation) {
+                if ($depth === 0 && $inParagraph && preg_match('/^ {0,3}(=+|-+)[ \t]*$/D', $rest, $setext) === 1) {
+                    $inParagraph = false;
+                    $popped = [];
+                    if ($index >= 0 && $paragraphLines > 0) {
+                        $popped = array_splice($sections[$index], -$paragraphLines);
+                    }
+                    $paragraphLines = 0;
+                    if ($setext[1][0] === '-' && $popped !== []) {
+                        $headings[] = trim(implode(' ', $popped));
+                        $index++;
+                        $sections[$index] = [];
+                    }
+
+                    continue;
+                }
+
+                while (trim($rest) !== '') {
+                    $bq = self::matchBlockquoteMarker($rest, $col);
+                    if ($bq !== null) {
+                        $containers[] = ['kind' => 'blockquote'];
+                        $rest = $bq['rest'];
+                        $col = $bq['col'];
+                        $inParagraph = false;
+                        $paragraphLines = 0;
+
+                        continue;
+                    }
+                    $list = self::matchListMarker($rest, $col, $inParagraph);
+                    if ($list !== null) {
+                        $containers[] = ['kind' => 'list', 'indent' => $list['indent']];
+                        $rest = $list['rest'];
+                        $col = $list['col'];
+                        $inParagraph = false;
+                        $paragraphLines = 0;
+
+                        continue;
+                    }
+
+                    break;
+                }
+
+                $depth = count($containers);
+                if (trim($rest) === '') {
+                    continue;
+                }
+
+                if (! $inParagraph && self::leadingIndentWidth($rest, $col) >= 4) {
+                    if ($index >= 0) {
+                        $sections[$index][] = $depth === 0 ? trim($rest) : '> '.trim($rest);
+                    }
+
+                    continue;
+                }
+
+                if (preg_match('/^ {0,3}(\x60{3,})[^\x60]*$/D', $rest, $match) === 1 || preg_match('/^ {0,3}(~{3,})/', $rest, $match) === 1) {
+                    $fence = $match[1];
+                    $fenceDepth = $depth;
                     $inParagraph = false;
                     $paragraphLines = 0;
 
                     continue;
                 }
-                $list = self::matchListMarker($rest, $col, $inParagraph);
-                if ($list !== null) {
-                    $containers[] = ['kind' => 'list', 'indent' => $list['indent']];
-                    $rest = $list['rest'];
-                    $col = $list['col'];
+
+                if (self::isThematicBreak($rest)) {
                     $inParagraph = false;
                     $paragraphLines = 0;
 
                     continue;
                 }
 
-                break;
-            }
+                if (! $inParagraph) {
+                    $linkDef = self::parseLinkReferenceDefinitionLine($rest, $lines, $lineIdx, $containers);
+                    if ($linkDef !== null) {
+                        $expectLinkDefDest = $linkDef['status'] === 'expect_dest';
+                        $expectLinkDefTitle = $linkDef['status'] === 'expect_title';
+                        $skipUntilLine = $linkDef['endLine'];
+                        $inParagraph = false;
+                        $paragraphLines = 0;
 
-            $depth = count($containers);
-            if (trim($rest) === '') {
-                continue;
-            }
-
-            if (! $inParagraph && self::leadingIndentWidth($rest, $col) >= 4) {
-                if ($index >= 0) {
-                    $sections[$index][] = $depth === 0 ? trim($rest) : '> '.trim($rest);
+                        continue;
+                    }
                 }
 
-                continue;
-            }
+                $htmlEnd = self::htmlBlockEndMarker($rest, $inParagraph);
+                if ($htmlEnd !== null) {
+                    $inParagraph = false;
+                    $paragraphLines = 0;
+                    if ($htmlEnd === '' || ! self::htmlBlockEndsOnLine($rest, $htmlEnd)) {
+                        $htmlBlockDepth = $depth;
+                        $htmlBlockEnd = $htmlEnd;
+                    }
 
-            if (preg_match('/^ {0,3}(\x60{3,})[^\x60]*$/D', $rest, $match) === 1 || preg_match('/^ {0,3}(~{3,})/', $rest, $match) === 1) {
-                $fence = $match[1];
-                $fenceDepth = $depth;
-                $inParagraph = false;
-                $paragraphLines = 0;
-
-                continue;
-            }
-
-            if (self::isThematicBreak($rest)) {
-                $inParagraph = false;
-                $paragraphLines = 0;
-
-                continue;
-            }
-
-            if (! $inParagraph && preg_match('/^ {0,3}\[(?:[^\[\]\\\\]|\\\\.)+\]:[ \t]*(.*)$/D', $rest, $refMatch) === 1) {
-                $expectLinkDefDest = $refMatch[1] === '';
-                $inParagraph = false;
-                $paragraphLines = 0;
-
-                continue;
-            }
-
-            $htmlEnd = self::htmlBlockEndMarker($rest);
-            if ($htmlEnd !== null) {
-                $inParagraph = false;
-                $paragraphLines = 0;
-                if (stripos($rest, $htmlEnd) === false) {
-                    $htmlBlockDepth = $depth;
-                    $htmlBlockEnd = $htmlEnd;
+                    continue;
                 }
-
-                continue;
             }
 
-            $visible = self::stripInlineHtmlComments($rest, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers);
+            $visible = self::stripInlineHtmlComments($rest, $inInlineComment, $lines, $lineIdx, $codeSpanTicks, $containers, $codeSpanHasContent);
             if ($depth === 0 && preg_match('/^ {0,3}##[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/D', $visible, $match) === 1) {
                 $headings[] = $match[1];
                 $index++;
@@ -300,13 +356,13 @@ final class VerificationMap
 
                 continue;
             }
-            if (preg_match('/^ {0,3}#{1,6}(?:[ \t]+#+)?[ \t]*$/D', $visible) === 1) {
+            if (! $lazyContinuation && preg_match('/^ {0,3}#{1,6}(?:[ \t]+#+)?[ \t]*$/D', $visible) === 1) {
                 $inParagraph = false;
                 $paragraphLines = 0;
 
                 continue;
             }
-            if (preg_match('/^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/D', $visible, $headingMatch) === 1) {
+            if (! $lazyContinuation && preg_match('/^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/D', $visible, $headingMatch) === 1) {
                 $inParagraph = false;
                 $paragraphLines = 0;
                 if ($index >= 0 && self::hasVisibleInlineText($headingMatch[1])) {
@@ -345,8 +401,11 @@ final class VerificationMap
         return $errors;
     }
 
-    private static function htmlBlockEndMarker(string $line): ?string
+    private static function htmlBlockEndMarker(string $line, bool $inParagraph = false): ?string
     {
+        if (preg_match('/^ {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|$)/i', $line) === 1) {
+            return '__TYPE1__';
+        }
         if (preg_match('/^ {0,3}<!--/', $line) === 1) {
             return '-->';
         }
@@ -359,11 +418,331 @@ final class VerificationMap
         if (preg_match('/^ {0,3}<![A-Za-z]/', $line) === 1) {
             return '>';
         }
-        if (preg_match('/^ {0,3}<(script|style|textarea)(?:[ \t>]|$)/i', $line, $match) === 1) {
-            return '</'.strtolower($match[1]).'>';
+        if (preg_match('/^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|$|\/>|>)/i', $line) === 1) {
+            return '';
+        }
+        if (! $inParagraph && (
+            preg_match('/^ {0,3}<(?!(?:pre|script|style|textarea)(?:[ \t\/>]|$))[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^\s"\'=<>`]+|\'[^\']*\'|"[^"]*"))?)*[ \t]*\/?>[ \t]*$/Di', $line) === 1
+            || preg_match('/^ {0,3}<\/(?!(?:pre|script|style|textarea)[ \t]*>)[A-Za-z][A-Za-z0-9-]*[ \t]*>[ \t]*$/Di', $line) === 1
+        )) {
+            return '';
         }
 
         return null;
+    }
+
+    private static function htmlBlockEndsOnLine(string $line, string $endMarker): bool
+    {
+        if ($endMarker === '__TYPE1__') {
+            return preg_match('/<\/(?:pre|script|style|textarea)>/i', $line) === 1;
+        }
+
+        return stripos($line, $endMarker) !== false;
+    }
+
+    private static function isLazyContinuation(string $rest, int $col): bool
+    {
+        if (trim($rest) === '') {
+            return false;
+        }
+        if (self::matchBlockquoteMarker($rest, $col) !== null) {
+            return false;
+        }
+        if (self::matchListMarker($rest, $col, true) !== null) {
+            return false;
+        }
+        if (preg_match('/^ {0,3}#{1,6}(?:[ \t]|$)/D', $rest) === 1) {
+            return false;
+        }
+        if (preg_match('/^ {0,3}(?:\x60{3,}|~{3,})/', $rest) === 1) {
+            return false;
+        }
+        if (self::isThematicBreak($rest)) {
+            return false;
+        }
+
+        return self::htmlBlockEndMarker($rest, true) === null;
+    }
+
+    /**
+     * @param  list<string>  $lines
+     * @param  list<array{kind: 'blockquote'}|array{kind: 'list', indent: int}>  $containers
+     * @return array{status: string, endLine: int}|null
+     */
+    private static function parseLinkReferenceDefinitionLine(string $rest, array $lines, int $lineIdx, array $containers): ?array
+    {
+        $afterLabel = self::parseLinkLabelPrefix($rest);
+        if ($afterLabel === null) {
+            return null;
+        }
+        if (trim($afterLabel) === '') {
+            $nextRest = self::containerLineRest($lines[$lineIdx + 1] ?? null, $containers);
+            if ($nextRest === null || trim($nextRest) === '' || self::parseLinkDefDestinationAndOptionalTitle($nextRest, $lines, $lineIdx + 1, $containers) === null) {
+                return null;
+            }
+
+            return ['status' => 'expect_dest', 'endLine' => $lineIdx];
+        }
+        $parsed = self::parseLinkDefDestinationAndOptionalTitle($afterLabel, $lines, $lineIdx, $containers);
+        if ($parsed === null) {
+            return null;
+        }
+
+        return ['status' => $parsed['hasTitle'] ? 'done' : 'expect_title', 'endLine' => $parsed['endLine']];
+    }
+
+    private static function parseLinkLabelPrefix(string $line): ?string
+    {
+        $length = strlen($line);
+        $pos = 0;
+        $spaces = 0;
+        while ($pos < $length && $line[$pos] === ' ' && $spaces < 3) {
+            $pos++;
+            $spaces++;
+        }
+        if ($pos >= $length || $line[$pos] !== '[') {
+            return null;
+        }
+        $pos++;
+        $labelStart = $pos;
+        $nonSpace = false;
+        $closed = false;
+        while ($pos < $length && ($pos - $labelStart) <= 999) {
+            $ch = $line[$pos];
+            if ($ch === '\\' && $pos + 1 < $length) {
+                $nonSpace = true;
+                $pos += 2;
+
+                continue;
+            }
+            if ($ch === '[') {
+                return null;
+            }
+            if ($ch === ']') {
+                $closed = true;
+                $pos++;
+
+                break;
+            }
+            if ($ch !== ' ' && $ch !== "\t") {
+                $nonSpace = true;
+            }
+            $pos++;
+        }
+        if (! $closed || ! $nonSpace || $pos >= $length || $line[$pos] !== ':') {
+            return null;
+        }
+
+        return ltrim(substr($line, $pos + 1), " \t");
+    }
+
+    /**
+     * @param  list<string>  $lines
+     * @param  list<array{kind: 'blockquote'}|array{kind: 'list', indent: int}>  $containers
+     * @return array{hasTitle: bool, endLine: int}|null
+     */
+    private static function parseLinkDefDestinationAndOptionalTitle(string $text, array $lines, int $lineIdx, array $containers): ?array
+    {
+        $trimmed = ltrim($text, " \t");
+        if ($trimmed === '') {
+            return null;
+        }
+        $dest = self::parseLinkDestination($trimmed);
+        if ($dest === null) {
+            return null;
+        }
+        $tail = $dest['rest'];
+        if (trim($tail) === '') {
+            return ['hasTitle' => false, 'endLine' => $lineIdx];
+        }
+        if ($tail[0] !== ' ' && $tail[0] !== "\t") {
+            return null;
+        }
+        $titleInput = ltrim($tail, " \t");
+        $titleEnd = self::findMultilineLinkTitleEnd($titleInput, $lines, $lineIdx, $containers);
+        if ($titleEnd === null) {
+            return null;
+        }
+
+        return ['hasTitle' => true, 'endLine' => $titleEnd];
+    }
+
+    /**
+     * @param  list<string>  $lines
+     * @param  list<array{kind: 'blockquote'}|array{kind: 'list', indent: int}>  $containers
+     */
+    private static function findMultilineLinkTitleEnd(string $firstText, array $lines, int $startIdx, array $containers): ?int
+    {
+        if ($firstText === '') {
+            return null;
+        }
+        $open = $firstText[0];
+        $close = match ($open) {
+            '"' => '"',
+            "'" => "'",
+            '(' => ')',
+            default => null,
+        };
+        if ($close === null) {
+            return null;
+        }
+        $j = $startIdx;
+        $text = $firstText;
+        $pos = 1;
+        while (true) {
+            $length = strlen($text);
+            while ($pos < $length) {
+                $ch = $text[$pos];
+                if ($ch === '\\' && $pos + 1 < $length) {
+                    $pos += 2;
+
+                    continue;
+                }
+                if ($open === '(' && $ch === '(') {
+                    return null;
+                }
+                if ($ch === $close) {
+                    return trim(substr($text, $pos + 1)) === '' ? $j : null;
+                }
+                $pos++;
+            }
+            $j++;
+            $nextRest = self::containerLineRest($lines[$j] ?? null, $containers);
+            if ($nextRest === null || trim($nextRest) === '') {
+                return null;
+            }
+            $text = $nextRest;
+            $pos = 0;
+        }
+    }
+
+    /** @return array{rest: string}|null */
+    private static function parseLinkDestination(string $text): ?array
+    {
+        $length = strlen($text);
+        if ($length === 0) {
+            return null;
+        }
+        if ($text[0] === '<') {
+            $pos = 1;
+            while ($pos < $length) {
+                $ch = $text[$pos];
+                if ($ch === '\\' && $pos + 1 < $length) {
+                    $pos += 2;
+
+                    continue;
+                }
+                if ($ch === '<' || $ch === "\r" || $ch === "\n") {
+                    return null;
+                }
+                if ($ch === '>') {
+                    return ['rest' => substr($text, $pos + 1)];
+                }
+                $pos++;
+            }
+
+            return null;
+        }
+        $pos = 0;
+        $parens = 0;
+        while ($pos < $length) {
+            $ch = $text[$pos];
+            $ord = ord($ch[0]);
+            if ($ord <= 32 || $ord === 127) {
+                break;
+            }
+            if ($ch === '\\' && $pos + 1 < $length) {
+                $nextOrd = ord($text[$pos + 1]);
+                if ($nextOrd <= 32 || $nextOrd === 127) {
+                    break;
+                }
+                $pos += 2;
+
+                continue;
+            }
+            if ($ch === '(') {
+                $parens++;
+            } elseif ($ch === ')') {
+                if ($parens === 0) {
+                    break;
+                }
+                $parens--;
+            }
+            $pos++;
+        }
+        if ($pos === 0 || $parens !== 0) {
+            return null;
+        }
+
+        return ['rest' => substr($text, $pos)];
+    }
+
+    private static function parseLinkTitle(string $text): ?string
+    {
+        if ($text === '') {
+            return null;
+        }
+        $open = $text[0];
+        $close = match ($open) {
+            '"' => '"',
+            "'" => "'",
+            '(' => ')',
+            default => null,
+        };
+        if ($close === null) {
+            return null;
+        }
+        $length = strlen($text);
+        $pos = 1;
+        while ($pos < $length) {
+            $ch = $text[$pos];
+            if ($ch === '\\' && $pos + 1 < $length) {
+                $pos += 2;
+
+                continue;
+            }
+            if ($open === '(' && $ch === '(') {
+                return null;
+            }
+            if ($ch === $close) {
+                return substr($text, $pos + 1);
+            }
+            $pos++;
+        }
+
+        return null;
+    }
+
+    /** @param list<array{kind: 'blockquote'}|array{kind: 'list', indent: int}> $containers */
+    private static function containerLineRest(?string $line, array $containers): ?string
+    {
+        if ($line === null) {
+            return null;
+        }
+        $rest = $line;
+        $col = 0;
+        foreach ($containers as $container) {
+            if ($container['kind'] === 'blockquote') {
+                $bq = self::matchBlockquoteMarker($rest, $col);
+                if ($bq === null) {
+                    return null;
+                }
+                $rest = $bq['rest'];
+                $col = $bq['col'];
+            } else {
+                if (trim($rest) === '') {
+                    return null;
+                }
+                $indented = self::consumeLeadingIndent($rest, $col, $container['indent']);
+                if ($indented === null) {
+                    return null;
+                }
+                $rest = $indented['rest'];
+                $col = $indented['col'];
+            }
+        }
+
+        return $rest;
     }
 
     private static function hasVisibleInlineText(string $text): bool
@@ -398,16 +777,62 @@ final class VerificationMap
 
                 continue;
             }
-            if ($char === '[' && preg_match('/^\[[ \t]*\](?:\([^)\r\n]*\)|\[[^\]\r\n]*\])/', $slice, $match) === 1) {
-                $cursor += strlen($match[0]);
+            if ($char === '[') {
+                $emptyLinkLen = self::matchEmptyLinkLength($slice);
+                if ($emptyLinkLen !== null) {
+                    $cursor += $emptyLinkLen;
 
-                continue;
+                    continue;
+                }
             }
 
             return true;
         }
 
         return false;
+    }
+
+    private static function matchEmptyLinkLength(string $slice): ?int
+    {
+        if (preg_match('/^\[[ \t]*\]\[[^\]\r\n]*\]/', $slice, $match) === 1) {
+            return strlen($match[0]);
+        }
+        if (preg_match('/^\[[ \t]*\]\(/', $slice, $prefix) !== 1) {
+            return null;
+        }
+        $afterPrefix = substr($slice, strlen($prefix[0]));
+        $trimmed = ltrim($afterPrefix, " \t");
+        if ($trimmed === '') {
+            return null;
+        }
+        if ($trimmed[0] === ')') {
+            return strlen($slice) - strlen($trimmed) + 1;
+        }
+        $dest = self::parseLinkDestination($trimmed);
+        if ($dest === null) {
+            return null;
+        }
+        $afterDest = $dest['rest'];
+        $afterDestTrimmed = ltrim($afterDest, " \t");
+        if ($afterDestTrimmed === '') {
+            return null;
+        }
+        if ($afterDestTrimmed[0] === ')') {
+            return strlen($slice) - strlen($afterDestTrimmed) + 1;
+        }
+        if ($afterDest[0] !== ' ' && $afterDest[0] !== "\t") {
+            return null;
+        }
+        $afterTitle = self::parseLinkTitle($afterDestTrimmed);
+        if ($afterTitle === null) {
+            return null;
+        }
+        $afterTitleTrimmed = ltrim($afterTitle, " \t");
+        if ($afterTitleTrimmed === '' || $afterTitleTrimmed[0] !== ')') {
+            return null;
+        }
+
+        return strlen($slice) - strlen($afterTitleTrimmed) + 1;
     }
 
     private static function isThematicBreak(string $line): bool
@@ -555,7 +980,7 @@ final class VerificationMap
      * @param  list<string>  $lines
      * @param  list<array{kind: 'blockquote'}|array{kind: 'list', indent: int}>  $containers
      */
-    private static function stripInlineHtmlComments(string $line, bool &$inComment, array $lines, int $lineIdx, int &$codeSpanTicks, array $containers): string
+    private static function stripInlineHtmlComments(string $line, bool &$inComment, array $lines, int $lineIdx, int &$codeSpanTicks, array $containers, bool &$codeSpanHasContent): string
     {
         $result = '';
         $cursor = 0;
@@ -582,8 +1007,8 @@ final class VerificationMap
                     $result .= substr($line, $tick, $endSpan - $tick);
                     $cursor = $endSpan;
                 } elseif (self::hasClosingBackticksInParagraph($lines, $lineIdx + 1, $tickCount, $containers)) {
-                    $result .= substr($line, $tick);
                     $codeSpanTicks = $tickCount;
+                    $codeSpanHasContent = trim(substr($line, $tick + $tickCount)) !== '';
 
                     break;
                 } else {
@@ -662,11 +1087,12 @@ final class VerificationMap
     {
         $rest = $line;
         $col = 0;
+        $lazy = false;
         foreach ($containers as $container) {
             if ($container['kind'] === 'blockquote') {
                 $bq = self::matchBlockquoteMarker($rest, $col);
                 if ($bq === null) {
-                    $rest = trim($rest);
+                    $lazy = true;
 
                     break;
                 }
@@ -678,6 +1104,8 @@ final class VerificationMap
                 }
                 $indented = self::consumeLeadingIndent($rest, $col, $container['indent']);
                 if ($indented === null) {
+                    $lazy = true;
+
                     break;
                 }
                 $rest = $indented['rest'];
@@ -687,7 +1115,9 @@ final class VerificationMap
         if (trim($rest) === ''
             || preg_match('/^ {0,3}(?:#{1,6}(?:[ \t]|$)|\x60{3,}|~{3,}|<!--|>)/D', $rest) === 1
             || self::isThematicBreak($rest)
-            || self::matchListMarker($rest, $col, true) !== null) {
+            || self::matchListMarker($rest, $col, true) !== null
+            || self::htmlBlockEndMarker($rest, true) !== null
+            || (! $lazy && preg_match('/^ {0,3}(?:=+|-+)[ \t]*$/D', $rest) === 1)) {
             return null;
         }
 

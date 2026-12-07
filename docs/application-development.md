@@ -78,7 +78,7 @@ Route::middleware(['web'])
     });
 ```
 
-If you use array syntax (`Route::group([...], ...)`), Laravel uses `'as'` (not `'name'`) as the route-name prefix key. If you use `->withoutMiddleware(...)` on an inner route, valid non-empty middleware must still remain on the route (note that excluding `'Stamp'` or `Stamp::class` strips parameterized variants like `'Stamp:arg'`, whereas excluding `'Stamp:other'` leaves `'Stamp:live'` active).
+If you use array syntax (`Route::group([...], ...)`), Laravel uses `'as'` (not `'name'`) as the route-name prefix key. If you use `->withoutMiddleware(...)` on an inner route, valid non-empty middleware must still remain on the route (on Laravel 13.45+, excluding `'Stamp'` or `Stamp::class` strips parameterized variants like `'Stamp:arg'`, whereas Laravel 13.0 retained parameterized entries; Dune applies the stricter 13.45+ check conservatively across Laravel 13.x, while excluding `'Stamp:other'` leaves `'Stamp:live'` active). Static `route-group` checks literal declarations rather than expanding runtime middleware groups; `vendor/bin/dune cache:check` and `vendor/bin/dune routes:snapshot` (`php artisan route:list --json -vv`) verify expanded runtime middleware groups and reject empty resolved middleware on application feature routes.
 
 ### Console commands and schedules
 

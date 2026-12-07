@@ -95,7 +95,7 @@ php bin/dune install
 composer ci
 ```
 
-Dune also ships a repository-only agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) over isolated sandboxes using pre- and post-execution SHA-256 tree digests:
+Dune also ships a repository-only agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) across separate trial workspaces using pre- and post-execution SHA-256 tree digests. Because the harness invokes the adapter directly with its working directory set to the workspace, external sandboxing (container/VM filesystem and network isolation) must be enforced by the caller or adapter:
 
 ```sh
 php tools/evaluation/run.php prepare /tmp/experiment 5 model-a model-b

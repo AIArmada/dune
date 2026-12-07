@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\AgentResources;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
 use Symfony\Component\Process\Process;
@@ -69,21 +70,10 @@ function prepare(string $destination, int $repetitions, array $models): void
     writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
 
     $tasks = jsonRead(__DIR__.'/tasks.json')['tasks'];
-    $guideline = (string) file_get_contents($package.'/resources/boost/guidelines/core.blade.php');
-    $skill = ['.agents/skills/dune-development/SKILL.md' => (string) file_get_contents($package.'/resources/boost/skills/dune-development/SKILL.md')];
-    $referencesDir = $package.'/resources/boost/skills/dune-development/references';
-    if (is_dir($referencesDir)) {
-        $entries = scandir($referencesDir);
-        if ($entries === false) {
-            throw new RuntimeException('Cannot read canonical Dune skill references.');
-        }
-        sort($entries, SORT_STRING);
-        foreach ($entries as $entry) {
-            if ($entry === '.' || $entry === '..' || ! str_ends_with($entry, '.md')) {
-                continue;
-            }
-            $skill['.agents/skills/dune-development/references/'.$entry] = (string) file_get_contents($referencesDir.'/'.$entry);
-        }
+    $guideline = AgentResources::canonicalGuideline($package);
+    $skill = [];
+    foreach (AgentResources::canonicalSkillResources($package) as $relative => $content) {
+        $skill['.agents/skills/dune-development/'.$relative] = $content;
     }
     $arms = [
         'none' => [],

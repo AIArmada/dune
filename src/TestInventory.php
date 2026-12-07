@@ -193,18 +193,19 @@ final readonly class TestInventory
      * @param  array<string, mixed>  $identities
      * @return list<string>
      */
-    public function executionErrors(string $discovery, string $execution, array $identities, ?string $discoveryRoot = null): array
+    public function executionErrors(string $discovery, string $execution, array $identities, ?string $discoveryRoot = null, ?string $discoveryPestRoot = null): array
     {
-        return $this->distributedExecutionErrors($discovery, [$execution], $identities, $discoveryRoot);
+        return $this->distributedExecutionErrors($discovery, [$execution], $identities, $discoveryRoot, null, $discoveryPestRoot);
     }
 
     /**
      * @param  list<string>  $executions
      * @param  array<string, mixed>  $identities
      * @param  list<?string>|null  $executionRoots
+     * @param  list<?string>|null  $executionPestRoots
      * @return list<string>
      */
-    public function distributedExecutionErrors(string $discovery, array $executions, array $identities, ?string $discoveryRoot = null, ?array $executionRoots = null): array
+    public function distributedExecutionErrors(string $discovery, array $executions, array $identities, ?string $discoveryRoot = null, ?array $executionRoots = null, ?string $discoveryPestRoot = null, ?array $executionPestRoots = null): array
     {
         $selected = new DOMDocument;
         if (! $selected->loadXML($discovery, LIBXML_NONET) || $selected->documentElement?->localName !== 'testSuite' || $selected->doctype !== null) {
@@ -219,7 +220,8 @@ final readonly class TestInventory
                 throw new RuntimeException('Missing execution identity for discovered test: '.$id);
             }
             $selectedIds[$id] = true;
-            $expected[$key] = ($expected[$key] ?? 0) + 1;
+            $normalizedKey = self::normalizeExecutionIdentity($key, $discoveryRoot, $discoveryPestRoot);
+            $expected[$normalizedKey] = ($expected[$normalizedKey] ?? 0) + 1;
         }
         foreach ($selected->getElementsByTagName('phpt') as $test) {
             $raw = $test->getAttribute('file');
@@ -239,11 +241,13 @@ final readonly class TestInventory
                 throw new RuntimeException('Invalid PHPUnit execution report.');
             }
             $shardRoot = $executionRoots[$index] ?? $discoveryRoot;
+            $shardPestRoot = $executionPestRoots !== null && array_key_exists($index, $executionPestRoots) ? $executionPestRoots[$index] : $discoveryPestRoot;
             foreach ($executed->getElementsByTagName('testcase') as $case) {
                 $class = $case->getAttribute('class');
                 $file = $case->getAttribute('file');
                 $normalizedFile = $this->normalizeRelativePath($file, $shardRoot) ?? (realpath($file) ?: $file);
-                $key = $class === '' ? 'phpt:'.$normalizedFile : $class.'::'.$case->getAttribute('name');
+                $normalizedClass = $class === '' ? '' : self::normalizePestClassName($class, $shardRoot, $shardPestRoot);
+                $key = $class === '' ? 'phpt:'.$normalizedFile : $normalizedClass.'::'.$case->getAttribute('name');
                 $actual[$key] = ($actual[$key] ?? 0) + 1;
                 foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {
                     if ($case->getElementsByTagName($status)->length > 0) {
@@ -269,6 +273,52 @@ final readonly class TestInventory
         }
 
         return $errors;
+    }
+
+    private static function normalizeExecutionIdentity(string $identity, ?string $checkoutRoot, ?string $pestRoot): string
+    {
+        $parts = explode('::', $identity, 2);
+        if (count($parts) !== 2) {
+            return $identity;
+        }
+
+        return self::normalizePestClassName($parts[0], $checkoutRoot, $pestRoot).'::'.$parts[1];
+    }
+
+    private static function normalizePestClassName(string $class, ?string $checkoutRoot, ?string $pestRoot = null): string
+    {
+        if ($checkoutRoot === null || $checkoutRoot === '') {
+            return $class;
+        }
+        $resolvedCheckout = realpath($checkoutRoot);
+        $checkout = rtrim(str_replace('\\', '/', $resolvedCheckout !== false ? $resolvedCheckout : $checkoutRoot), '/');
+        if ($checkout === '') {
+            return $class;
+        }
+        if ($pestRoot !== null && $pestRoot !== '') {
+            $resolvedPest = realpath($pestRoot);
+            $pest = rtrim(str_replace('\\', '/', $resolvedPest !== false ? $resolvedPest : $pestRoot), '/');
+            if ($checkout === $pest) {
+                return $class;
+            }
+            $extraPath = str_starts_with($checkout, $pest.'/')
+                ? substr($checkout, strlen($pest) + 1)
+                : ltrim($checkout, '/');
+        } else {
+            $extraPath = ltrim($checkout, '/');
+        }
+        if ($extraPath === '') {
+            return $class;
+        }
+        $prefix = str_replace('/', '\\', ucfirst($extraPath));
+        $prefix = (string) preg_replace('|%[a-fA-F0-9][a-fA-F0-9]|', '', $prefix);
+        $prefix = str_replace(["\\'", '\\"'], '', $prefix);
+        $prefix = (string) preg_replace('/[^\p{L}\p{N}\\\\]/u', '', $prefix);
+        if ($prefix !== '' && str_starts_with($class, $prefix.'\\')) {
+            return ucfirst(substr($class, strlen($prefix) + 1));
+        }
+
+        return $class;
     }
 
     private function normalizeRelativePath(string $candidate, ?string $alternateRoot = null): ?string

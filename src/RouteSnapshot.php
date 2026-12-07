@@ -71,6 +71,52 @@ final class RouteSnapshot
     }
 
     /**
+     * @param  list<string>  $featureNamespaces
+     * @param  list<string>  $featurePaths
+     * @return list<string>
+     */
+    public static function emptyFeatureMiddlewareRoutes(string $raw, array $featureNamespaces, array $featurePaths): array
+    {
+        $rows = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            throw new RuntimeException('Expected an artisan route:list --json array.');
+        }
+        $empty = [];
+        foreach ($rows as $row) {
+            if (! is_object($row)) {
+                throw new RuntimeException('Invalid route snapshot row.');
+            }
+            $data = get_object_vars($row);
+            if (! isset($data['method'], $data['uri'], $data['middleware'])) {
+                throw new RuntimeException('Invalid route snapshot row.');
+            }
+            if (($data['vendor'] ?? false) === true) {
+                continue;
+            }
+            $action = is_string($data['action'] ?? null) ? ltrim($data['action'], '\\') : '';
+            $actionClass = explode('@', $action, 2)[0];
+            $path = is_string($data['path'] ?? null) ? str_replace('\\', '/', $data['path']) : '';
+            $isFeature = in_array($actionClass, ['Illuminate\Routing\ViewController', 'Illuminate\Routing\RedirectController'], true)
+                || ($action !== '' && array_any($featureNamespaces, static fn (string $prefix): bool => str_starts_with($action, $prefix)))
+                || ($path !== '' && array_any($featurePaths, static fn (string $prefix): bool => str_starts_with($path, $prefix)));
+            if (! $isFeature) {
+                continue;
+            }
+            $middleware = $data['middleware'];
+            if (is_string($middleware)) {
+                $middleware = array_values(array_filter(array_map(trim(...), explode("\n", $middleware)), static fn (string $item): bool => $item !== ''));
+            } elseif (is_array($middleware)) {
+                $middleware = array_values(array_filter($middleware, static fn (mixed $item): bool => is_string($item) && trim($item) !== ''));
+            }
+            if ($middleware === [] && is_string($data['method']) && is_string($data['uri'])) {
+                $empty[] = $data['method'].' '.$data['uri'];
+            }
+        }
+
+        return array_values(array_unique($empty));
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $rows
      * @return array<string, int>
      */

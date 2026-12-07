@@ -42,7 +42,7 @@ vendor/bin/dune scaffold:feature src Billing --apply
 
 In your package's main service provider (e.g., `src/BillingPackageServiceProvider.php`), wire discovery cleanly across `register()` and `boot()`:
 
-1. **Discover features** with `FeatureCatalog::load($packageRoot, __NAMESPACE__, 'src')`.
+1. **Discover features** with `FeatureCatalog::load($packageRoot, __NAMESPACE__, 'src')` (the 3rd argument defaults to `'src'`; pass your actual source directory such as `'lib'` if non-`src`).
 2. **Bind `ExtensionRegistry`** using `$catalog['extensions']`.
 3. **Validate each module contract** before instantiating it (`Features\<Name>\FeatureModule` must implement `<PackageNamespace>\Platform\FeatureModule`).
 4. **Delegate `register($this->app)` and `boot($this->app)`** in their respective Laravel lifecycle methods.

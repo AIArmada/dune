@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
+use AIArmada\Dune\Drivers\ProcessRunner;
 use AIArmada\Dune\Project;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\TestInventory;
@@ -250,5 +251,49 @@ it('reconciles relative discovery metadata and PHPT tests across separate checko
             expect($inventory->missing($discovery, $files, $discoveryProject->root))->toBe([])
                 ->and($inventory->distributedExecutionErrors($discovery, [$junitOne, $junitTwo], $identities, $discoveryProject->root, [$shardOneRoot, $shardTwoRoot]))->toBe([]);
         });
+    });
+});
+
+it('reconciles distributed Pest shards across separate checkouts sharing a symlinked vendor directory', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $sharedPestRoot = dirname(__DIR__);
+        $files = [
+            'phpunit.xml' => '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
+            'tests/AlphaTest.php' => "<?php declare(strict_types=1);\nit('alpha', fn () => expect(true)->toBeTrue());\n",
+            'tests/BetaTest.php' => "<?php declare(strict_types=1);\nit('beta', fn () => expect(true)->toBeTrue());\n",
+            'tests/GammaTest.php' => "<?php declare(strict_types=1);\nit('gamma', fn () => expect(true)->toBeTrue());\n",
+            'tests/DeltaTest.php' => "<?php declare(strict_types=1);\nit('delta', fn () => expect(true)->toBeTrue());\n",
+        ];
+
+        $writeCheckout = static function (string $dir) use ($files, $vendorTarget): void {
+            mkdir($dir.'/app', 0775, true);
+            mkdir($dir.'/tests', 0775, true);
+            foreach ($files as $relative => $content) {
+                file_put_contents($dir.'/'.$relative, $content);
+            }
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+            symlink($vendorTarget, $dir.'/vendor');
+        };
+
+        $checkoutA = $base->root.'/checkout-a';
+        $checkoutB = $base->root.'/checkout-b';
+        $checkoutC = $base->root.'/checkout-c';
+        $writeCheckout($checkoutA);
+        $writeCheckout($checkoutB);
+        $writeCheckout($checkoutC);
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+        $shard2Dir = $base->root.'/shard-2';
+
+        expect(new Runner($checkoutA, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($checkoutB, $executor)->run(['tests:shard', $discoveryDir, '1/2', $shard1Dir]))->toBe(0)
+            ->and(new Runner($checkoutC, $executor)->run(['tests:shard', $discoveryDir, '2/2', $shard2Dir]))->toBe(0);
+
+        $metadata = json_decode((string) file_get_contents($discoveryDir.'/metadata.json'), true, 512, JSON_THROW_ON_ERROR);
+        expect($metadata['pestRoot'])->toBe($sharedPestRoot)
+            ->and(new Runner($checkoutA, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir, $shard2Dir]))->toBe(0);
     });
 });
