@@ -216,16 +216,49 @@ YAML;
         $scripts['ci'] = [...self::CI_GATE, ...$ci];
         $manifest->scripts = (object) $scripts;
         $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
-        foreach (array_keys($files) as $path) {
+        $this->validateDestinations(array_keys($files));
+
+        return $files;
+    }
+
+    /** @param list<string> $paths */
+    private function validateDestinations(array $paths): void
+    {
+        foreach ($paths as $path) {
             if ($this->project->hasSymlink($path)) {
                 throw new RuntimeException('Refusing to modify symlinked managed file: '.$path);
             }
-            if (file_exists($this->project->root.'/'.$path) && ! is_file($this->project->root.'/'.$path)) {
+            for ($parent = dirname($path); $parent !== '.'; $parent = dirname($parent)) {
+                $directory = $this->project->root.'/'.$parent;
+                if (file_exists($directory) && ! is_dir($directory)) {
+                    throw new RuntimeException('Managed parent is not a directory: '.$parent);
+                }
+            }
+            $file = $this->project->root.'/'.$path;
+            if (file_exists($file) && ! is_file($file)) {
                 throw new RuntimeException('Managed path is not a regular file: '.$path);
             }
         }
+    }
 
-        return $files;
+    private function skillDirectory(string $path): ?string
+    {
+        return str_ends_with($path, '/dune-development/SKILL.md') ? dirname($this->project->root.'/'.$path) : null;
+    }
+
+    private function status(string $path, ?string $content): ?string
+    {
+        $file = $this->project->root.'/'.$path;
+        if ($content === null) {
+            $directory = $this->skillDirectory($path);
+
+            return is_file($file) || ($directory !== null && is_dir($directory)) ? 'delete' : null;
+        }
+        if (! is_file($file)) {
+            return 'create';
+        }
+
+        return file_get_contents($file) === $content ? null : 'update';
     }
 
     /** @return array<string, string> */
@@ -233,15 +266,9 @@ YAML;
     {
         $changes = [];
         foreach ($this->plannedFiles() as $path => $content) {
-            $file = $this->project->root.'/'.$path;
-            if ($content === null) {
-                if (is_file($file)) {
-                    $changes[$path] = 'delete';
-                }
-            } elseif (! is_file($file)) {
-                $changes[$path] = 'create';
-            } elseif (file_get_contents($file) !== $content) {
-                $changes[$path] = 'update';
+            $status = $this->status($path, $content);
+            if ($status !== null) {
+                $changes[$path] = $status;
             }
         }
 
@@ -251,20 +278,26 @@ YAML;
     public function install(): void
     {
         foreach ($this->plannedFiles() as $path => $content) {
-            $file = $this->project->root.'/'.$path;
+            if ($this->status($path, $content) === null) {
+                continue;
+            }
             if ($content === null) {
-                if (! is_file($file)) {
-                    continue;
-                }
-                if (! unlink($file)) {
-                    throw new RuntimeException('Cannot remove stale managed file: '.$path);
-                }
-                if (str_ends_with($path, '/dune-development/SKILL.md') && ! rmdir(dirname($file))) {
-                    throw new RuntimeException('Cannot remove stale managed skill directory: '.dirname($path));
-                }
-            } elseif (! is_file($file) || file_get_contents($file) !== $content) {
+                $this->remove($path);
+            } else {
                 $this->write($path, $content);
             }
+        }
+    }
+
+    private function remove(string $path): void
+    {
+        $file = $this->project->root.'/'.$path;
+        if (is_file($file) && ! unlink($file)) {
+            throw new RuntimeException('Cannot remove stale managed file: '.$path);
+        }
+        $directory = $this->skillDirectory($path);
+        if ($directory !== null && is_dir($directory) && ! rmdir($directory)) {
+            throw new RuntimeException('Cannot remove stale managed skill directory: '.$directory);
         }
     }
 
@@ -272,9 +305,8 @@ YAML;
     public function drift(): array
     {
         $errors = $this->project->developmentDependencyErrors();
-        if ($this->project->hasSymlink('composer.json')) {
-            $errors[] = 'composer.json: symlinked managed file.';
-        }
+        $files = [...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
+        $this->validateDestinations(['composer.json', ...array_keys($files)]);
         $scripts = $this->project->manifest()['scripts'] ?? [];
         foreach ($this->managedScripts() as $name => $command) {
             if (! is_array($scripts) || ($scripts[$name] ?? null) !== $command) {
@@ -289,9 +321,8 @@ YAML;
         if (! is_array($ci) || array_slice($ci, 0, count(self::CI_GATE)) !== self::CI_GATE) {
             $errors[] = 'composer.json: ci must begin with the process-timeout hook and @dune:ci.';
         }
-        foreach ([...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()] as $path => $content) {
-            $file = $this->project->root.'/'.$path;
-            if ($this->project->hasSymlink($path) || ($content === null ? file_exists($file) : (! is_file($file) || file_get_contents($file) !== $content))) {
+        foreach ($files as $path => $content) {
+            if ($this->status($path, $content) !== null) {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
             }
         }

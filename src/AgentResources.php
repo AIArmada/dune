@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use RuntimeException;
+use stdClass;
 
 final readonly class AgentResources
 {
@@ -36,24 +37,29 @@ final readonly class AgentResources
         }
         $files = ['AGENTS.md' => $this->guideline('AGENTS.md', $guideline)];
         $agents = $this->agents();
-        $claude = $this->read('CLAUDE.md');
         if (in_array('claude_code', $agents, true)) {
             $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline);
-        } elseif (str_contains($claude, self::START) || str_contains($claude, self::END)) {
-            $remaining = $this->guideline('CLAUDE.md', null);
-            $files['CLAUDE.md'] = trim($remaining) === '' ? null : $remaining;
+        } elseif (! $this->project->hasSymlink('CLAUDE.md')) {
+            $claude = $this->read('CLAUDE.md');
+            if (str_contains($claude, self::START) || str_contains($claude, self::END)) {
+                $remaining = $this->guideline('CLAUDE.md', null);
+                $files['CLAUDE.md'] = trim($remaining) === '' ? null : $remaining;
+            }
         }
         foreach (self::SKILLS as $agent => $directory) {
             $path = $directory.'/dune-development/SKILL.md';
-            $existing = $this->read($path);
             $selected = in_array($agent, $agents, true);
-            if (! $selected && ! is_file($this->project->root.'/'.$path)) {
+            if (! $selected && $this->project->hasSymlink($path)) {
+                continue;
+            }
+            $existing = $this->read($path);
+            $this->assertSkillDirectory($path);
+            if (! $selected && ! is_dir($this->project->root.'/'.dirname($path))) {
                 continue;
             }
             if (is_file($this->project->root.'/'.$path) && ! str_starts_with($existing, "---\nname: dune-development\n")) {
                 throw new RuntimeException('Conflicting reserved Dune skill: '.$path);
             }
-            $this->assertSkillDirectory($path);
             $files[$path] = $selected ? $skill : null;
         }
 
@@ -63,28 +69,22 @@ final readonly class AgentResources
     /** @return list<key-of<self::SKILLS>> */
     private function agents(): array
     {
-        $manifest = $this->project->manifest();
-        $extra = $manifest['extra'] ?? [];
-        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
-        $configured = is_array($dune) ? ($dune['agents'] ?? []) : null;
-        if (! is_array($configured) || ! array_is_list($configured)) {
-            throw new RuntimeException('Composer extra.dune.agents must be a list of supported agent names.');
-        }
+        $manifest = $this->project->manifestObject();
+        $extra = self::objectProperty($manifest, 'extra', 'Composer extra');
+        $dune = self::objectProperty($extra, 'dune', 'Composer extra.dune');
+        $configured = self::agentList($dune, 'Composer extra.dune.agents');
         $agents = ['codex'];
         foreach ($configured as $agent) {
-            if (! is_string($agent) || ! array_key_exists($agent, self::SKILLS)) {
+            if (! array_key_exists($agent, self::SKILLS)) {
                 throw new RuntimeException('Unsupported Dune agent in Composer extra.dune.agents.');
             }
             $agents[] = $agent;
         }
         $boost = $this->read('boost.json');
-        if ($boost !== '') {
-            $selection = JsonDocument::decode($boost, 'boost.json')['agents'] ?? [];
-            if (! is_array($selection) || ! array_is_list($selection)) {
-                throw new RuntimeException('Boost agents must be a list.');
-            }
+        if (is_file($this->project->root.'/boost.json')) {
+            $selection = self::agentList(JsonDocument::decodeObject($boost, 'boost.json'), 'Boost agents');
             foreach ($selection as $agent) {
-                if (is_string($agent) && array_key_exists($agent, self::SKILLS)) {
+                if (array_key_exists($agent, self::SKILLS)) {
                     $agents[] = $agent;
                 }
             }
@@ -93,10 +93,42 @@ final readonly class AgentResources
         return array_values(array_unique($agents));
     }
 
+    private static function objectProperty(stdClass $object, string $key, string $label): stdClass
+    {
+        $value = property_exists($object, $key) ? $object->{$key} : new stdClass;
+        if (! $value instanceof stdClass) {
+            throw new RuntimeException($label.' must be a JSON object.');
+        }
+
+        return $value;
+    }
+
+    /** @return list<string> */
+    private static function agentList(stdClass $object, string $label): array
+    {
+        $value = property_exists($object, 'agents') ? $object->agents : [];
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new RuntimeException($label.' must be a JSON array of agent names.');
+        }
+        $agents = [];
+        foreach ($value as $agent) {
+            if (! is_string($agent) || trim($agent) === '') {
+                throw new RuntimeException($label.' must contain nonempty agent names.');
+            }
+            $agents[] = $agent;
+        }
+
+        return $agents;
+    }
+
     private function assertSkillDirectory(string $path): void
     {
         $directory = dirname($this->project->root.'/'.$path);
         if (! is_dir($directory)) {
+            if (file_exists($directory)) {
+                throw new RuntimeException('Unsafe Dune agent resource: '.dirname($path));
+            }
+
             return;
         }
         $entries = scandir($directory);
@@ -169,9 +201,30 @@ final readonly class AgentResources
             return $content.$separator.$canonical."\n";
         }
         foreach (array_reverse($matches[0], true) as $index => [$block, $offset]) {
-            $content = substr_replace($content, $index === $keep && $canonical !== null ? $canonical : '', $offset, strlen($block));
+            $content = $index === $keep && $canonical !== null
+                ? substr_replace($content, $canonical, $offset, strlen($block))
+                : self::removeBlock($content, $offset, strlen($block));
         }
 
         return $content;
+    }
+
+    private static function removeBlock(string $content, int $offset, int $length): string
+    {
+        $before = substr($content, 0, $offset);
+        $after = substr($content, $offset + $length);
+        $left = rtrim($before, "\r\n");
+        $right = ltrim($after, "\r\n");
+        $separators = substr($before, strlen($left)).substr($after, 0, strlen($after) - strlen($right));
+        $newline = str_contains($separators, "\r\n") ? "\r\n" : "\n";
+        if ($left === '') {
+            return $right;
+        }
+        if ($right === '') {
+            return $left.($separators === '' ? '' : $newline);
+        }
+        $count = min(2, substr_count($separators, "\n"));
+
+        return $left.str_repeat($newline, $count).$right;
     }
 }
