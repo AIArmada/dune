@@ -1,14 +1,69 @@
-# Getting started
+# Getting Started
 
-Dune is development-only governance for PHP 8.5 Laravel projects. Laravel 13 and Testbench 11 are verified. Its dependencies include Pest 5.3.7+, PHPStan 2.3.5+, Larastan, Pint and Rector. Generated Laravel CI uses PostgreSQL 19.
+Dune is a **development-only** architecture and verification toolkit for PHP 8.5 Laravel applications, modular packages, focused packages, and monorepos. It combines structural AST rules, PHPStan/Larastan ownership analysis, Pint formatting, Rector refactoring, strict Pest test discovery, and isolated route/cache parity checks—without shipping any runtime dependency in production.
+
+Verified targets:
+- **PHP**: `^8.5`
+- **Frameworks**: Laravel 13, Orchestra Testbench 11
+- **Tooling**: Pest `^5.3.7`, PHPStan `^2.3.5` (level 8), Larastan 3, Laravel Pint, Rector 2
+- **Generated CI database**: PostgreSQL 19 (with disposable credentials)
+
+---
+
+## Quick installation
+
+Until tagged releases are published, require `aiarmada/dune` from its repository as a `dev` dependency:
 
 ```sh
 composer config repositories.dune vcs https://github.com/AIArmada/dune
 composer require aiarmada/dune:dev-main --dev
+```
+
+Next, preview what Dune will configure before writing any files, then install and verify:
+
+```sh
 vendor/bin/dune install --dry-run
 vendor/bin/dune install
 vendor/bin/dune doctor
+```
+
+`vendor/bin/dune install` also publishes Dune's native AI agent instructions to `AGENTS.md` and `.agents/skills/dune-development/` without requiring Laravel Boost. If your Laravel application uses [Laravel Boost](boost-integration.md), install Boost's assets and run `vendor/bin/dune sync` afterwards to reconcile them:
+
+```sh
+APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
+vendor/bin/dune sync
+vendor/bin/dune doctor
+```
+
+Once installed, run the full check and test gate:
+
+```sh
 composer test
 ```
 
-Until a stable release exists, commit the resolved Composer lockfile revision. Review and commit generated configuration and agent resources (AGENTS.md and .agents/skills/dune-development/SKILL.md). Boost is optional; see [agent guidance](boost-integration.md). A new project needs real tests before the full gate can pass. Choose an [application](application-development.md), [package](package-development.md) or [monorepo](monorepo-development.md) layout. Existing projects should follow the [migration guide](migration-guide.md). Production installs with --no-dev; Dune is not a runtime library.
+> **Note for brand-new repositories:** Strict test discovery requires at least one real test file before `composer test` can pass. Review and commit the generated `.dune/*`, `AGENTS.md`, and `.agents/skills/dune-development/` files alongside your first feature or package test.
+
+---
+
+## Choosing your layout
+
+Dune adapts to four project shapes. Pick the guide that matches your repository:
+
+1. **[Application development](application-development.md)** — standard Laravel apps with a real `artisan` file (`scaffold:app`, `scaffold:feature app <Name>`).
+2. **[Package development](package-development.md)** — standalone focused libraries (`scaffold:focused`) or multi-feature Laravel packages (`scaffold:package`).
+3. **[Monorepo development](monorepo-development.md)** — root Composer workspace managing `packages/*` alongside an optional nested Laravel host app (`extra.dune.application`).
+4. **[Migration guide](migration-guide.md)** — hard-cutover checklist for bringing an existing repository under Dune governance without compatibility shims.
+
+---
+
+## Development-only guarantee
+
+Dune belongs strictly in `require-dev`. Never import `AIArmada\Dune\*` inside production runtime or configuration files (`app/`, `src/`, `config/`, `routes/`, `bootstrap/`, `database/`).
+
+In production environments, install cleanly without development packages:
+
+```sh
+composer install --no-dev --optimize-autoloader --classmap-authoritative
+```
+
+All generated `Platform` code lives inside your own repository namespace and runs with zero dependency on Dune.

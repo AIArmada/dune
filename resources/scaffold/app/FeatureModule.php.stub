@@ -13,10 +13,17 @@ abstract class FeatureModule extends ServiceProvider
     {
         $root = dirname((string) (new ReflectionClass($this))->getFileName());
 
-        foreach (['web', 'api', 'console'] as $transport) {
+        foreach (['web', 'api'] as $transport) {
             $routeFile = $root.'/Routes/'.$transport.'.php';
             if (is_file($routeFile)) {
                 $this->loadRoutesFrom($routeFile);
+            }
+        }
+
+        if ($this->app->runningInConsole()) {
+            $console = $root.'/Routes/console.php';
+            if (is_file($console)) {
+                require $console;
             }
         }
 

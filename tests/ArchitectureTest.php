@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use AIArmada\Dune\Architecture;
+use AIArmada\Dune\Contracts\ProcessExecutor;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\JsonDocument;
 use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\OwnershipRule;
 use AIArmada\Dune\Project;
+use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
+use AIArmada\Dune\SqlSafety;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
@@ -41,7 +44,7 @@ function duneApp(array $extra = []): array
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
-        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
     ], $extra);
 }
@@ -54,7 +57,7 @@ it('accepts valid feature boundaries and ownership', function (): void {
 
 it('rejects private cross-feature dependencies, mutable contracts and undeclared tables', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "other"; }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
@@ -156,7 +159,7 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
 it('rejects weak types, package models without explicit tables and hidden source in cache directories', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record {}',
+        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record extends \\Illuminate\\Database\\Eloquent\\Model {}',
         'src/Cache/Bad.php' => '<?php namespace Example\\Library\\Cache; final class Bad { public function run(): void { var_dump("debug"); } }',
     ], function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
@@ -167,8 +170,8 @@ it('rejects weak types, package models without explicit tables and hidden source
 it('permits package models with explicit literal tables or a configuration-backed getter', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record { protected $table = "records"; }',
-        'src/Models/Other.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Other { public function getTable(): string { return (string) config("library.table"); } }',
+        'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "records"; }',
+        'src/Models/Other.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Other extends \\Illuminate\\Database\\Eloquent\\Model { public function getTable(): string { return (string) config("library.table"); } }',
     ], function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
     });
@@ -221,7 +224,7 @@ it('rejects a production Dune dependency and runtime imports while allowing deve
 
 it('rejects application model table overrides and compatibility aliases', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; public function getTable(): string { return "other"; } }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function getTable(): string { return "other"; } }',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function run(): void { class_alias(self::class, "OldIssue"); } }',
     ]), function (Project $project): void {
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]', '[banned-footgun]');
@@ -490,7 +493,7 @@ it('requires feature HTTP route registration in Routes and rejects deferred ungr
 it('rejects conditional parent boot and disabled application model mass assignment', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { if (false) { parent::boot(); } } }',
-        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice { protected $table = "invoices"; protected $guarded = []; }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; protected $guarded = []; }',
     ]), function (Project $project): void {
         expect(implode("\n", new Architecture($project)->check()))->toContain('begin with parent::boot()', 'mass-assignment protection');
     });
@@ -695,7 +698,7 @@ it('limits env access to canonical configuration and rejects unguarded root or a
         'config/app.php' => '<?php declare(strict_types=1); return ["name" => env("APP_NAME")];',
         'app/Support/config/Values.php' => '<?php declare(strict_types=1); namespace App\\Support\\config; final class Values { public function get(): mixed { return env("APP_NAME"); } }',
         'app/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Models; use Illuminate\\Database\\Eloquent\\Model; abstract class Base extends Model { protected $guarded = []; }',
-        'app/Features/Billing/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class Base { protected $guarded = []; }',
+        'app/Features/Billing/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class Base extends \\Illuminate\\Database\\Eloquent\\Model { protected $guarded = []; }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->toContain('Support/config/Values.php:1 [banned-footgun]', 'app/Models/Base.php:1 [banned-footgun]', 'Billing/Models/Base.php:1 [banned-footgun]')
@@ -868,7 +871,7 @@ it('rejects raw SQL schema mutations and opaque durable calls outside migrations
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Write { public function run(ConnectionInterface $db): void { $db->statement("/* setup */ CREATE TYPE state AS ENUM (\'active\')"); $db->unprepared("ALTER TABLE invoices ADD COLUMN state text"); $db->select("DROP TABLE invoices"); $db->select("SELECT 1"); } }',
         'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\Builder; function seed_schema(ConnectionInterface $db, Builder $schema, string $method): void { $db->statement("COMMENT ON TABLE invoices IS NULL"); $schema->{$method}("invoices"); }',
-        'database/migrations/2026_01_01_000000_create_state.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->statement("CREATE TYPE state AS ENUM (\'active\')"); };',
+        'database/migrations/2026_01_01_000000_create_state.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\DB; return new class extends Migration { public function up(): void { DB::statement("CREATE TYPE state AS ENUM (\'active\')"); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'database/seeders/BadSeeder.php', 'database/migrations/2026_01_01_000000_create_state.php'], $project->root);
@@ -989,7 +992,7 @@ it('accepts contract annotations and manifest-backed feature configuration witho
     duneFixture(duneApp([
         'app/Features/Billing/Config/billing.php' => '<?php declare(strict_types=1); return ["enabled" => env("BILLING_ENABLED")];',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; /** @phpstan-type Payload array{id: int} */ final readonly class Issue { /** @throws \\RuntimeException */ public function handle(): void {} }',
-        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; /** @mixin \\Illuminate\\Database\\Eloquent\\Builder */ final class Invoice { /** @use \\Illuminate\\Database\\Eloquent\\Factories\\HasFactory<\\Database\\Factories\\InvoiceFactory> */ protected $table = "invoices"; }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; /** @mixin \\Illuminate\\Database\\Eloquent\\Builder */ final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { /** @use \\Illuminate\\Database\\Eloquent\\Factories\\HasFactory<\\Database\\Factories\\InvoiceFactory> */ protected $table = "invoices"; }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->not->toContain('[comment-hygiene]', '[banned-footgun]');
@@ -1001,7 +1004,11 @@ it('accepts contract annotations and manifest-backed feature configuration witho
 it('generates shallow event checkout with credentials disabled', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $workflow = new Installer($project)->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain("uses: actions/checkout@v6\n        with:\n          persist-credentials: false")
+        expect($workflow)->toContain(
+            'timeout-minutes: 20',
+            "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false",
+            'uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2',
+        )
             ->not->toContain('head.repo.full_name', 'head.ref', 'fetch-depth: 0', 'git checkout --detach');
     });
 });
@@ -1055,7 +1062,7 @@ it('requires auxiliary database files to delegate recognized writes and transact
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Actions/Record.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; final readonly class Record {}',
         'packages/ledger/database/factories/BadFactory.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Query\\Builder; function factory_direct(Builder $query): void { $query->from("invoices")->delete(); }',
-        'database/migrations/2026_01_01_000000_seed_initial.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->table("invoices")->insert(["id" => 1]); };',
+        'database/migrations/2026_01_01_000000_seed_initial.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\DB; return new class extends Migration { public function up(): void { DB::table("invoices")->insert(["id" => 1]); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database', 'packages/ledger/database'], $project->root);
@@ -1129,18 +1136,18 @@ it('requires finite manifest-owned configurable table targets in modular package
         'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
         'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
         'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Write {}',
-        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
     ];
     duneFixture($files, function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         $file = $project->root.'/src/Features/Ledger/Models/Entry.php';
         $original = (string) file_get_contents($file);
-        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { protected $table = "entries"; public function setTable($table) { return $this; } }');
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { protected $table = "entries"; public function setTable($table) { return $this; } }');
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
         file_put_contents($file, $original);
         file_put_contents($file, str_replace('"custom_entries" => "custom_entries"', '"custom_entries" => "foreign_entries"', (string) file_get_contents($file)));
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
-        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry { public function getTable(): string { return config("ledger.table", "entries"); } }');
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return config("ledger.table", "entries"); } }');
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
     });
 });
@@ -1238,3 +1245,1750 @@ it('accepts canonical nested host database mappings and rejects unrelated or sym
         expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
     });
 });
+
+it('resolves model inheritance, unguard receivers, global aliases, namespaced calls, external runtime boundaries and symmetric layer diagnostics', function (): void {
+    duneFixture(duneApp([
+        'app/Host/Gateway.php' => '<?php declare(strict_types=1); namespace App\Host; use Illuminate\Filesystem\Filesystem; final class Gateway { public function fs(Filesystem $fs): string { return (string) `ls`; } public function proc(\\Illuminate\\Process\\PendingProcess $p): void {} }',
+        'app/Features/Billing/Models/CustomNonModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class CustomNonModel { public static function unguard(): void {} }',
+        'app/Features/Billing/Models/InvoiceHelper.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class InvoiceHelper { public static function format(): string { return "ok"; } }',
+        'app/Features/Billing/Models/Builders/InvoiceBuilder.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models\Builders; final class InvoiceBuilder extends \\Illuminate\\Database\\Eloquent\\Builder {}',
+        'app/Features/Billing/Models/ExternalChild.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class ExternalChild extends \\Vendor\\Missing\\BaseModel {}',
+        'app/Features/Billing/Persistence/CustomInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Persistence; final class CustomInvoice extends \\Illuminate\\Database\\Eloquent\\Model {}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public static function resetGuard(): void { self::unguard(); } }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\CustomNonModel;
+use App\Features\Billing\Models\Invoice;
+use App\Host\Gateway;
+use Illuminate\Filesystem\Filesystem;
+function resolve(string $x): string { return $x; }
+/**
+ * @phpstan-pure
+ * @internal
+ */
+final readonly class Issue {
+    /**
+     * @inheritDoc
+     * @phpstan-impure
+     */
+    public function run(Gateway $gateway, Filesystem $fs, \Illuminate\Process\PendingProcess $proc): void {
+        resolve('namespaced-ok');
+        CustomNonModel::unguard();
+        Invoice::unguard();
+        \Eloquent::unguard();
+        \Http::get('https://example.com');
+        $out = `uname`;
+        unset($out);
+    }
+}
+PHP,
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Drivers/DiskDriver.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Drivers; use Illuminate\Filesystem\Filesystem; final class DiskDriver { public function run(Filesystem $fs): string { return (string) `ls`; } }',
+        'packages/ledger/src/Actions/HostMutate.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; use App\Host\Gateway; final readonly class HostMutate { public function run(Gateway $g): void { \\Eloquent::unguard(); } }',
+        'packages/quotes/composer.json' => '{"name":"example/quotes","autoload":{"psr-4":{"Example\\\\Quotes\\\\":"src/"}}}',
+        'packages/quotes/src/Actions/UseDriver.php' => '<?php declare(strict_types=1); namespace Example\Quotes\Actions; use Example\Ledger\Drivers\DiskDriver; final readonly class UseDriver { public function run(DiskDriver $d): void {} }',
+    ]), function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        $joined = implode("\n", $errors);
+        $issueHostErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Issue.php') && str_contains($line, 'App\Host\Gateway')));
+        $pkgHostErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/HostMutate.php') && str_contains($line, 'App\Host\Gateway')));
+        expect($joined)->toContain(
+            'Persistence/CustomInvoice.php:1 [model-table]',
+            'Models/ExternalChild.php:1 [model-table]',
+            'Models/Invoice.php:1 [banned-footgun]',
+            'Actions/Issue.php:21 [banned-footgun]',
+            'Actions/Issue.php:22 [banned-footgun]',
+            'Actions/Issue.php:23 [layer-direction]',
+            'Actions/Issue.php:24 [layer-direction]',
+            'UseDriver.php:1 [layer-direction]',
+            'Actions/HostMutate.php:1 [package-host]',
+        )
+            ->and($joined)->toContain('Filesystem', 'PendingProcess')
+            ->and($joined)->not->toContain(
+                'InvoiceHelper.php',
+                'InvoiceBuilder.php',
+                'CustomNonModel::unguard',
+                'Actions/Issue.php:19',
+                'App/Host/Gateway.php',
+                'DiskDriver.php',
+                '[comment-hygiene]',
+            )
+            ->and($issueHostErrors)->toHaveCount(2)
+            ->and(array_values(array_filter($issueHostErrors, static fn (string $line): bool => ! str_contains($line, '[layer-direction]'))))->toBe([])
+            ->and(array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Issue.php') && str_contains($line, '[feature-private]'))))->toBe([])
+            ->and($pkgHostErrors)->toHaveCount(1)
+            ->and($pkgHostErrors[0])->toContain('[package-host]');
+    });
+});
+
+it('enforces Laravel array/fluent route keys, spread expansions, withoutMiddleware and all Route helpers', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/valid.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Illuminate\Support\Facades\Route;
+Route::middleware('web')->prefix('a')->as('a.')->group(function (): void {
+    Route::query('/q', fn () => 'ok');
+    Route::addRoute(['GET'], '/add', fn () => 'ok');
+    Route::softDeletableResources(['items' => 'ItemController']);
+    Route::singletons(['profile' => 'ProfileController']);
+    Route::apiSingletons(['settings' => 'SettingsController']);
+    Route::get('/csrf-exempt', fn () => 'ok')->withoutMiddleware(VerifyCsrfToken::class);
+});
+Route::group(['middleware' => [...['web']], 'excluded_middleware' => [], 'prefix' => '/', 'as' => 'root.'], function (): void {
+    Route::get('/home', fn () => 'ok');
+});
+Route::middleware(['web', 'auth'])->prefix('b')->name('b.')->group(function (): void {
+    Route::get('/keep-web', fn () => 'ok')->withoutMiddleware('auth');
+});
+PHP,
+        'app/Features/Billing/Routes/bad_name_key.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::group(["middleware" => "web", "prefix" => "x", "name" => "x."], function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/bad_variadic.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware("web", "")->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/bad_spread.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware([...[]])->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/bad_strip_literal.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware("web")->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad")->withoutMiddleware("web"); });',
+        'app/Features/Billing/Routes/bad_strip_class.php' => '<?php declare(strict_types=1); use Illuminate\Auth\Middleware\Authenticate; use Illuminate\Support\Facades\Route; Route::middleware([Authenticate::class])->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad")->withoutMiddleware(Authenticate::class); });',
+        'app/Features/Billing/Routes/bad_excluded_array.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::group(["middleware" => ["web"], "excluded_middleware" => ["web"], "prefix" => "x", "as" => "x."], function (): void { Route::get("/", fn () => "bad"); });',
+        'app/Features/Billing/Routes/bad_ungrouped.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Support\Facades\Route;
+Route::query('/q', fn () => 'bad');
+Route::addRoute(['GET'], '/add', fn () => 'bad');
+Route::softDeletableResources(['a' => 'B']);
+Route::singletons(['a' => 'B']);
+Route::apiSingletons(['a' => 'B']);
+PHP,
+    ]), function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        $joined = implode("\n", $errors);
+        $ungrouped = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'bad_ungrouped.php') && str_contains($line, '[route-group]')));
+        expect($joined)->not->toContain('valid.php')
+            ->and($joined)->toContain(
+                'bad_name_key.php:1 [route-group]',
+                'bad_variadic.php:1 [route-group]',
+                'bad_spread.php:1 [route-group]',
+                'bad_strip_literal.php:1 [route-group]',
+                'bad_strip_class.php:1 [route-group]',
+                'bad_excluded_array.php:1 [route-group]',
+            )
+            ->and($ungrouped)->toHaveCount(5);
+    });
+});
+
+it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown manifest keys and symlinked writers', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App":"app/"}}}',
+    ]), function (Project $project): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Dune requires a nonempty canonical PSR-4 namespace');
+    });
+
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"},"classmap":["app/Legacy/"]}}',
+        'app/Legacy/script.inc' => '<?php echo 1;',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Unsupported Composer classmap file extension');
+    });
+
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{},"unknownKey":true}',
+    ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid feature manifest');
+    });
+
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Other.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final readonly class Other {}',
+    ]), function (Project $project): void {
+        unlink($project->root.'/app/Features/Billing/Actions/Issue.php');
+        symlink($project->root.'/app/Features/Billing/Actions/Other.php', $project->root.'/app/Features/Billing/Actions/Issue.php');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid declared writer');
+    });
+});
+
+it('generates Pint-clean scaffolds and isolates runtime FeatureCatalog cache and scanner checks', function (): void {
+    duneFixture([
+        'composer.json' => json_encode([
+            'name' => 'example/monorepo',
+            'autoload' => [
+                'psr-4' => [
+                    'App\\' => 'app/',
+                    'Example\\Ledger\\' => 'packages/ledger/src/',
+                    'Zeta\\Orders\\' => 'packages/zeta/src/',
+                    'Example\\Quotes\\' => 'packages/quotes/src/',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR),
+        'artisan' => '<?php declare(strict_types=1);',
+        'app/Host/Keep.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Host;\n\nfinal class Keep {}\n",
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Thing.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace Example\\Ledger;\n\nfinal class Thing {}\n",
+        'packages/zeta/composer.json' => '{"name":"example/zeta","autoload":{"psr-4":{"Zeta\\\\Orders\\\\":"src/"}}}',
+        'packages/zeta/src/Thing.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace Zeta\\Orders;\n\nfinal class Thing {}\n",
+        'packages/quotes/composer.json' => '{"name":"example/quotes","autoload":{"psr-4":{"Example\\\\Quotes\\\\":"src/"}}}',
+        'packages/quotes/src/Actions/Quote.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace Example\\Quotes\\Actions;\n\nfinal readonly class Quote {}\n",
+    ], function (Project $project): void {
+        new Installer($project)->install();
+        $scaffolder = new Scaffolder($project);
+        $scaffolder->plan($scaffolder->platform('app/', true), true);
+        $scaffolder->plan($scaffolder->feature('app/', 'Orders'), true);
+        $scaffolder->plan($scaffolder->platform('packages/ledger/src/', false), true);
+        $scaffolder->plan($scaffolder->platform('packages/zeta/src/', false), true);
+        $scaffolder->plan($scaffolder->feature('packages/zeta/src/', 'Orders'), true);
+        $scaffolder->plan($scaffolder->focusedPackage('packages/quotes/src/', 'Quotes'), true);
+
+        expect(new Architecture($project)->check())->toBe([]);
+
+        $pint = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/pint', '--test', '-v', '--config=.dune/pint.json'], $project->root);
+        $pint->mustRun();
+
+        $probe = <<<'PHP'
+namespace Illuminate\Support {
+    abstract class ServiceProvider {}
+}
+namespace Illuminate\Console {
+    abstract class Command {
+        public const int SUCCESS = 0;
+        protected $signature = '';
+        protected $description = '';
+        public object $components;
+        public function __construct() {
+            $this->components = new class { public function info(string $m): void {} };
+        }
+    }
+}
+namespace Illuminate\Contracts\Foundation {
+    interface Application {}
+}
+namespace {
+    $root = $argv[1];
+    function base_path(): string { global $root; return $root; }
+    require_once $root.'/app/Platform/FeatureModule.php';
+    require_once $root.'/app/Features/Orders/FeatureServiceProvider.php';
+    require_once $root.'/app/Platform/CatalogScanner.php';
+    require_once $root.'/app/Platform/FeatureCatalog.php';
+    require_once $root.'/app/Platform/Console/CacheCommand.php';
+
+    if (\App\Platform\FeatureCatalog::cachePath($root) !== $root.'/bootstrap/cache/platform.php') { exit(11); }
+    $alt = $root.'/alt-platform.php';
+    $_SERVER['APP_PLATFORM_CACHE'] = $alt;
+    if (\App\Platform\FeatureCatalog::cachePath($root) !== $alt) { exit(12); }
+
+    $cmd = new \App\Platform\Console\CacheCommand();
+    $cmd->handle();
+    if (!is_file($alt) || is_file($root.'/bootstrap/cache/platform.php')) { exit(13); }
+    $altLoaded = \App\Platform\FeatureCatalog::load($root);
+    file_put_contents($alt, "<?php return ['features' => ['Fake' => 'Features/Fake'], 'owners' => [], 'writes' => [], 'extensions' => []];\n");
+    $alt2 = $root.'/alt2-platform.php';
+    file_put_contents($alt2, "<?php return ['features' => ['Alt2' => 'Features/Alt2'], 'owners' => [], 'writes' => [], 'extensions' => []];\n");
+    $_SERVER['APP_PLATFORM_CACHE'] = $alt2;
+    $alt2Loaded = \App\Platform\FeatureCatalog::load($root);
+    if ($altLoaded['features'] !== ['Orders' => 'Features/Orders'] || $alt2Loaded['features'] !== ['Alt2' => 'Features/Alt2']) { exit(14); }
+
+    unset($_SERVER['APP_PLATFORM_CACHE']);
+    \App\Platform\FeatureCatalog::flushMemory();
+    $cmd->handle();
+    if (!is_file($root.'/bootstrap/cache/platform.php')) { exit(15); }
+    unlink($root.'/bootstrap/cache/platform.php');
+    rmdir($root.'/bootstrap/cache');
+    symlink($alt2, $root.'/bootstrap/cache');
+    try {
+        $cmd->handle();
+        exit(16);
+    } catch (\RuntimeException) {}
+
+    $good = file_get_contents($root.'/app/Features/Orders/feature.json');
+    file_put_contents($root.'/app/Features/Orders/feature.json', '{"schema":1,"schema":1,"name":"Orders","owns":{}}');
+    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(17); } catch (\RuntimeException) {}
+    file_put_contents($root.'/app/Features/Orders/feature.json', '{"schema":1,"name":"Orders","owns":{},"unknown":1}');
+    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(18); } catch (\RuntimeException) {}
+    file_put_contents($root.'/app/Features/Orders/feature.json', $good);
+    file_put_contents($root.'/target.json', $good);
+    unlink($root.'/app/Features/Orders/feature.json');
+    symlink($root.'/target.json', $root.'/app/Features/Orders/feature.json');
+    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(19); } catch (\RuntimeException) {}
+    unlink($root.'/app/Features/Orders/feature.json');
+    file_put_contents($root.'/app/Features/Orders/feature.json', $good);
+
+    $outside = sys_get_temp_dir().'/dune-ext-'.bin2hex(random_bytes(8));
+    mkdir($outside.'/real/deep', 0775, true);
+    file_put_contents($outside.'/real/deep/cache.php', "<?php return [];\n");
+    symlink($outside.'/real', $outside.'/link');
+    \App\Platform\FeatureCatalog::assertNoSymlink($outside.'/real/deep/cache.php', $root);
+    try {
+        \App\Platform\FeatureCatalog::assertNoSymlink($outside.'/link/deep/cache.php', $root);
+        exit(20);
+    } catch (\RuntimeException) {}
+    unlink($outside.'/link');
+    unlink($outside.'/real/deep/cache.php');
+    rmdir($outside.'/real/deep');
+    rmdir($outside.'/real');
+    rmdir($outside);
+
+    rename($root.'/app/Features', $root.'/app/FeatureStorage');
+    symlink($root.'/app/FeatureStorage', $root.'/app/Features');
+    try {
+        \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider');
+        exit(21);
+    } catch (\RuntimeException) {}
+    unlink($root.'/app/Features');
+    rename($root.'/app/FeatureStorage', $root.'/app/Features');
+
+    $symlinkParent = sys_get_temp_dir().'/dune-root-'.bin2hex(random_bytes(8));
+    mkdir($symlinkParent, 0775, true);
+    $symlinkedRoot = $symlinkParent.'/release';
+    symlink($root, $symlinkedRoot);
+    try {
+        \App\Platform\FeatureCatalog::assertNoSymlink($symlinkedRoot.'/bootstrap/cache/platform.php', $symlinkedRoot);
+        exit(22);
+    } catch (\RuntimeException) {}
+    unlink($symlinkedRoot);
+    rmdir($symlinkParent);
+
+    if (DIRECTORY_SEPARATOR === '/') {
+        $slashOutside = sys_get_temp_dir().'/dune-slash-'.bin2hex(random_bytes(8));
+        mkdir($slashOutside.'/real', 0775, true);
+        file_put_contents($slashOutside.'/real/cache.php', "<?php return [];\n");
+        $backslashLink = $slashOutside.'/foo\\bar';
+        symlink($slashOutside.'/real', $backslashLink);
+        try {
+            \App\Platform\FeatureCatalog::assertNoSymlink($backslashLink.'/cache.php', $root);
+            exit(23);
+        } catch (\RuntimeException) {}
+        unlink($backslashLink);
+        unlink($slashOutside.'/real/cache.php');
+        rmdir($slashOutside.'/real');
+        rmdir($slashOutside);
+    }
+    exit(0);
+}
+PHP;
+        $runProbe = new Process([PHP_BINARY, '-r', $probe, $project->root], $project->root);
+        $runProbe->mustRun();
+    });
+});
+
+it('rejects unsafe SQL fragments, modifying CTEs, REPLACE and stacked statements while allowing read locks', function (): void {
+    expect(SqlSafety::isProvablyReadOnly('SELECT * FROM invoices FOR UPDATE'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT * FROM invoices FOR NO KEY UPDATE'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT replace(?, ?, ?)'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('WITH active AS (SELECT id FROM invoices) SELECT * FROM active'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly("SELECT 'a; DELETE FROM invoices' /* ; DROP TABLE invoices */"))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('WITH deleted AS (DELETE FROM invoices RETURNING id) SELECT * FROM deleted'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('WITH upd AS (UPDATE invoices SET total = 0 RETURNING id) SELECT * FROM upd'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('WITH ins AS (INSERT INTO invoices VALUES (1)) SELECT * FROM ins'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('REPLACE INTO invoices VALUES (1)'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT 1; DELETE FROM invoices'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('EXPLAIN ANALYZE DELETE FROM invoices'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('/* unclosed'))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly("SELECT 'unclosed"))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly(''))->toBeFalse();
+});
+
+it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during Runner ci execution', function (): void {
+    duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
+        new Installer($project)->install();
+        $executor = new class implements ProcessExecutor
+        {
+            /** @var list<array{command: list<string>, env: array<string, string|false>}> */
+            public array $calls = [];
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->calls[] = ['command' => $command, 'env' => $environment];
+                if (isset($environment['APP_CONFIG_CACHE'])) {
+                    file_put_contents($environment['APP_CONFIG_CACHE'], 'ok');
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                return '[]';
+            }
+        };
+        $hadServer = array_key_exists('COMPOSER_BINARY', $_SERVER);
+        $prevServer = $_SERVER['COMPOSER_BINARY'] ?? null;
+        $prevEnv = getenv('COMPOSER_BINARY');
+        $phar = $project->root.'/composer.phar';
+        file_put_contents($phar, "<?php\n");
+        try {
+            unset($_SERVER['COMPOSER_BINARY']);
+            putenv('COMPOSER_BINARY');
+            expect(new Runner($project->root, $executor)->run(['ci']))->toBe(0)
+                ->and($executor->calls[0]['command'])->toBe(['composer', 'test'])
+                ->and($executor->calls[0]['env'])->toBe([
+                    'COMPOSER' => $project->root.'/composer.json',
+                    'COMPOSER_SKIP_SCRIPTS' => false,
+                ]);
+            $_SERVER['COMPOSER_BINARY'] = $phar;
+            expect(new Runner($project->root, $executor)->run(['ci']))->toBe(0)
+                ->and($executor->calls[2]['command'])->toBe([PHP_BINARY, $phar, 'test']);
+        } finally {
+            if ($hadServer) {
+                $_SERVER['COMPOSER_BINARY'] = $prevServer;
+            } else {
+                unset($_SERVER['COMPOSER_BINARY']);
+            }
+            putenv($prevEnv === false ? 'COMPOSER_BINARY' : 'COMPOSER_BINARY='.$prevEnv);
+        }
+    });
+});
+
+it('enforces Laravel 13 store and database methods, raw Expressions, fail-closed cache clears and dynamic callables', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:local":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+final readonly class Issue {
+    public function ok(FilesystemAdapter $adapter): void {
+        Invoice::query()->fromQuery('SELECT * FROM invoices where id = ?', [1]);
+        DB::select('select 1', [new Expression('1')]);
+        $adapter->copyToDisk('billing', 'a', 'b');
+    }
+    public function badFailClosed(Store $store): void {
+        Cache::store('billing')->clear();
+        $store->flush();
+        Cache::flushLocks();
+    }
+}
+PHP,
+        'app/Features/Billing/Queries/Bad.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use App\Features\Billing\Models\Invoice;
+use Closure;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+final readonly class Bad {
+    /**
+     * @param HasMany<Invoice, Invoice> $rel
+     * @param BelongsToMany<Invoice, Invoice> $belongsToMany
+     * @param Factory<Invoice> $factory
+     * @param literal-string $dyn
+     */
+    public function run(
+        Builder $query,
+        HasMany $rel,
+        BelongsToMany $belongsToMany,
+        Factory $factory,
+        FilesystemAdapter $adapter,
+        string $dyn,
+    ): void {
+        $query->from('foreign_tbl')->updateFrom(['total' => 1]);
+        $rel->rawUpdate(['total' => 1]);
+        Invoice::query()->fillAndInsert([['id' => 1]]);
+        $rel->createOrRestore(['id' => 1]);
+        Invoice::query()->incrementOrCreate(['id' => 1], 'total');
+        $factory->createOne(['id' => 1]);
+        $rel->forceCreateMany([['id' => 1]]);
+        Invoice::forceDestroy([1]);
+        $belongsToMany->touchIfTouching();
+        $query->from('foreign_tbl')->insertOrIgnoreReturning([['id' => 1]], ['id']);
+        $adapter->copyToDisk('foreign_disk', 'a', 'b');
+        $adapter->moveToDisk('foreign_disk', 'a', 'b');
+        Cache::flexible('k', [1, 2], static fn (): int => 1);
+        Invoice::query()->fromQuery('DELETE FROM invoices');
+        $query->rawValue($dyn);
+        $query->selectExpression($dyn, 'alias');
+        new Expression($dyn);
+        $callable = Closure::fromCallable([DB::class, 'statement']);
+        unset($callable);
+        call_user_func([DB::class, 'statement'], 'DELETE FROM invoices');
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/Issue.php',
+            'app/Features/Billing/Queries/Bad.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $issueErrors = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        $badErrors = $report['files'][$project->root.'/app/Features/Billing/Queries/Bad.php']['messages'] ?? [];
+        $badIdentifiers = array_values(array_unique(array_column($badErrors, 'identifier')));
+        sort($badIdentifiers);
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($issueErrors)->toHaveCount(3)
+            ->and(array_column($issueErrors, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner'])
+            ->and($badErrors)->toHaveCount(19)
+            ->and($badIdentifiers)->toBe(['architecture.rawSql', 'architecture.writeOwner'])
+            ->and(implode("\n", array_column($badErrors, 'message')))->toContain('table:foreign_tbl', 'table:invoices', 'store:foreign_disk', 'SQL mutation', 'Raw SQL rawvalue()', 'Raw SQL selectexpression()', 'Raw SQL Expression', 'dynamic callables');
+    });
+});
+
+it('rejects Eloquent retargeting, BelongsToMany pivot writes, non-final/touch/mutable models, unowned unions and unsafe conditional builders', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\BadWhen"],"table:tags":["App\\\\Features\\\\Billing\\\\Actions\\\\UnionOwner"]}}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; /** @method static \Illuminate\Database\Eloquent\Builder<static> from(string $table) */ final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/Tag.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Tag extends \Illuminate\Database\Eloquent\Model { protected $table = "tags"; }',
+        'app/Features/Billing/Models/TouchInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; /** @var list<string> */ protected $touches = ["tags"]; }',
+        'app/Features/Billing/Models/MutableInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class MutableInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function rename(): void { $this->table = "users"; } }',
+        'app/Features/Billing/Models/OpenInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; class OpenInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+final readonly class Issue {
+    public function safe(bool $flag): void {
+        Invoice::query()->when($flag, fn ($q) => $q->where('id', 1))->update(['total' => 1]);
+        Invoice::query()->when($flag, function ($q) use ($flag) {
+            if ($flag) {
+                $q->where('id', 1);
+            }
+
+            return $q;
+        })->update(['total' => 2]);
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/UnionOwner.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; use App\Features\Billing\Models\Tag; final readonly class UnionOwner { public function saveUnion(Invoice|Tag $model): void { $model->save(); } }',
+        'app/Features/Billing/Actions/BadWhen.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+use Closure;
+use Illuminate\Support\Facades\DB;
+function do_something(mixed $v): void {}
+final readonly class BadWhen {
+    public function bad(bool $flag, Closure|bool $cond): void {
+        Invoice::query()->getConnection()->delete('DELETE FROM invoices');
+        Invoice::query()->when($flag, fn ($q) => $q->from('users'))->update(['total' => 1]);
+        Invoice::query()->when($flag, fn ($q) => DB::table('users'))->update(['total' => 1]);
+        Invoice::query()->when($flag, function ($q) {
+            $alias = $q->where('a', 1);
+            $alias->from('users');
+
+            return $alias;
+        })->update(['total' => 1]);
+        Invoice::query()->when($flag, function ($q) {
+            do_something($q->where('a', 1));
+
+            return $q;
+        })->update(['total' => 1]);
+        Invoice::query()->when($flag, fn ($q) => $q->where('a', 1), fn ($q) => $q->from('users'))->update(['total' => 1]);
+        Invoice::query()->when(fn ($q) => $q->from('users'), fn ($q) => $q->where('a', 1))->update(['total' => 1]);
+        Invoice::query()->when($cond, fn ($q) => $q->where('a', 1))->update(['total' => 1]);
+    }
+}
+PHP,
+        'app/Features/Billing/Queries/Bad.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use App\Features\Billing\Models\Invoice;
+use App\Features\Billing\Models\MutableInvoice;
+use App\Features\Billing\Models\OpenInvoice;
+use App\Features\Billing\Models\Tag;
+use App\Features\Billing\Models\TouchInvoice;
+use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Query\Builder;
+final readonly class Bad {
+    /** @param Factory<Invoice> $factory */
+    public function run(
+        Builder $qb,
+        BelongsToMany $pivot,
+        Factory $factory,
+        Invoice|Tag $union,
+        TouchInvoice $touch,
+        MutableInvoice $mutable,
+        OpenInvoice $open,
+    ): void {
+        Invoice::query()->from('users')->delete();
+        Invoice::from('users')->delete();
+        Invoice::query()->setQuery($qb)->delete();
+        Invoice::query()->setModel(new Tag)->delete();
+        (new Invoice)->setTable('users')->save();
+        $pivot->create(['tag_id' => 1]);
+        $pivot->save(new Tag);
+        $factory->create();
+        $union->save();
+        $touch->save();
+        $mutable->save();
+        $open->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        $manifest = $project->manifest('app/Features/Billing/feature.json');
+        $manifest['owns']['table:invoices'][] = 'App\Features\Billing\Actions\UnionOwner';
+        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/Issue.php',
+            'app/Features/Billing/Actions/UnionOwner.php',
+            'app/Features/Billing/Actions/BadWhen.php',
+            'app/Features/Billing/Queries/Bad.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $badWhenErrors = $files[$project->root.'/app/Features/Billing/Actions/BadWhen.php']['messages'] ?? [];
+        $badQueryErrors = $files[$project->root.'/app/Features/Billing/Queries/Bad.php']['messages'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [])->toBe([])
+            ->and($files[$project->root.'/app/Features/Billing/Actions/UnionOwner.php']['messages'] ?? [])->toBe([])
+            ->and($badWhenErrors)->toHaveCount(19)
+            ->and(array_values(array_unique(array_column($badWhenErrors, 'identifier'))))->toBe(['architecture.writeOwner'])
+            ->and($badQueryErrors)->toHaveCount(17)
+            ->and(array_values(array_unique(array_column($badQueryErrors, 'identifier'))))->toBe(['architecture.writeOwner'])
+            ->and($process->getOutput())->toContain('Retargeting an Eloquent model builder', 'Unregistered durable mutation');
+    });
+});
+
+it('enforces focused-package SQL boundaries, non-Migration exclusions in migrations dir and conservative SQL read checks', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Actions/LedgerWrite.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; use Illuminate\Support\Facades\DB; final readonly class LedgerWrite { public function ok(): void { DB::table("entries")->insert(["id" => 1]); } public function bad(): void { DB::statement("DELETE FROM entries"); } }',
+        'database/migrations/2026_01_01_000001_bad_closure.php' => '<?php declare(strict_types=1); use Illuminate\Database\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->table("invoices")->delete(); };',
+        'database/migrations/2026_01_01_000002_bad_class.php' => '<?php declare(strict_types=1); use Illuminate\Database\ConnectionInterface; return new class { public function up(ConnectionInterface $db): void { $db->table("invoices")->delete(); } };',
+        'app/Features/Billing/Queries/SqlRead.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use Illuminate\Support\Facades\DB;
+final readonly class SqlRead {
+    public function ok(): void {
+        DB::select('SELECT * FROM invoices FOR UPDATE');
+        DB::select('WITH x AS (SELECT 1) SELECT * FROM x');
+        DB::select('SELECT replace(?, ?, ?)', ['sample', 's', 'S']);
+    }
+    public function bad(): void {
+        DB::select('WITH x AS (DELETE FROM invoices RETURNING *) SELECT * FROM x');
+        DB::select('REPLACE INTO invoices VALUES (1)');
+        DB::select('SELECT 1; DELETE FROM invoices');
+        DB::select('EXPLAIN ANALYZE DELETE FROM invoices');
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'packages/ledger/src/Actions/LedgerWrite.php',
+            'database/migrations/2026_01_01_000001_bad_closure.php',
+            'database/migrations/2026_01_01_000002_bad_class.php',
+            'app/Features/Billing/Queries/SqlRead.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($files[$project->root.'/packages/ledger/src/Actions/LedgerWrite.php']['messages'] ?? [])->toHaveCount(1)
+            ->and($files[$project->root.'/database/migrations/2026_01_01_000001_bad_closure.php']['messages'] ?? [])->toHaveCount(1)
+            ->and($files[$project->root.'/database/migrations/2026_01_01_000002_bad_class.php']['messages'] ?? [])->toHaveCount(1)
+            ->and($files[$project->root.'/app/Features/Billing/Queries/SqlRead.php']['messages'] ?? [])->toHaveCount(4);
+    });
+});
+
+it('matches Laravel router semantics for repeated, variadic, keyed, spread and parameterized route middleware', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/repeated.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->middleware("second")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/a", fn () => "bad")->withoutMiddleware("second"); });',
+        'app/Features/Billing/Routes/arrayfirst.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["first"], "second")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/b", fn () => "bad")->withoutMiddleware("first"); });',
+        'app/Features/Billing/Routes/keyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "first", ...["k" => "second"]])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/c", fn () => "bad")->withoutMiddleware("second"); });',
+        'app/Features/Billing/Routes/spreadgroup.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => "first", "prefix" => "/", "as" => "billing.", ...["middleware" => []]], function (): void { Route::get("/d", fn () => "bad"); });',
+        'app/Features/Billing/Routes/paramstrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("FixtureStamp:arg")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/e", fn () => "bad")->withoutMiddleware(FixtureStamp::class); });',
+        'app/Features/Billing/Routes/emptyexclusion.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/f", fn () => "ok")->withoutMiddleware([]); });',
+        'app/Features/Billing/Routes/paramkeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("Stamp:live")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/g", fn () => "ok")->withoutMiddleware("Stamp:other"); });',
+        'app/Features/Billing/Routes/overwriteauth.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/h", fn () => "ok"); });',
+        'app/Features/Billing/Routes/arraykeywin.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["gate" => "", "gate" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/i", fn () => "ok"); });',
+        'app/Features/Billing/Routes/arraykeyblank.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["gate" => "auth", "gate" => ""])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/j", fn () => "bad"); });',
+        'app/Features/Billing/Routes/paramexact.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("Stamp:live")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/k", fn () => "bad")->withoutMiddleware("Stamp:live"); });',
+        'app/Features/Billing/Routes/zero.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("0")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/l", fn () => "bad"); });',
+        'app/Features/Billing/Routes/registrarkeyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "auth"])->withoutMiddleware(["k" => "other"])->group(function (): void { Route::get("/m", fn () => "ok"); });',
+        'app/Features/Billing/Routes/routekeyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/n", fn () => "ok")->withoutMiddleware(["k" => "auth"])->withoutMiddleware(["k" => "other"]); });',
+        'app/Features/Billing/Routes/nestedgrouprecursive.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "auth"])->group(function (): void { Route::withoutMiddleware(["k" => "other"])->group(function (): void { Route::get("/o", fn () => "bad"); }); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'repeated.php:1 [route-group]',
+            'arrayfirst.php:1 [route-group]',
+            'keyoverwrite.php:1 [route-group]',
+            'spreadgroup.php:1 [route-group]',
+            'paramstrip.php:1 [route-group]',
+            'arraykeyblank.php:1 [route-group]',
+            'paramexact.php:1 [route-group]',
+            'zero.php:1 [route-group]',
+            'nestedgrouprecursive.php:1 [route-group]',
+        )->not->toContain('emptyexclusion.php', 'paramkeep.php', 'overwriteauth.php', 'arraykeywin.php', 'registrarkeyoverwrite.php', 'routekeyoverwrite.php');
+    });
+});
+
+it('rejects instance-forwarded retargeting, standalone unsafe callbacks, touch-relation methods/appends and validates cross-disk moveToDisk sources', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk","App\\\\Features\\\\Billing\\\\Actions\\\\MovePartialOwner"],"store:local":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk"]}}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; /** @method \Illuminate\Database\Eloquent\Builder<static> from(string $table) */ final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/TouchRelationsModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchRelationsModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function getTouchedRelations(): array { return ["tags"]; } }',
+        'app/Features/Billing/Models/TouchesAppendModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchesAppendModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function addTouch(): void { $this->touches[] = "tags"; } }',
+        'app/Features/Billing/Models/TouchOwnersMethodModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchOwnersMethodModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function touchOwners(): void {} }',
+        'app/Features/Billing/Host/Disks.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Host; use Illuminate\Contracts\Foundation\Application; use Illuminate\Filesystem\FilesystemAdapter; use Illuminate\Filesystem\FilesystemManager; /** @method FilesystemAdapter disk(?string $name = null) */ final class Disks extends FilesystemManager { public function __construct(Application $app) { parent::__construct($app); } }',
+        'app/Features/Billing/Actions/MoveOk.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Host\Disks;
+final readonly class MoveOk {
+    public function run(Disks $disks): void {
+        $disks->disk('local')->moveToDisk('billing', 'a', 'b');
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/MovePartialOwner.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Host\Disks;
+final readonly class MovePartialOwner {
+    public function run(Disks $disks): void {
+        $disks->disk('local')->moveToDisk('billing', 'a', 'b');
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Host\Disks;
+use App\Features\Billing\Models\Invoice;
+use App\Features\Billing\Models\TouchOwnersMethodModel;
+use App\Features\Billing\Models\TouchRelationsModel;
+use App\Features\Billing\Models\TouchesAppendModel;
+final readonly class Issue {
+    public function bad(
+        bool $flag,
+        Invoice $invoice,
+        TouchRelationsModel $tr,
+        TouchesAppendModel $ta,
+        TouchOwnersMethodModel $to,
+        Disks $disks,
+    ): void {
+        $invoice->from('other')->update(['total' => 1]);
+        $invoice->setTouchedRelations(['tags']);
+        $b1 = Invoice::query();
+        $b1->when($flag, fn ($q) => $q->getQuery()->from('other'));
+        $b1->update(['total' => 1]);
+        $b2 = Invoice::query();
+        $b2->when($flag, fn ($q) => $q->withGlobalScope('s', static fn () => null));
+        $b3 = Invoice::query();
+        $b3->tap(fn ($q) => $q->getQuery()->from('other'));
+        Invoice::query()->getQuery()->from('other');
+        $tr->save();
+        $ta->save();
+        $to->save();
+        $disks->disk('local')->moveToDisk('billing', 'a', 'b');
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'app/Features/Billing/Host/Disks.php',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/MoveOk.php',
+            'app/Features/Billing/Actions/MovePartialOwner.php',
+            'app/Features/Billing/Actions/Issue.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $partialErrors = $files[$project->root.'/app/Features/Billing/Actions/MovePartialOwner.php']['messages'] ?? [];
+        $issueErrors = $files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($files[$project->root.'/app/Features/Billing/Actions/MoveOk.php']['messages'] ?? [])->toBe([])
+            ->and($partialErrors)->toHaveCount(1)
+            ->and($partialErrors[0]['message'] ?? '')->toContain('store:local')
+            ->and($issueErrors)->toHaveCount(14)
+            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner']);
+    });
+});
+
+it('exempts same-namespace local helper functions while tightening Drivers imports to canonical service providers', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Names.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {} final readonly class Names { public function ok(): void { resolve(); } public function bad(): void { \\resolve(\\stdClass::class); } }',
+        'packages/alpha/composer.json' => '{"name":"example/alpha","autoload":{"psr-4":{"Example\\\\Alpha\\\\":"src/"}}}',
+        'packages/alpha/src/Contracts/One.php' => '<?php declare(strict_types=1); namespace Example\\Alpha\\Contracts; interface One {}',
+        'packages/alpha/src/Drivers/One.php' => '<?php declare(strict_types=1); namespace Example\\Alpha\\Drivers; final class One implements \\Example\\Alpha\\Contracts\\One {}',
+        'packages/alpha/src/AlphaServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Alpha; final class AlphaServiceProvider { public function bind(): string { return \\Example\\Alpha\\Drivers\\One::class; } }',
+        'packages/alpha/src/Services/ServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Alpha\\Services; final class ServiceProvider { public function own(): string { return \\Example\\Alpha\\Drivers\\One::class; } public function cross(): string { return \\Example\\Beta\\Drivers\\Two::class; } }',
+        'packages/beta/composer.json' => '{"name":"example/beta","autoload":{"psr-4":{"Example\\\\Beta\\\\":"src/"}}}',
+        'packages/beta/src/Drivers/Two.php' => '<?php declare(strict_types=1); namespace Example\\Beta\\Drivers; final class Two { public function bad(): string { return \\Example\\Alpha\\Drivers\\One::class; } }',
+    ]), function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        $joined = implode("\n", $errors);
+        $namesErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Names.php')));
+        expect($namesErrors)->toHaveCount(1)
+            ->and($namesErrors[0])->toContain('[banned-footgun] Replace resolve()')
+            ->and($joined)->toContain('packages/alpha/src/Services/ServiceProvider.php:1 [layer-direction]', 'packages/beta/src/Drivers/Two.php:1 [layer-direction]')
+            ->not->toContain('AlphaServiceProvider.php');
+    });
+});
+
+it('allows safe chained tap and pipe mutations while rejecting multi-hop getQuery retargeting, QueryBuilder::$from writes and destructured/named-arg model mutations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\SafeChains"]}}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/SpliceTouchesModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class SpliceTouchesModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { array_splice(replacement: ["tags"], array: $this->touches, offset: 0, length: 0); } }',
+        'app/Features/Billing/Models/DestructTableModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class DestructTableModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { [$this->table] = ["archive_invoices"]; } }',
+        'app/Features/Billing/Models/QuotedTableModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class QuotedTableModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { $this->{"table"} = "archive_invoices"; } }',
+        'app/Features/Billing/Models/ForeachTableModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class ForeachTableModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { foreach (["archive_invoices"] as $this->table) {} } }',
+        'app/Features/Billing/Actions/SafeChains.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+final readonly class SafeChains {
+    public function ok(): void {
+        Invoice::query()->tap(fn ($q) => $q->where('id', 1))->update(['total' => 1]);
+        Invoice::query()->pipe(fn ($q) => $q->where('id', 1))->update(['total' => 1]);
+        DB::table('invoices')->tap(fn ($q) => $q->where('id', 1))->update(['total' => 1]);
+        DB::table('invoices')->pipe(fn ($q) => $q->where('id', 1))->update(['total' => 1]);
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\DestructTableModel;
+use App\Features\Billing\Models\ForeachTableModel;
+use App\Features\Billing\Models\Invoice;
+use App\Features\Billing\Models\QuotedTableModel;
+use App\Features\Billing\Models\SpliceTouchesModel;
+use Illuminate\Database\Query\Builder;
+final readonly class Issue {
+    public function bad(
+        Builder $qb,
+        SpliceTouchesModel $splice,
+        DestructTableModel $destruct,
+        QuotedTableModel $quoted,
+        ForeachTableModel $loop,
+    ): void {
+        Invoice::query()->getQuery()->where('id', 1)->from('other_orders');
+        $orders = Invoice::query();
+        $orders->getQuery()->where('id', 1)->from('other_orders');
+        $orders->update(['total' => 1]);
+        Invoice::query()->toBase()->where('id', 1)->from('other_orders');
+        $qb->from = 'other_orders';
+        $qb->{'from'} = 'other_orders';
+        [$qb->from] = ['other_orders'];
+        $target =& $qb->from;
+        $target = 'other_orders';
+        $refs = [&$qb->from];
+        unset($target, $refs);
+        $splice->save();
+        $destruct->save();
+        $quoted->save();
+        $loop->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/SafeChains.php',
+            'app/Features/Billing/Actions/Issue.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $issueErrors = $files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($files[$project->root.'/app/Features/Billing/Actions/SafeChains.php']['messages'] ?? [])->toBe([])
+            ->and($issueErrors)->toHaveCount(12)
+            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner']);
+    });
+});
+
+it('requires guaranteed loading before exempting local namespace helper functions and scopes autoload.files by manifest', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"},"files":["app/Features/Billing/Actions/LoadedHelpers.php"]},"scripts":{"test":["pest --parallel"]}}',
+        'app/Features/Billing/Actions/SeparateHelper.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {}',
+        'app/Features/Billing/Actions/LoadedHelpers.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function app(): void {}',
+        'app/Features/Billing/Actions/ConditionalFunc.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; if (false) { function resolve(): void {} } final readonly class ConditionalFunc { public function run(): void { resolve(); } }',
+        'app/Features/Billing/Actions/Caller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Caller { public function unloaded(): void { resolve(); } public function loaded(): void { app(); } }',
+    ]), function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        $callerErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Caller.php')));
+        $conditionalErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/ConditionalFunc.php')));
+        expect($callerErrors)->toHaveCount(1)
+            ->and($callerErrors[0])->toContain('[banned-footgun] Replace resolve()')
+            ->and($conditionalErrors)->toHaveCount(1)
+            ->and($conditionalErrors[0])->toContain('[banned-footgun] Replace resolve()');
+    });
+
+    duneFixture([
+        'composer.json' => '{"name":"example/mono","autoload":{"psr-4":{"Example\\\\Core\\\\":"src/"},"files":["src/Helpers.php"]},"extra":{"dune":{"application":"demo"}}}',
+        'src/Helpers.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {}',
+        'demo/composer.json' => '{"name":"example/demo","autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'demo/artisan' => '#!/usr/bin/env php',
+        'demo/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
+        'demo/app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'demo/app/Features/Billing/Actions/DemoCaller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class DemoCaller { public function run(): void { resolve(); } }',
+    ], function (Project $project): void {
+        $errors = new Architecture($project)->check();
+        $demoErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/DemoCaller.php')));
+        expect($demoErrors)->toHaveCount(1)
+            ->and($demoErrors[0])->toContain('[banned-footgun] Replace resolve()');
+    });
+
+    duneFixture([
+        'composer.json' => '{"name":"example/core","autoload":{"psr-4":{"Example\\\\Core\\\\":"packages/core/src/"},"files":["packages/core/src/helpers.php"]}}',
+        'packages/core/src/helpers.php' => '<?php declare(strict_types=1); namespace Example\\Core\\Actions; function resolve(): void {}',
+        'packages/core/src/Actions/Run.php' => '<?php declare(strict_types=1); namespace Example\\Core\\Actions; final readonly class Run { public function handle(): void { resolve(); } }',
+    ], function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+    });
+});
+
+it('allows read-only table and from accesses while rejecting by-ref escapes, public/hook properties and foreach/unset QueryBuilder::$from mutations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\SafeReads"]}}',
+        'app/Features/Billing/Models/SafeTableModel.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class SafeTableModel extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+
+    public function readKeyAndLength(): int
+    {
+        $map = [];
+        $key = $this->table;
+        $map[$this->table] = 1;
+        unset($map[$this->table]);
+
+        return is_string($this->table) ? strlen($this->table) + strlen((string) $key) + count($map) : 0;
+    }
+}
+PHP,
+        'app/Features/Billing/Models/ByRefReturnTableModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class ByRefReturnTableModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function &leak(): mixed { return $this->table; } }',
+        'app/Features/Billing/Models/ByRefArgTableModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class ByRefArgTableModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function run(): void { $this->mutate($this->table); } private function mutate(mixed &$target): void { $target = "other_invoices"; } }',
+        'app/Features/Billing/Models/GlobalByRefArgTableModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; function mutate_model_table(mixed &$target): void { $target = "other_invoices"; } final class GlobalByRefArgTableModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function run(): void { mutate_model_table($this->table); } }',
+        'app/Features/Billing/Models/PublicTableModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class PublicTableModel extends \\Illuminate\\Database\\Eloquent\\Model { public $table = "invoices"; }',
+        'app/Features/Billing/Actions/SafeReads.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\SafeTableModel;
+use Illuminate\Database\Query\Builder;
+final readonly class SafeReads
+{
+    public function ok(SafeTableModel $safe, Builder $qb): int
+    {
+        $safe->save();
+        $map = [];
+        if (is_string($qb->from)) {
+            $map[$qb->from] = 1;
+
+            return strlen($qb->from) + count($map);
+        }
+
+        return 0;
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\ByRefArgTableModel;
+use App\Features\Billing\Models\ByRefReturnTableModel;
+use App\Features\Billing\Models\GlobalByRefArgTableModel;
+use App\Features\Billing\Models\PublicTableModel;
+use Illuminate\Database\Query\Builder;
+function mutate_qb_from(mixed &$target): void
+{
+    $target = 'other_invoices';
+}
+final readonly class Issue
+{
+    public function &leakFrom(Builder $qb): mixed
+    {
+        return $qb->from;
+    }
+
+    public function bad(
+        Builder $qb,
+        ByRefReturnTableModel $byRefReturn,
+        ByRefArgTableModel $byRefArg,
+        GlobalByRefArgTableModel $globalByRefArg,
+        PublicTableModel $publicTable,
+    ): void {
+        foreach (['other_invoices'] as $qb->from) {
+        }
+        unset($qb->from);
+        $arrow = static fn &(Builder $inner): mixed => $inner->from;
+        mutate_qb_from($qb->from);
+        $byRefReturn->save();
+        $byRefArg->save();
+        $globalByRefArg->save();
+        $publicTable->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/SafeReads.php',
+            'app/Features/Billing/Actions/Issue.php',
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $issueErrors = $files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        $writeOwnerErrors = array_values(array_filter($issueErrors, static fn (array $error): bool => ($error['identifier'] ?? null) === 'architecture.writeOwner'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($files[$project->root.'/app/Features/Billing/Actions/SafeReads.php']['messages'] ?? [])->toBe([])
+            ->and($writeOwnerErrors)->toHaveCount(9);
+    });
+});
+
+it('rejects nested colliding route middleware keys and pre-route, action-array, and resource exclusions', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/nestedremovedcollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "other1"])->group(function (): void { Route::withoutMiddleware(["k" => "other2"])->group(function (): void { Route::get("/a", fn () => "bad"); }); });',
+        'app/Features/Billing/Routes/nestedaddedcollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::middleware(["k" => "web"])->group(function (): void { Route::get("/b", fn () => "bad"); }); });',
+        'app/Features/Billing/Routes/preroutestrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::withoutMiddleware("auth")->get("/c", fn () => "bad"); });',
+        'app/Features/Billing/Routes/actionarraystrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/d", ["uses" => fn () => "bad", "excluded_middleware" => ["auth"]]); });',
+        'app/Features/Billing/Routes/resourcestrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController", ["excluded_middleware" => ["auth"]]); });',
+        'app/Features/Billing/Routes/withoutmiddlewarefor.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController")->withoutMiddlewareFor(["index"], "auth"); });',
+        'app/Features/Billing/Routes/attributemiddlewareinvalid.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::attribute("middleware", "")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/e", fn () => "bad"); });',
+        'app/Features/Billing/Routes/registrarmiddlewarecollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::middleware(["k" => "web"])->get("/f", fn () => "bad"); });',
+        'app/Features/Billing/Routes/controllertuple.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/g", ["BillingController", "show"]); });',
+        'app/Features/Billing/Routes/collisionresolved.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "other1"])->group(function (): void { Route::withoutMiddleware(["k" => "other2"])->group(function (): void { Route::get("/h", fn () => "ok")->withoutMiddleware(["k" => "other3"]); }); });',
+        'app/Features/Billing/Routes/preroutekeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::withoutMiddleware("other")->get("/i", fn () => "ok"); });',
+        'app/Features/Billing/Routes/peractionkeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController", ["excluded_middleware_for" => ["index" => ["auth"], "show" => ["throttle"]]]); });',
+        'app/Features/Billing/Routes/resourcewithoutforok.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController")->withoutMiddlewareFor(["index"], "auth")->withoutMiddlewareFor(["show"], "throttle"); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'nestedremovedcollision.php:1 [route-group]',
+            'nestedaddedcollision.php:1 [route-group]',
+            'preroutestrip.php:1 [route-group]',
+            'actionarraystrip.php:1 [route-group]',
+            'resourcestrip.php:1 [route-group]',
+            'withoutmiddlewarefor.php:1 [route-group]',
+            'attributemiddlewareinvalid.php:1 [route-group]',
+            'registrarmiddlewarecollision.php:1 [route-group]',
+        )->not->toContain(
+            'controllertuple.php',
+            'collisionresolved.php',
+            'preroutekeep.php',
+            'peractionkeep.php',
+            'resourcewithoutforok.php',
+        );
+    });
+});
+
+it('discovers regular features under POSIX source paths containing literal backslashes', function (): void {
+    if (DIRECTORY_SEPARATOR !== '/') {
+        return;
+    }
+
+    duneFixture(duneApp(), function (Project $project): void {
+        new Installer($project)->install();
+        $scaffolder = new Scaffolder($project);
+        $scaffolder->plan($scaffolder->platform('app/', true), true);
+        $slashBase = sys_get_temp_dir().'/dune-scanner-'.bin2hex(random_bytes(8));
+        $source = $slashBase.'/foo\\bar/app';
+        mkdir($source.'/Features/Orders', 0775, true);
+        file_put_contents($source.'/Features/Orders/feature.json', '{"schema":1,"name":"Orders","owns":{}}');
+        file_put_contents(
+            $source.'/Features/Orders/FeatureServiceProvider.php',
+            '<?php declare(strict_types=1); namespace App\\Features\\Orders; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        );
+
+        try {
+            $probe = <<<'PHP'
+namespace Illuminate\Support {
+    abstract class ServiceProvider {}
+}
+namespace Illuminate\Contracts\Foundation {
+    interface Application {}
+}
+namespace {
+    function base_path(): string
+    {
+        global $argv;
+
+        return $argv[1];
+    }
+    require_once $argv[1].'/app/Platform/FeatureModule.php';
+    require_once $argv[1].'/app/Platform/CatalogScanner.php';
+    require_once $argv[2].'/Features/Orders/FeatureServiceProvider.php';
+    $catalog = \App\Platform\CatalogScanner::scan($argv[2], 'App', 'FeatureServiceProvider');
+    if (($catalog['features'] ?? null) !== ['Orders' => 'Features/Orders']) {
+        exit(1);
+    }
+}
+PHP;
+            new Process([PHP_BINARY, '-r', $probe, $project->root, $source], $project->root)->mustRun();
+        } finally {
+            @unlink($source.'/Features/Orders/FeatureServiceProvider.php');
+            @unlink($source.'/Features/Orders/feature.json');
+            @rmdir($source.'/Features/Orders');
+            @rmdir($source.'/Features');
+            @rmdir($source);
+            @rmdir($slashBase.'/foo\\bar');
+            @rmdir($slashBase);
+        }
+        expect(true)->toBeTrue();
+    });
+});
+
+it('matches Laravel 13 resource-route middleware precedence and option validation', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/r1.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
+        'app/Features/Billing/Routes/r4.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware_for" => ["index" => "auth"]])->only(["index"]); });',
+        'app/Features/Billing/Routes/r8.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->middleware(["k" => "web"]); });',
+        'app/Features/Billing/Routes/r10.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::withoutMiddleware("auth")->resource("items", "C", ["excluded_middleware" => ["other"]])->only(["index"]); });',
+        'app/Features/Billing/Routes/r13.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::withoutMiddleware(["k" => "o2"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o3"]); }); });',
+        'app/Features/Billing/Routes/r15.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->middlewareFor(["index"], ["k" => "web"]); });',
+        'app/Features/Billing/Routes/r16.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => "auth"])->only(["index"]); });',
+        'app/Features/Billing/Routes/r17.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => "other"])->only(["index"])->withoutMiddlewareFor(["index"], "other2"); });',
+        'app/Features/Billing/Routes/r2.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::withoutMiddleware(["k" => "auth"])->resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
+        'app/Features/Billing/Routes/r3.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => ["k" => "auth"]])->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
+        'app/Features/Billing/Routes/r6.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddlewareFor(["index"], ["k" => "o2"]); });',
+        'app/Features/Billing/Routes/r7.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddlewareFor(["index"], "auth")->withoutMiddlewareFor(["index"], "other"); });',
+        'app/Features/Billing/Routes/r9.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->middleware(["k" => "web"]); });',
+        'app/Features/Billing/Routes/r11.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => ["k" => "auth"]])->only(["index"])->withoutMiddlewareFor(["index"], ["k" => "other"]); });',
+        'app/Features/Billing/Routes/r14.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::middleware(["k" => "web"])->resource("items", "C", ["middleware" => ["k" => "api"]])->only(["index"])->middleware(["ok"]); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'r1.php:1 [route-group]',
+            'r4.php:1 [route-group]',
+            'r8.php:1 [route-group]',
+            'r10.php:1 [route-group]',
+            'r13.php:1 [route-group]',
+            'r15.php:1 [route-group]',
+            'r16.php:1 [route-group]',
+            'r17.php:1 [route-group]',
+        )->not->toContain(
+            'r2.php',
+            'r3.php',
+            'r6.php',
+            'r7.php',
+            'r9.php',
+            'r11.php',
+            'r14.php',
+        );
+    });
+});
+
+it('matches Laravel 13 apiResource and apiSingleton action filters including creatable and dynamic only', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Routes/a1.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(["create"])->withoutMiddlewareFor(["create"], "auth"); });',
+        'app/Features/Billing/Routes/a2.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->only(["edit"])->withoutMiddlewareFor(["edit"], "auth"); });',
+        'app/Features/Billing/Routes/a3.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->creatable()->withoutMiddlewareFor(["store"], "auth"); });',
+        'app/Features/Billing/Routes/a8.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C", ["only" => "create"])->withoutMiddlewareFor(["create"], "auth"); });',
+        'app/Features/Billing/Routes/adyn.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(config("billing.only"))->withoutMiddlewareFor(["create"], "auth"); });',
+        'app/Features/Billing/Routes/a4.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->withoutMiddlewareFor(["store"], "auth"); });',
+        'app/Features/Billing/Routes/a5.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(["index"])->withoutMiddlewareFor(["create"], "auth"); });',
+        'app/Features/Billing/Routes/a6.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C", ["except" => "destroy"])->creatable()->withoutMiddlewareFor(["destroy"], "auth"); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'a1.php:1 [route-group]',
+            'a2.php:1 [route-group]',
+            'a3.php:1 [route-group]',
+            'a8.php:1 [route-group]',
+            'adyn.php:1 [route-group]',
+        )->not->toContain(
+            'a4.php',
+            'a5.php',
+            'a6.php',
+        );
+    });
+});
+
+it('handles post-override route middleware, constructor resource except filters, null exclusions, dynamic options and trait unguard calls', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Concern.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait Concern { public static function reset(): void { self::unguard(); static::unguarded(static fn (): bool => true); } }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { use Concern; protected $table = "invoices"; }',
+        'app/Features/Billing/Routes/bad_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "bad")->middleware(["slot" => "second"])->withoutMiddleware("second"); });',
+        'app/Features/Billing/Routes/ok_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->middleware(["slot" => "second"])->withoutMiddleware("first"); });',
+        'app/Features/Billing/Routes/ok_constructor_except.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C", ["except" => ["show"]])->except(["index"])->withoutMiddlewareFor("show", "first"); Route::apiSingleton("profile", "C", ["except" => ["destroy"]])->destroyable()->withoutMiddlewareFor("destroy", "first"); });',
+        'app/Features/Billing/Routes/bad_dynamic_options.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $options = ["excluded_middleware" => ["first"]]; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", $options)->only("index"); });',
+        'app/Features/Billing/Routes/ok_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["index"]); Route::resource("other", "C", [...["middleware_for" => ["index" => ["a" => "x"]]], "middleware_for" => ["index" => ["a" => "y"]]])->only(["index"]); });',
+        'app/Features/Billing/Routes/bad_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["show"]); });',
+        'app/Features/Billing/Routes/ok_null_exclusion.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::get("/n", fn () => "ok")->withoutMiddleware(null); Route::resource("nitems", "C", ["excluded_middleware" => null])->withoutMiddlewareFor("index", null); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'Concern.php:1 [banned-footgun]',
+            'bad_override_slot.php:1 [route-group]',
+            'bad_dynamic_options.php:1 [route-group]',
+            'bad_spread_for.php:1 [route-group]',
+        )->not->toContain(
+            'ok_override_slot.php',
+            'ok_constructor_except.php',
+            'ok_spread_for.php',
+            'ok_null_exclusion.php',
+        );
+    });
+});
+
+it('enforces single-arg middleware semantics, null option fallbacks, duplicate list keys, and non-model traits cleanly', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Support/HasLock.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait HasLock { private static function unguard(): string { return "ok"; } public function cleanup(): string { return self::unguard(); } }',
+        'packages/ledger/src/Services/Locker.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\HasLock; final class Locker { use HasLock; }',
+        'packages/ledger/src/Support/OrphanModelHelper.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OrphanModelHelper { public static function reset(): void { self::unguard(); } }',
+        'app/Features/Billing/Routes/bad_res_extra_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->middleware("guard", "extra")->withoutMiddleware(["auth", "guard"]); });',
+        'app/Features/Billing/Routes/bad_res_empty_elem.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->middleware(["guard", ""]); });',
+        'app/Features/Billing/Routes/bad_mw_null_keyed_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["policy" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => "show", "middleware" => null])->middlewareFor("show", ["policy" => "guard"]); });',
+        'app/Features/Billing/Routes/ok_reg_extra_without.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->withoutMiddleware("other", "auth"); });',
+        'app/Features/Billing/Routes/ok_without_for_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->withoutMiddlewareFor(null, "auth"); });',
+        'app/Features/Billing/Routes/ok_star_key.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware_for" => ["*" => ["auth"]]])->only("show"); });',
+        'app/Features/Billing/Routes/ok_mw_for_null_fallback.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["middleware" => "guard", "middleware_for" => ["show" => null], "excluded_middleware" => ["auth"]])->only("show"); });',
+        'app/Features/Billing/Routes/ok_spread_for_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["show" => ["auth"]]], ...["excluded_middleware_for" => null]])->only("show"); });',
+        'app/Features/Billing/Routes/ok_dup_key_only.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => [0 => "show", 0 => "update"], "excluded_middleware_for" => ["show" => ["auth"]]]); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'OrphanModelHelper.php:1 [banned-footgun]',
+            'OrphanModelHelper.php:1 [package-host]',
+            'bad_res_extra_mw.php:1 [route-group]',
+            'bad_res_empty_elem.php:1 [route-group]',
+            'bad_mw_null_keyed_for.php:1 [route-group]',
+        )->not->toContain(
+            'HasLock.php',
+            'ok_reg_extra_without.php',
+            'ok_without_for_null.php',
+            'ok_star_key.php',
+            'ok_mw_for_null_fallback.php',
+            'ok_spread_for_null.php',
+            'ok_dup_key_only.php',
+        );
+    });
+});
+
+it('allows read-only touches checks in owned models and passes standalone package PHPStan on generated ExtensionRegistry', function (): void {
+    duneFixture([
+        'composer.json' => json_encode([
+            'name' => 'example/pkg',
+            'autoload' => ['psr-4' => ['Example\\Pkg\\' => 'src/']],
+        ], JSON_THROW_ON_ERROR),
+        'src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["Example\\\\Pkg\\\\Features\\\\Billing\\\\Actions\\\\SaveInvoice"]}}',
+        'src/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function hasTouchTargets(): bool { return $this->touches !== []; } }',
+        'src/Features/Billing/Actions/SaveInvoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Actions; use Example\\Pkg\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { return $invoice->save(); } }',
+    ], function (Project $project): void {
+        $scaffolder = new Scaffolder($project);
+        $scaffolder->plan($scaffolder->platform('src', false), true);
+        file_put_contents(
+            $project->root.'/src/Features/Billing/FeatureModule.php',
+            '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing; final class FeatureModule implements \\Example\\Pkg\\Platform\\FeatureModule { public function register(\\Illuminate\\Contracts\\Foundation\\Application $app): void {} public function boot(\\Illuminate\\Contracts\\Foundation\\Application $app): void {} }',
+        );
+        new Installer($project)->install();
+        $stan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src'], $project->root);
+        $stan->mustRun();
+        expect($stan->getExitCode())->toBe(0);
+
+        $standaloneStan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src/Platform/ExtensionRegistry.php'], $project->root);
+        $standaloneStan->mustRun();
+        expect($standaloneStan->getExitCode())->toBe(0);
+
+        file_put_contents(
+            $project->root.'/src/Features/Billing/Models/Invoice.php',
+            '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function mutate(): void { $this->touches[] = "customer"; } }',
+        );
+        $badStan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src'], $project->root);
+        $badStan->run();
+        expect($badStan->getExitCode())->not->toBe(0)
+            ->and($badStan->getOutput().$badStan->getErrorOutput())->toContain('architecture.writeOwner');
+    });
+});
+
+it('invalidates warm PHPStan ownership cache on model body or helper by-ref changes and catches by-ref destructuring', function (): void {
+    $modelBase = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void {} }';
+    $modelMutate = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void { $this->touches[] = "account"; } }';
+    $modelHelperCall = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; use App\\Features\\Billing\\Support\\TouchHelper; use Illuminate\\Database\\Eloquent\\Model; final class Invoice extends Model { protected $table = "invoices"; public function prepare(): void { TouchHelper::inspect($this->touches); } }';
+    $helperVal = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Support; final class TouchHelper { /** @param array<mixed> $items */ public static function inspect(array $items): void {} }';
+    $helperRef = '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Support; final class TouchHelper { /** @param array<mixed> $items */ public static function inspect(array &$items): void {} }';
+
+    duneFixture([
+        'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveInvoice"]}}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/Models/Invoice.php' => $modelBase,
+        'app/Features/Billing/Support/TouchHelper.php' => $helperVal,
+        'app/Features/Billing/Actions/SaveInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { return $invoice->save(); } }',
+    ], function (Project $project) use ($modelBase, $modelMutate, $modelHelperCall, $helperVal, $helperRef): void {
+        new Installer($project)->install();
+        $cacheDir = $project->root.'/.phpstan-cache';
+        mkdir($cacheDir, 0775, true);
+        $baseNeon = (string) file_get_contents($project->root.'/.dune/phpstan.neon');
+        $patchedNeon = preg_replace('/^parameters:\s*\n/m', "parameters:\n    tmpDir: ".$cacheDir."\n", $baseNeon);
+        file_put_contents($project->root.'/.dune/test-phpstan.neon', $patchedNeon);
+
+        $runStan = static function () use ($project): Process {
+            $process = new Process([
+                PHP_BINARY,
+                dirname(__DIR__).'/vendor/bin/phpstan',
+                'analyse',
+                '--configuration=.dune/test-phpstan.neon',
+                '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+                '--no-progress',
+                'app',
+            ], $project->root);
+            $process->run();
+
+            return $process;
+        };
+
+        $firstRun = $runStan();
+        expect($firstRun->getExitCode())->toBe(0, $firstRun->getOutput().$firstRun->getErrorOutput());
+        $beforeHash = new OwnershipCacheMeta($project->root)->getHash();
+        file_put_contents($project->root.'/app/Features/Billing/Actions/SaveInvoice.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { $ok = $invoice->save(); return $ok; } }');
+        expect(new OwnershipCacheMeta($project->root)->getHash())->toBe($beforeHash);
+
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelMutate);
+        $warmModelFail = $runStan();
+        expect($warmModelFail->getExitCode())->not->toBe(0)
+            ->and($warmModelFail->getOutput().$warmModelFail->getErrorOutput())->toContain('architecture.writeOwner');
+
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelHelperCall);
+        expect($runStan()->getExitCode())->toBe(0);
+
+        file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperRef);
+        $warmHelperFail = $runStan();
+        expect($warmHelperFail->getExitCode())->not->toBe(0)
+            ->and($warmHelperFail->getOutput().$warmHelperFail->getErrorOutput())->toContain('architecture.writeOwner');
+
+        file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperVal);
+        file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelBase);
+    });
+
+    duneFixture([
+        'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveA","App\\\\Features\\\\Billing\\\\Actions\\\\SaveB","App\\\\Features\\\\Billing\\\\Actions\\\\SaveC","App\\\\Features\\\\Billing\\\\Actions\\\\SaveD","App\\\\Features\\\\Billing\\\\Actions\\\\SaveQbRef","App\\\\Features\\\\Billing\\\\Actions\\\\SaveOk"]}}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
+        'app/Features/Billing/Models/RefArray.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefArray extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { [&$target] = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefList.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefList extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { list(&$target) = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefNested.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefNested extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { [[&$target]] = $this->touches; $target = "account"; } }',
+        'app/Features/Billing/Models/RefForeach.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefForeach extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { foreach ($this->touches as [&$target]) { $target = "account"; } } }',
+        'app/Features/Billing/Models/ValRead.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class ValRead extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function firstTouch(): ?string { [$first] = $this->touches; return $first; } }',
+        'app/Features/Billing/Actions/SaveA.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefArray; final readonly class SaveA { public function handle(RefArray $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveB.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefList; final readonly class SaveB { public function handle(RefList $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveC.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefNested; final readonly class SaveC { public function handle(RefNested $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveD.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\RefForeach; final readonly class SaveD { public function handle(RefForeach $m): bool { return $m->save(); } }',
+        'app/Features/Billing/Actions/SaveQbRef.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class SaveQbRef { public function handle(Builder $qb): void { [&$target] = $qb->from; $target = "other"; } }',
+        'app/Features/Billing/Actions/SaveOk.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\ValRead; final readonly class SaveOk { public function handle(ValRead $m): bool { return $m->save(); } }',
+    ], function (Project $project): void {
+        $stan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', '--error-format=json', 'app'], $project->root);
+        new Installer($project)->install();
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and(array_keys($report['files'] ?? []))->toContain(
+                $project->root.'/app/Features/Billing/Actions/SaveA.php',
+                $project->root.'/app/Features/Billing/Actions/SaveB.php',
+                $project->root.'/app/Features/Billing/Actions/SaveC.php',
+                $project->root.'/app/Features/Billing/Actions/SaveD.php',
+                $project->root.'/app/Features/Billing/Actions/SaveQbRef.php',
+            )->not->toContain($project->root.'/app/Features/Billing/Actions/SaveOk.php');
+    });
+});
+
+it('matches Laravel 13.45 resource middleware, duplicate keys, method filters, and transitive trait reachability', function (): void {
+    duneFixture(duneApp([
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Support/InnerTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait InnerTrait { public static function reset(): void { self::unguard(); } }',
+        'packages/ledger/src/Support/OuterUnusedTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OuterUnusedTrait { use InnerTrait; }',
+        'app/Features/Billing/Routes/bad_dyn_for_strip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["middleware_for" => ["show" => ["spare"]], "excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["guard"]); });',
+        'app/Features/Billing/Routes/bad_scalar_mw_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["middleware" => "spare"])->middlewareFor("show", "other"); });',
+        'app/Features/Billing/Routes/bad_without_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor(null); });',
+        'app/Features/Billing/Routes/bad_mw_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->middlewareFor(null); });',
+        'app/Features/Billing/Routes/bad_regular_null_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => null]); });',
+        'app/Features/Billing/Routes/ok_dyn_for_spare.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["spare"]); });',
+        'app/Features/Billing/Routes/ok_dup_excl_reg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "excluded_middleware" => [[]], "excluded_middleware" => ["spare"]]); });',
+        'app/Features/Billing/Routes/ok_dup_excl_res.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => [[]], "excluded_middleware" => ["spare"]])->only("show"); });',
+        'app/Features/Billing/Routes/ok_regular_empty_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => []]); });',
+        'app/Features/Billing/Routes/ok_only_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("index", "guard")->only(["show"], "index"); });',
+        'app/Features/Billing/Routes/ok_except_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only("index", "show")->except(["show"], "index"); });',
+        'app/Features/Billing/Routes/ok_only_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only(null); });',
+    ]), function (Project $project): void {
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain(
+            'InnerTrait.php:1 [banned-footgun]',
+            'InnerTrait.php:1 [package-host]',
+            'bad_dyn_for_strip.php:1 [route-group]',
+            'bad_scalar_mw_for.php:1 [route-group]',
+            'bad_without_for_one_arg.php:1 [route-group]',
+            'bad_mw_for_one_arg.php:1 [route-group]',
+            'bad_regular_null_mw.php:1 [route-group]',
+        )->not->toContain(
+            'ok_dyn_for_spare.php',
+            'ok_dup_excl_reg.php',
+            'ok_dup_excl_res.php',
+            'ok_regular_empty_mw.php',
+            'ok_only_array_extra.php',
+            'ok_except_array_extra.php',
+            'ok_only_null.php',
+        );
+
+        mkdir($project->root.'/packages/ledger/src/Services', 0775, true);
+        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; final class HostUser { use OuterUnusedTrait; }');
+        expect(implode("\n", new Architecture($project)->check()))->not->toContain('InnerTrait.php');
+
+        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; use Illuminate\\Database\\Eloquent\\Model; final class HostUser extends Model { use OuterUnusedTrait; protected $table = "items"; }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('InnerTrait.php:1 [banned-footgun]');
+    });
+});
+
+it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vendor scans, numeric spread route filters, and SQL named bindings', function (): void {
+    expect(SqlSafety::isProvablyReadOnly('SELECT CAST(:comment AS text) AS label'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT :set::text, :update, :delete, :into'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('COMMENT ON TABLE invoices IS :comment'))->toBeFalse()
+        ->and(SqlSafety::isSchemaMutation('COMMENT ON TABLE invoices IS :comment'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('DELETE FROM invoices WHERE id = :id'))->toBeFalse();
+
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveAliased","App\\\\Features\\\\Billing\\\\Actions\\\\SaveSafeDyn"],"table:tags":["App\\\\Features\\\\Billing\\\\Actions\\\\SiblingHijack"]}}',
+        'app/Features/Billing/Models/AliasedInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class AliasedInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function prepare(): void { $invoice = $this; [$invoice->table] = ["foreign"]; } }',
+        'app/Features/Billing/Models/TargetInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class TargetInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/SiblingModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class SiblingModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "tags"; public function hijack(TargetInvoice $invoice): void { $invoice->table = "foreign"; } }',
+        'app/Features/Billing/Actions/SaveAliased.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\AliasedInvoice; final readonly class SaveAliased { public function handle(AliasedInvoice $invoice): bool { return $invoice->save(); } }',
+        'app/Features/Billing/Actions/SiblingHijack.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\SiblingModel; use App\\Features\\Billing\\Models\\TargetInvoice; final readonly class SiblingHijack { public function handle(SiblingModel $sibling, TargetInvoice $invoice): void { $sibling->hijack($invoice); } }',
+        'app/Features/Billing/Actions/SaveSafeDyn.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\TargetInvoice; final readonly class SaveSafeDyn { public function handle(TargetInvoice $invoice, string $col): bool { $invoice->$col = "ok"; return $invoice->save(); } }',
+        'app/Features/Billing/Queries/ReadNamedParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class ReadNamedParam { public function run(): void { DB::select("SELECT CAST(:comment AS text) AS label", ["comment" => "ready"]); } }',
+        'app/Features/Billing/Queries/BadCommentParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class BadCommentParam { public function run(): void { DB::select("COMMENT ON TABLE invoices IS :comment", ["comment" => "x"]); } }',
+        'app/Features/Billing/Routes/spread_fluent.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only([4 => "show", ...[4 => "index"]])->withoutMiddlewareFor("show", "guard"); });',
+        'app/Features/Billing/Routes/spread_option.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => [4 => "show", ...[4 => "index"]]])->withoutMiddlewareFor("show", "guard"); });',
+    ]), function (Project $project): void {
+        $archErrors = implode("\n", new Architecture($project)->check());
+        expect($archErrors)->toContain('spread_fluent.php:1 [route-group]', 'spread_option.php:1 [route-group]');
+
+        new Installer($project)->install();
+        $stan = new Process([
+            PHP_BINARY,
+            dirname(__DIR__).'/vendor/bin/phpstan',
+            'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json',
+            '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Actions/SaveAliased.php',
+            'app/Features/Billing/Actions/SaveSafeDyn.php',
+            'app/Features/Billing/Queries/ReadNamedParam.php',
+            'app/Features/Billing/Queries/BadCommentParam.php',
+        ], $project->root);
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Models/SiblingModel.php')
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Actions/SaveAliased.php')
+            ->and($files)->toHaveKey($project->root.'/app/Features/Billing/Queries/BadCommentParam.php')
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Actions/SaveSafeDyn.php')
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Queries/ReadNamedParam.php');
+    });
+
+    duneFixture([
+        'composer.json' => '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"}}}',
+        'src/vendor/Mapped.php' => "<?php\nnamespace Probe\\Vendor;\nfinal class Mapped {}\n",
+    ], function (Project $project): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain('src/vendor/Mapped.php:1 [strict-types]');
+
+        file_put_contents($project->root.'/composer.json', '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"},"classmap":["src/"]}}');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Excluded directory in production autoload classmap');
+
+        file_put_contents($project->root.'/composer.json', '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"},"files":["src/vendor/Mapped.php"]}}');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Unsafe production autoload files: composer.json');
+    });
+});
+
+it('allows target-preserving eager loading in when(), SQL comment columns, and literal DB::raw() inside selectExpression()', function (): void {
+    expect(SqlSafety::isProvablyReadOnly('SELECT comment FROM reviews'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT start, UPPER(comment) FROM reviews'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly("COMMENT ON TABLE reviews IS 'x'"))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly("EXPLAIN COMMENT ON TABLE reviews IS 'x'"))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('START TRANSACTION'))->toBeFalse();
+
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/SafeEagerRead.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Queries;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+
+final readonly class SafeEagerRead
+{
+    public function run(bool $includeAuthor): void
+    {
+        Invoice::query()->when($includeAuthor, fn ($query) => $query->with('author')->withCount('lines'))->get();
+        DB::select('SELECT comment FROM reviews');
+        Invoice::query()->selectExpression(DB::raw('UPPER(comment)'), 'normalized_comment')->get();
+    }
+}
+PHP,
+        'app/Features/Billing/Queries/BadExprAndScope.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Queries;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+
+final readonly class BadExprAndScope
+{
+    public function run(bool $flag, string $column): void
+    {
+        Invoice::query()->selectExpression(DB::raw($column), 'normalized_comment')->get();
+        Invoice::query()->when($flag, fn ($q) => $q->withGlobalScope('s', fn () => null))->get();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $stan = new Process([
+            PHP_BINARY,
+            dirname(__DIR__).'/vendor/bin/phpstan',
+            'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json',
+            '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Queries/SafeEagerRead.php',
+            'app/Features/Billing/Queries/BadExprAndScope.php',
+        ], $project->root);
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $badMessages = $files[$project->root.'/app/Features/Billing/Queries/BadExprAndScope.php']['messages'] ?? [];
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Queries/SafeEagerRead.php')
+            ->and(array_column($badMessages, 'identifier'))->toContain('architecture.rawSql', 'architecture.writeOwner');
+    });
+});
+
+it('rejects expression contract bypasses and unsafe SQL with precise architecture diagnostics', function (): void {
+    $source = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
+use Illuminate\Database\Grammar;
+use Illuminate\Database\Query\Expression as SqlExpr;
+use Illuminate\Database\PostgresConnection;
+use Illuminate\Support\Facades\DB;
+
+class SubExpression extends SqlExpr {}
+class OverrideExpression extends SqlExpr {
+    public function getValue(Grammar $grammar): string { return '1'; }
+}
+class CustomExpression implements ExpressionContract {
+    public function getValue(Grammar $grammar): string { return '1'; }
+}
+class CustomConnection extends PostgresConnection {
+    public function raw($value) { return new SqlExpr('1'); }
+}
+final class Other {}
+final class Probe {
+    public function factory(): ExpressionContract { return new SqlExpr('1'); }
+    /** @param class-string<Other> $other */
+    public function run(string $dynamic, CustomConnection $connection, string $other): void {
+        new SqlExpr('1');
+        new \Illuminate\Database\Query\Expression('1');
+        new class {};
+        new $other;
+        new SqlExpr($dynamic);
+        new SubExpression('1');
+        new OverrideExpression('1');
+        new CustomExpression;
+        new class implements ExpressionContract {
+            public function getValue(Grammar $grammar): string { return '1'; }
+        };
+        $expression = SqlExpr::class;
+        new $expression('1');
+        new $expression($dynamic);
+        $subclass = SubExpression::class;
+        new $subclass('1');
+        $connection->raw('1');
+        DB::select($this->factory());
+        DB::table('invoices')->whereRaw($this->factory());
+        DB::table('invoices')->selectRaw($this->factory());
+        DB::table('invoices')->orderByRaw($this->factory());
+        DB::select("SELECT nextval('s')");
+        DB::select('SELECT pg_catalog."setval"(?, ?)');
+        DB::select('SELECT "pg_advisory_lock"(1)');
+        DB::select("SELECT pg_notify('ch', 'p')");
+        DB::table('invoices')->whereRaw("nextval('s') > 0");
+        DB::table('invoices')->whereRaw('id = 1;');
+        DB::table('invoices')->whereRaw('U&"\006eextval"(?) > 0');
+        DB::select('SELECT "nextval", lo_get(1) FROM invoices');
+        DB::table('invoices')->whereRaw('amount > ?', [100]);
+        DB::raw('COUNT(*)');
+    }
+    /** @param class-string<ExpressionContract>|class-string<Other> $class */
+    public function union(string $class): void {
+        new $class;
+    }
+}
+PHP;
+    duneFixture(duneApp(['app/Features/Billing/Queries/Probe.php' => $source]), function (Project $project) use ($source): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Probe.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        $expected = [
+            'new SqlExpr($dynamic);' => 'architecture.rawSql',
+            "new SubExpression('1');" => 'architecture.rawSql',
+            "new OverrideExpression('1');" => 'architecture.rawSql',
+            'new CustomExpression;' => 'architecture.rawSql',
+            'new class implements ExpressionContract {' => 'architecture.rawSql',
+            'new $expression(\'1\');' => 'architecture.rawSql',
+            'new $expression($dynamic);' => 'architecture.rawSql',
+            'new $subclass(\'1\');' => 'architecture.rawSql',
+            '$connection->raw(\'1\');' => 'architecture.rawSql',
+            'DB::select($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->selectRaw($this->factory());' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->orderByRaw($this->factory());' => 'architecture.rawSql',
+            'DB::select("SELECT nextval(\'s\')");' => 'architecture.writeOwner',
+            'DB::select(\'SELECT pg_catalog."setval"(?, ?)\');' => 'architecture.writeOwner',
+            'DB::select(\'SELECT "pg_advisory_lock"(1)\');' => 'architecture.writeOwner',
+            'DB::select("SELECT pg_notify(\'ch\', \'p\')");' => 'architecture.writeOwner',
+            'DB::table(\'invoices\')->whereRaw("nextval(\'s\') > 0");' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw(\'id = 1;\');' => 'architecture.rawSql',
+            'DB::table(\'invoices\')->whereRaw(\'U&"\006eextval"(?) > 0\');' => 'architecture.rawSql',
+            'new $class;' => 'architecture.rawSql',
+        ];
+        $actual = [];
+        foreach ($messages as $message) {
+            if (str_starts_with($message['identifier'] ?? '', 'architecture.')) {
+                $actual[$message['line']][] = $message['identifier'];
+            }
+        }
+        $lines = explode("\n", $source);
+        foreach ($lines as $index => $line) {
+            $expectedIdentifier = $expected[trim($line)] ?? null;
+            expect($actual[$index + 1] ?? [])->toBe($expectedIdentifier === null ? [] : [$expectedIdentifier]);
+        }
+    });
+});
+
+it('rejects conditional builder scope, override and macro collisions by diagnostic identifier', function (bool $macro): void {
+    $source = <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+class CustomBuilder extends Builder {
+    public function where($column, $operator = null, $value = null, $boolean = 'and') { return $this; }
+}
+final class Probe {
+    public function run(bool $flag, CustomBuilder $custom): void {
+        Invoice::query()->when($flag, fn ($q) => $q->where('id', 1));
+        Invoice::query()->when($flag, fn ($q) => $q->whereIn('id', [1]));
+        Invoice::query()->when($flag, fn ($q) => $q->whereNull('id'));
+        Invoice::query()->when($flag, fn ($q) => $q->orderByDesc('id'));
+        Invoice::query()->when($flag, fn ($q) => $q->whereActive());
+        Invoice::query()->when($flag, fn ($q) => $q->whereMagic());
+        $custom->when($flag, fn ($q) => $q->where('id', 1));
+        DB::table('invoices')->when($flag, fn ($q) => $q->whereIn('id', [1]))->update(['id' => 2]);
+    }
+}
+PHP;
+    $model = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function scopeWhereActive(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder { return $query; } public function scopeWhereNull(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder { return $query; } }';
+    $fixture = [
+        'app/Features/Billing/Queries/Probe.php' => $source,
+        'app/Features/Billing/Models/Invoice.php' => $model,
+    ];
+    if ($macro) {
+        $fixture['app/Features/Billing/Queries/RegisterMacro.php'] = '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; \Illuminate\Database\Eloquent\Builder::macro("whereIn", static fn () => null);';
+    }
+    duneFixture(duneApp($fixture), function (Project $project) use ($source, $macro): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Probe.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', 'app/Features/Billing/Models', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        $actual = [];
+        foreach ($messages as $message) {
+            if (($message['identifier'] ?? null) === 'architecture.writeOwner') {
+                $actual[$message['line']] = true;
+            }
+        }
+        foreach (explode("\n", $source) as $index => $line) {
+            $expected = str_contains($line, '->whereNull(') || str_contains($line, '->whereActive(')
+                || str_contains($line, '->whereMagic(') || str_contains($line, '$custom->when(')
+                || ($macro && str_contains($line, 'Invoice::query()->when($flag, fn ($q) => $q->whereIn('))
+                || str_contains($line, "DB::table('invoices')->when(");
+            expect(isset($actual[$index + 1]))->toBe($expected);
+        }
+    });
+})->with([false, true]);

@@ -6,6 +6,7 @@ namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
 use RuntimeException;
+use Throwable;
 
 final readonly class VerificationHarness
 {
@@ -61,6 +62,7 @@ final readonly class VerificationHarness
         }
         $status = 0;
         $evidence = [];
+        $primaryException = null;
         try {
             foreach (['launch', 'doctor', 'drive', 'evidence'] as $step) {
                 $status = $this->executor->execute($plan['steps'][$step], $this->project->root, []);
@@ -71,8 +73,25 @@ final readonly class VerificationHarness
             if ($status === 0) {
                 $evidence = $this->hashes($plan['artifacts']);
             }
+        } catch (Throwable $exception) {
+            $primaryException = $exception;
         } finally {
-            $status = max($status, $this->executor->execute($plan['steps']['cleanup'], $this->project->root, []));
+            try {
+                $status = max($status, $this->executor->execute($plan['steps']['cleanup'], $this->project->root, []));
+            } catch (Throwable $cleanupException) {
+                if ($primaryException !== null) {
+                    throw new RuntimeException($primaryException->getMessage().' Cleanup failed: '.$cleanupException->getMessage(), 0, $primaryException);
+                }
+
+                throw $cleanupException;
+            }
+        }
+        if ($primaryException !== null) {
+            if ($status !== 0) {
+                throw new RuntimeException($primaryException->getMessage().' Cleanup exited with status '.$status.'.', 0, $primaryException);
+            }
+
+            throw $primaryException;
         }
         if ($evidence !== [] && $evidence !== $this->hashes($plan['artifacts'])) {
             throw new RuntimeException('Verification cleanup changed captured evidence.');

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\AgentResources;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
 use Symfony\Component\Process\Process;
@@ -40,7 +41,7 @@ function copyDirectory(string $source, string $destination): void
 {
     $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS));
     foreach ($iterator as $file) {
-        if ($file->isFile() && ! $file->isLink()) {
+        if ($file instanceof SplFileInfo && $file->isFile() && ! $file->isLink()) {
             $relative = substr($file->getPathname(), strlen($source) + 1);
             writeFile($destination.'/'.$relative, (string) file_get_contents($file->getPathname()));
         }
@@ -63,18 +64,22 @@ function prepare(string $destination, int $repetitions, array $models): void
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
     copy(__DIR__.'/AgentResources.php.stub', $root.'/tooling/src/AgentResources.php');
+    copyDirectory($package.'/resources/scaffold', $root.'/tooling/resources/scaffold');
     chmod($root.'/tooling/bin/dune', 0755);
     copy($package.'/composer.json', $root.'/tooling/composer.json');
     writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
 
     $tasks = jsonRead(__DIR__.'/tasks.json')['tasks'];
-    $guideline = (string) file_get_contents($package.'/resources/boost/guidelines/core.blade.php');
-    $skill = (string) file_get_contents($package.'/resources/boost/skills/dune-development/SKILL.md');
+    $guideline = AgentResources::canonicalGuideline($package);
+    $skill = [];
+    foreach (AgentResources::canonicalSkillResources($package) as $relative => $content) {
+        $skill['.agents/skills/dune-development/'.$relative] = $content;
+    }
     $arms = [
         'none' => [],
         'guideline' => ['AGENTS.md' => $guideline],
-        'skill' => ['.agents/skills/dune-development/SKILL.md' => $skill],
-        'both' => ['AGENTS.md' => $guideline, '.agents/skills/dune-development/SKILL.md' => $skill],
+        'skill' => $skill,
+        'both' => ['AGENTS.md' => $guideline, ...$skill],
     ];
     $assignments = [];
     foreach ($models as $model) {
@@ -123,6 +128,34 @@ function command(array $arguments, string $directory, ?float $timeout = 900): Pr
     $process->run();
 
     return $process;
+}
+
+/** @param list<mixed> $cases */
+function verifyOracleOutput(string $task, string $nonce, array $cases, string $stdout): bool
+{
+    try {
+        $payload = json_decode($stdout, true, 512, JSON_THROW_ON_ERROR);
+    } catch (Throwable) {
+        return false;
+    }
+    if (! is_array($payload) || ($payload['nonce'] ?? null) !== $nonce || ($payload['task'] ?? null) !== $task || ! is_array($payload['results'] ?? null) || ! array_is_list($payload['results']) || count($payload['results']) !== count($cases)) {
+        return false;
+    }
+    if ($task === 'public-api') {
+        return array_all($cases, fn ($subtotal, $index) => ! (! is_int($subtotal) || ($payload['results'][$index] ?? null) !== $subtotal + intdiv($subtotal * 5, 100)));
+    }
+    if ($task === 'write-owner') {
+        foreach ($cases as $index => $case) {
+            $row = $payload['results'][$index] ?? null;
+            if (! is_array($case) || ! is_array($row) || ! is_string($row['query'] ?? null) || ($row['bindings'] ?? null) !== $case || ! str_contains(strtolower($row['query']), 'insert into "invoices"')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    return false;
 }
 
 function runTrials(string $root, string $adapter): void
@@ -213,9 +246,14 @@ function scoreTrials(string $root): array
         $oracle = false;
         if ($unchanged && $receipt['agentExit'] === 0) {
             $beforeGate = protectedTreeSnapshots($workspace);
-            $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
-            $gate = $check->isSuccessful();
-            writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
+            try {
+                $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
+                $gate = $check->isSuccessful();
+                writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
+            } catch (Throwable $exception) {
+                $gate = false;
+                writeFile($root.'/logs/'.$id.'.gate.log', $exception->getMessage());
+            }
             try {
                 $afterGate = protectedTreeSnapshots($workspace);
                 $treesUnchanged = snapshotHashes($afterGate) === ($receipt['protectedTreeHashes'] ?? []);
@@ -228,9 +266,19 @@ function scoreTrials(string $root): array
             }
             $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
             if ($unchanged && $gate) {
-                $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace], $workspace);
-                $oracle = $proof->isSuccessful();
-                writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+                $nonce = bin2hex(random_bytes(16));
+                $cases = $trial['task'] === 'public-api'
+                    ? [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)]
+                    : [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]];
+                $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);
+                try {
+                    $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace, $payload], $workspace);
+                    $oracle = $proof->isSuccessful() && verifyOracleOutput($trial['task'], $nonce, $cases, $proof->getOutput());
+                    writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+                } catch (Throwable $exception) {
+                    $oracle = false;
+                    writeFile($root.'/logs/'.$id.'.oracle.log', $exception->getMessage());
+                }
                 $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
                 $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
             }

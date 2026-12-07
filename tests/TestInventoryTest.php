@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
+use AIArmada\Dune\Drivers\ProcessRunner;
 use AIArmada\Dune\Project;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\TestInventory;
@@ -174,3 +175,278 @@ it('writes a shard receipt even when Pest leaves empty or missing execution evid
             ->and($receipt['junit'])->toBeNull();
     });
 })->with([[1, 'empty'], [1, 'missing'], [1, 'symlink'], [0, 'empty'], [0, 'missing'], [0, 'symlink']]);
+
+it('exempts declaration-only abstract test base classes without exempting concrete or Pest-call test files', function (): void {
+    duneFixture(duneApp([
+        'tests/BaseContractTest.php' => '<?php declare(strict_types=1); namespace Tests; use PHPUnit\Framework\TestCase; abstract class BaseContractTest extends TestCase {}',
+        'tests/ConcreteTest.php' => '<?php declare(strict_types=1); namespace Tests; final class ConcreteTest extends BaseContractTest {}',
+        'tests/PestCallsTest.php' => '<?php declare(strict_types=1); namespace Tests; abstract class Helper {} it("runs", function (): void {});',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $wrap = static fn (string $content): string => '<testSuite><tests>'.$content.'</tests></testSuite>';
+        $root = '<testClass name="P\Tests\ConcreteTest" file="tests/ConcreteTest.php"><testMethod id="one"/></testClass>';
+        expect($inventory->missing($wrap(''), []))->toBe(['tests/ConcreteTest.php', 'tests/PestCallsTest.php'])
+            ->and($inventory->missing($wrap($root.'<testClass name="P\Tests\PestCallsTest" file="tests/PestCallsTest.php"><testMethod id="two"/></testClass>'), []))->toBe([]);
+    });
+});
+
+it('rejects empty test discovery suites cleanly before shard execution', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/pest' => '',
+    ]), function (Project $project): void {
+        $executor = new readonly class implements ProcessExecutor
+        {
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                $args = array_values($command);
+                $xmlIndex = array_search('--list-tests-xml', $args, true);
+                if (is_int($xmlIndex) && isset($args[$xmlIndex + 1])) {
+                    file_put_contents($args[$xmlIndex + 1], '<testSuite/>');
+                }
+                if (isset($environment['DUNE_TEST_DISCOVERY_MAP'])) {
+                    file_put_contents($environment['DUNE_TEST_DISCOVERY_MAP'], json_encode([
+                        'schema' => 1,
+                        'root' => $directory,
+                        'files' => [],
+                        'identities' => [],
+                    ], JSON_THROW_ON_ERROR));
+                }
+
+                return '';
+            }
+        };
+        $inventory = new TestInventory($project);
+        expect($inventory->discoveryErrors('<testSuite/>', []))->toContain('[test-discovery] Discovery selected no test identities.')
+            ->and(new Runner($project->root, $executor)->run(['tests:discover', $project->root.'/discovery']))->toBe(1);
+    });
+});
+
+it('reconciles relative discovery metadata and PHPT tests across separate checkout paths', function (): void {
+    duneFixture(duneApp([
+        'tests/Feature/SampleTest.php' => '<?php declare(strict_types=1);',
+        'tests/SamplePhptTest.phpt' => "--TEST--\nsample\n--FILE--\n<?php echo 'ok';\n--EXPECT--\nok",
+    ]), function (Project $reconcileProject): void {
+        duneFixture(duneApp([
+            'tests/Feature/SampleTest.php' => '<?php declare(strict_types=1);',
+            'tests/SamplePhptTest.phpt' => "--TEST--\nsample\n--FILE--\n<?php echo 'ok';\n--EXPECT--\nok",
+        ]), function (Project $discoveryProject) use ($reconcileProject): void {
+            $inventory = new TestInventory($reconcileProject);
+            $discovery = '<testSuite><tests>'
+                .'<testClass name="P\Tests\Feature\SampleTest" file="'.$discoveryProject->root.'/tests/Feature/SampleTest.php">'
+                .'<testMethod id="P\Tests\Feature\SampleTest::it passes" name="it passes"/>'
+                .'</testClass>'
+                .'<phpt file="'.$discoveryProject->root.'/tests/SamplePhptTest.phpt"/>'
+                .'</tests></testSuite>';
+            $files = ['P\Tests\Feature\SampleTest' => $discoveryProject->root.'/tests/Feature/SampleTest.php'];
+            $identities = ['P\Tests\Feature\SampleTest::it passes' => 'Tests\Feature\SampleTest::it passes'];
+            $shardOneRoot = $reconcileProject->root.'-shard-1';
+            $shardTwoRoot = $reconcileProject->root.'-shard-2';
+            $junitOne = '<testsuites><testsuite><testcase class="Tests\Feature\SampleTest" name="it passes" file="'.$shardOneRoot.'/tests/Feature/SampleTest.php"/></testsuite></testsuites>';
+            $junitTwo = '<testsuites><testsuite><testcase class="" name="'.$shardTwoRoot.'/tests/SamplePhptTest.phpt" file="'.$shardTwoRoot.'/tests/SamplePhptTest.phpt"/></testsuite></testsuites>';
+            expect($inventory->missing($discovery, $files, $discoveryProject->root))->toBe([])
+                ->and($inventory->distributedExecutionErrors($discovery, [$junitOne, $junitTwo], $identities, $discoveryProject->root, [$shardOneRoot, $shardTwoRoot]))->toBe([]);
+        });
+    });
+});
+
+it('reconciles distributed Pest shards across separate checkouts sharing a symlinked vendor directory', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $sharedPestRoot = dirname(__DIR__);
+        $files = [
+            'phpunit.xml' => '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
+            'tests/AlphaTest.php' => "<?php declare(strict_types=1);\nit('alpha', fn () => expect(true)->toBeTrue());\n",
+            'tests/BetaTest.php' => "<?php declare(strict_types=1);\nit('beta', fn () => expect(true)->toBeTrue());\n",
+            'tests/GammaTest.php' => "<?php declare(strict_types=1);\nit('gamma', fn () => expect(true)->toBeTrue());\n",
+            'tests/DeltaTest.php' => "<?php declare(strict_types=1);\nit('delta', fn () => expect(true)->toBeTrue());\n",
+            'tests/NativeTest.php' => "<?php declare(strict_types=1);\nnamespace Tests;\nuse PHPUnit\\Framework\\TestCase;\nfinal class NativeTest extends TestCase { public function testNative(): void { self::assertTrue(true); } }\n",
+        ];
+
+        $writeCheckout = static function (string $dir) use ($files, $vendorTarget): void {
+            mkdir($dir.'/app', 0775, true);
+            mkdir($dir.'/tests', 0775, true);
+            foreach ($files as $relative => $content) {
+                file_put_contents($dir.'/'.$relative, $content);
+            }
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+            symlink($vendorTarget, $dir.'/vendor');
+        };
+
+        $checkoutA = $base->root.'/checkout-a';
+        $checkoutB = $base->root.'/checkout-b';
+        $checkoutC = $base->root.'/checkout-c';
+        $writeCheckout($checkoutA);
+        $writeCheckout($checkoutB);
+        $writeCheckout($checkoutC);
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+        $shard2Dir = $base->root.'/shard-2';
+
+        expect(new Runner($checkoutA, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($checkoutB, $executor)->run(['tests:shard', $discoveryDir, '1/2', $shard1Dir]))->toBe(0)
+            ->and(new Runner($checkoutC, $executor)->run(['tests:shard', $discoveryDir, '2/2', $shard2Dir]))->toBe(0);
+
+        $metadata = json_decode((string) file_get_contents($discoveryDir.'/metadata.json'), true, 512, JSON_THROW_ON_ERROR);
+        expect($metadata['pestRoot'])->toBe($sharedPestRoot)
+            ->and(new Runner($checkoutA, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir, $shard2Dir]))->toBe(0);
+    });
+});
+
+it('does not strip Pest root prefixes from native PHPUnit test classes during reconciliation', function (): void {
+    duneFixture(duneApp([
+        'tests/NativeTest.php' => '<?php declare(strict_types=1);',
+        'tests/DatasetTest.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discoveryRoot = '/workspace/checkout-a';
+        $shardRoot = '/workspace/Cases';
+        $sharedPestRoot = '/workspace';
+
+        $discovery = '<testSuite><tests>'
+            .'<testClass name="Cases\NativeTest" file="'.$discoveryRoot.'/tests/NativeTest.php">'
+            .'<testMethod id="Cases\NativeTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'<testClass name="P\Tests\DatasetTest" file="'.$discoveryRoot.'/tests/DatasetTest.php">'
+            .'<testMethod id="P\Tests\DatasetTest::it works" name="it works"/>'
+            .'</testClass>'
+            .'</tests></testSuite>';
+        $identities = [
+            'Cases\NativeTest::testNative' => 'Cases\NativeTest::testNative',
+            'P\Tests\DatasetTest::it works' => 'Tests\DatasetTest::it works',
+        ];
+        $junit = '<testsuites><testsuite>'
+            .'<testcase class="Cases\NativeTest" name="testNative" file="'.$shardRoot.'/tests/NativeTest.php"/>'
+            .'<testcase class="Cases\Tests\DatasetTest" name="it works" file="'.$shardRoot.'/tests/DatasetTest.php"/>'
+            .'</testsuite></testsuites>';
+
+        expect($inventory->distributedExecutionErrors(
+            $discovery,
+            [$junit],
+            $identities,
+            $discoveryRoot,
+            [$shardRoot],
+            $sharedPestRoot,
+            [$sharedPestRoot],
+        ))->toBe([]);
+    });
+});
+
+it('reconciles native PHPUnit classes inside P namespaces and nested discovery checkouts', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $outer = $base->root.'/outer';
+        $inner = $outer.'/inner';
+
+        $resolvedOuter = str_replace('\\', '/', realpath($base->root) ?: $base->root).'/outer';
+        $sanitizedInnerPath = (string) preg_replace('/[^\p{L}\p{N}\\\\]/u', '', str_replace('/', '\\', ucfirst(ltrim($resolvedOuter.'/inner', '/'))));
+        $nativeNamespace = 'P\\'.$sanitizedInnerPath.'\\Tests';
+
+        $writeSuite = static function (string $dir) use ($vendorTarget, $nativeNamespace): void {
+            foreach (['app', 'tests'] as $sub) {
+                if (! is_dir($dir.'/'.$sub)) {
+                    mkdir($dir.'/'.$sub, 0775, true);
+                }
+            }
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+            file_put_contents($dir.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+            file_put_contents($dir.'/tests/PestOneTest.php', "<?php declare(strict_types=1);\nit('one', fn () => expect(true)->toBeTrue());\n");
+            file_put_contents($dir.'/tests/PestTwoTest.php', "<?php declare(strict_types=1);\nit('two', fn (int \$v) => expect(\$v)->toBeInt())->with([1, 2]);\n");
+            file_put_contents($dir.'/tests/NativeTest.php', "<?php declare(strict_types=1);\nnamespace {$nativeNamespace};\nuse PHPUnit\\Framework\\Attributes\\DataProvider;\nuse PHPUnit\\Framework\\TestCase;\nfinal class NativeTest extends TestCase {\n    public static function cases(): array { return [[1], [2]]; }\n    #[DataProvider('cases')]\n    public function testNative(int \$v): void { self::assertGreaterThan(0, \$v); }\n}\n");
+            if (! file_exists($dir.'/vendor') && ! is_link($dir.'/vendor')) {
+                symlink($vendorTarget, $dir.'/vendor');
+            }
+        };
+
+        $sibling = $base->root.'/sibling';
+        $writeSuite($inner);
+        $writeSuite($sibling);
+        foreach (['app', 'tests'] as $sub) {
+            if (! is_dir($outer.'/'.$sub)) {
+                mkdir($outer.'/'.$sub, 0775, true);
+            }
+        }
+        file_put_contents($outer.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+        file_put_contents($outer.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>inner/tests</directory></testsuite></testsuites></phpunit>');
+        symlink($vendorTarget, $outer.'/vendor');
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+        $shard2Dir = $base->root.'/shard-2';
+
+        expect(new Runner($inner, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($sibling, $executor)->run(['tests:shard', $discoveryDir, '1/2', $shard1Dir]))->toBe(0)
+            ->and(new Runner($sibling, $executor)->run(['tests:shard', $discoveryDir, '2/2', $shard2Dir]))->toBe(0)
+            ->and(new Runner($inner, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir, $shard2Dir]))->toBe(0);
+
+        $nestedDiscovery = $base->root.'/nested-discovery';
+        $nestedShard = $base->root.'/nested-shard';
+        $writeSuite($outer);
+        file_put_contents($outer.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+
+        expect(new Runner($inner, $executor)->run(['tests:discover', $nestedDiscovery]))->toBe(0)
+            ->and(new Runner($outer, $executor)->run(['tests:shard', $nestedDiscovery, '1/1', $nestedShard]))->toBe(0)
+            ->and(new Runner($inner, $executor)->run(['tests:reconcile', $nestedDiscovery, $nestedShard]))->toBe(0);
+    });
+});
+
+it('reconciles a generated Pest test class even when a native PHPUnit class shares its trimmed name', function (): void {
+    duneFixture(duneApp(), function (Project $base): void {
+        $vendorTarget = dirname(__DIR__).'/vendor';
+        $child = $base->root.'/child';
+        mkdir($child.'/app', 0775, true);
+        mkdir($child.'/tests/Native', 0775, true);
+        file_put_contents($child.'/composer.json', '{"name":"example/child","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
+        file_put_contents($child.'/phpunit.xml', '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>');
+        file_put_contents($child.'/tests/FooTest.php', "<?php declare(strict_types=1);\nit('works', fn () => expect(true)->toBeTrue());\n");
+        file_put_contents($child.'/tests/Native/FooTest.php', "<?php declare(strict_types=1);\nnamespace Child\\tests;\nuse PHPUnit\\Framework\\TestCase;\nfinal class FooTest extends TestCase { public function testNative(): void { self::assertTrue(true); } }\n");
+        symlink($vendorTarget, $child.'/vendor');
+
+        $executor = new ProcessRunner;
+        $discoveryDir = $base->root.'/discovery';
+        $shard1Dir = $base->root.'/shard-1';
+
+        expect(new Runner($child, $executor)->run(['tests']))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:discover', $discoveryDir]))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:shard', $discoveryDir, '1/1', $shard1Dir]))->toBe(0)
+            ->and(new Runner($child, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir]))->toBe(0);
+
+        $inventory = new TestInventory(new Project($child));
+        $discovery = '<testSuite><tests>'
+            .'<testClass name="P\Child\tests\FooTest" file="'.$child.'/tests/FooTest.php">'
+            .'<testMethod id="P\Child\tests\FooTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'<testClass name="Child\tests\FooTest" file="'.$child.'/tests/Native/FooTest.php">'
+            .'<testMethod id="Child\tests\FooTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'</tests></testSuite>';
+        $identities = [
+            'P\Child\tests\FooTest::testNative' => 'Child\tests\FooTest::testNative',
+            'Child\tests\FooTest::testNative' => 'Child\tests\FooTest::testNative',
+        ];
+        $pestFiles = ['P\Child\tests\FooTest' => $child.'/tests/FooTest.php'];
+        $sharedPestRoot = $base->root;
+        $junit = '<testsuites><testsuite>'
+            .'<testcase class="Child\tests\FooTest" name="testNative" file="'.$child.'/tests/FooTest.php::testNative"/>'
+            .'<testcase class="Child\tests\FooTest" name="testNative" file="Foo (Child\tests\Foo)::testNative"/>'
+            .'</testsuite></testsuites>';
+
+        expect($inventory->distributedExecutionErrors(
+            $discovery,
+            [$junit],
+            $identities,
+            $child,
+            [$child],
+            $sharedPestRoot,
+            [$sharedPestRoot],
+            $pestFiles,
+        ))->toBe([]);
+    });
+});

@@ -9,6 +9,10 @@ use Symfony\Component\Process\Process;
 
 final readonly class ProcessRunner implements ProcessExecutor
 {
+    /**
+     * @param  list<string>  $command
+     * @param  array<string, string|false>  $environment
+     */
     public function execute(array $command, string $directory, array $environment): int
     {
         $process = new Process($command, $directory, $environment, null, null);
@@ -18,6 +22,10 @@ final readonly class ProcessRunner implements ProcessExecutor
         });
     }
 
+    /**
+     * @param  list<string>  $command
+     * @param  array<string, string|false>  $environment
+     */
     public function capture(array $command, string $directory, array $environment): string
     {
         $process = new Process($command, $directory, $environment, null, null);

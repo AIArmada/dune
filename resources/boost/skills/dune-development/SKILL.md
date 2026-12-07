@@ -1,16 +1,25 @@
 ---
 name: dune-development
-description: Work on Laravel Dune feature architecture, package boundaries, ownership or verification.
+description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership and testing.
 ---
 
-Run `vendor/bin/dune inventory`, `vendor/bin/dune rules`, and `vendor/bin/dune architecture` to inspect the project. Keep manifests authoritative for resources and permitted writers. Use feature-owned concrete actions, immutable contracts at actual boundaries, and host/driver adapters for external SDKs. Decide business invariants, authorization, transaction and retry semantics from the use case; prove them with Pest. Never silence diagnostics.
+## 1. Post-require bootstrap (`vendor/bin/dune`)
 
-## Adopt or convert
+After adding `aiarmada/dune` to `require-dev`:
+1. Classify (`extra.dune.application` host; `extra.dune.ci="external"` after deleting `.github/workflows/dune.yml`):
+   - **App** (`artisan`): `scaffold:app --apply`; register `App\Platform\PlatformServiceProvider` once in `bootstrap/providers.php`.
+   - **Focused pkg**: `scaffold:focused <src> <Name> --apply`.
+   - **Modular pkg**: `scaffold:package <src> --apply`; wire `FeatureCatalog::load($root, '<RootNs>', '<src>')`, `ExtensionRegistry`, `FeatureModule` register/boot (no host globals).
+2. Tests in `autoload-dev`. Preview `scaffold:*`; upgrade via `scaffold:sync <src> [--apply]`.
+3. Run `install --dry-run && install`, `rules`, `inventory`, `doctor`.
 
-Preview `dune scaffold:app`, `dune scaffold:package <source-root>`, or `dune scaffold:feature <source-root> <Name>` before applying. Register the generated app provider once; packages register and boot their modules without changing host globals. For conversion, record routes and observable behavior, inventory ownership, move one capability at a time, update callers and delete superseded code. Compare routes and prove authorization, rollback, idempotency and cache parity. No compatibility aliases.
+## 2. Hard invariants
 
-## Verify and correct
+- **Layers**: `Api/` (`final readonly`/interface/enum), `Actions/` (`final readonly`, owns transactions), `Persistence/` (writes), `Models/` (`final`, literal `$table`; no `$touches`/`setTable`/`$this->table=`), `Host/`/`Drivers/` (HTTP/OS/SDK/`Filesystem`/`Process`).
+- **Ownership (`feature.json`)**: unique `table:<n>`/`store:<n>` writers (`Actions`/`Persistence`). Unresolved targets, mutating reads, `flush`/`clear`/`flushLocks`, non-migration DDL, pivot creates, unsafe `when`/`unless`/`tap`/`pipe` fail closed.
+- **Routes**: `Features/<Name>/Routes/` closure groups (`middleware`, `prefix`, `name`/`as`; array groups need `as`; `withoutMiddleware` keeps valid middleware). `Routes/console.php` uses non-static `Artisan::command`.
+- **Hygiene**: zero `AIArmada\Dune\*` runtime imports, suppressions, skips, narrative comments.
 
-Use the four-heading Feature Map and project-owned commands in `verify/harness.json`. Preview `dune verify:run <journey> --dry-run`; run in a disposable environment, preserve action/response/persistence evidence and inspect application/browser errors. Run `dune verify:map`, applicable `dune cache:check`, and `composer test`.
+## 3. Gate & references
 
-When a mistake recurs, prefer an architectural correction, then a type/static rule, then a behavioral test; reserve prose for genuine judgment calls. Prove enforcement fails against the bad case and passes against the correction. Keep consumer policy in the consumer.
+Run `vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format && vendor/bin/dune sync && composer test` (+ `cache:check`, `verify:map`, `verify:run`). See `references/`: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.

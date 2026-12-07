@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use Illuminate\Contracts\Foundation\Application;
 use RuntimeException;
 
 final readonly class Scaffolder
@@ -29,7 +30,7 @@ final readonly class Scaffolder
             if ($contents === false) {
                 throw new RuntimeException('Missing Dune scaffold template: '.$template);
             }
-            $files[$sourcePath.'/Platform/'.$template] = str_replace('__PACKAGE_NAMESPACE__', $source['namespace'], $contents);
+            $files[$source['path'].'/Platform/'.$template] = str_replace('__PACKAGE_NAMESPACE__', $source['namespace'], $contents);
         }
 
         return $files;
@@ -45,7 +46,7 @@ final readonly class Scaffolder
         $class = $name.'ServiceProvider';
         $contents = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$source['namespace'].";\n\nuse Illuminate\\Support\\ServiceProvider;\n\nfinal class ".$class." extends ServiceProvider {}\n";
 
-        return [$sourcePath.'/'.$class.'.php' => $contents];
+        return [$source['path'].'/'.$class.'.php' => $contents];
     }
 
     /** @return array<string, string> */
@@ -56,14 +57,19 @@ final readonly class Scaffolder
             throw new RuntimeException('Feature names must be PascalCase.');
         }
         $namespace = $source['namespace'].'\\Features\\'.$name;
-        $directory = $sourcePath.'/Features/'.$name;
+        $directory = $source['path'].'/Features/'.$name;
         $contract = $source['namespace'].'\\Platform\\FeatureModule';
         $header = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$namespace.";\n\n";
         if ($source['application']) {
             $module = $header.'use '.$contract.";\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n";
             $file = 'FeatureServiceProvider.php';
         } else {
-            $module = $header.'use '.$contract." as FeatureModuleContract;\nuse Illuminate\\Contracts\\Foundation\\Application;\n\nfinal class FeatureModule implements FeatureModuleContract\n{\n    public function register(Application \$app): void {}\n\n    public function boot(Application \$app): void {}\n}\n";
+            $imports = [
+                $contract.' as FeatureModuleContract',
+                Application::class,
+            ];
+            usort($imports, strcasecmp(...));
+            $module = $header.'use '.implode(";\nuse ", $imports).";\n\nfinal class FeatureModule implements FeatureModuleContract\n{\n    public function register(Application \$app): void {}\n\n    public function boot(Application \$app): void {}\n}\n";
             $file = 'FeatureModule.php';
         }
 
@@ -150,8 +156,9 @@ final readonly class Scaffolder
     /** @return array{namespace: string, path: string, application: bool} */
     private function source(string $path): array
     {
+        $normalized = trim($path, '/');
         foreach ($this->project->sources() as $source) {
-            if ($source['path'] === $path) {
+            if ($source['path'] === $normalized) {
                 return $source;
             }
         }

@@ -86,7 +86,7 @@ final readonly class Installer
         }
 
         $binary = $this->binary();
-        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
+        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2\n        with:\n          php-version: '8.5'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
 
         if ($laravel) {
             $service = <<<'YAML'
@@ -136,6 +136,26 @@ YAML;
             }
         }
 
+        if ($binary === 'bin/dune') {
+            $workflow .= <<<'YAML'
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: vendor/bin/pest tests/PlatformPathSafetyTest.php --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
+YAML;
+            $workflow .= "\n";
+        }
+
         return [...$files, '.github/workflows/dune.yml' => $workflow];
     }
 
@@ -147,11 +167,22 @@ YAML;
     {
         $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $this->project->auxiliaryPath($path)) === 1));
         foreach ($this->project->sources() as $source) {
-            foreach (glob($this->project->root.'/'.$source['path'].'/Features/*/Config', GLOB_ONLYDIR) ?: [] as $directory) {
-                if (preg_match('/^[A-Z][A-Za-z0-9]*$/D', basename(dirname($directory))) !== 1 || ! is_file(dirname($directory).'/feature.json')) {
+            $featuresRoot = $this->project->root.'/'.$source['path'].'/Features';
+            if (! is_dir($featuresRoot)) {
+                continue;
+            }
+            $entries = scandir($featuresRoot);
+            if ($entries === false) {
+                continue;
+            }
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || preg_match('/^[A-Z][A-Za-z0-9]*$/D', $entry) !== 1) {
                     continue;
                 }
-                $directories[] = substr($directory, strlen($this->project->root) + 1);
+                $featureDir = $featuresRoot.'/'.$entry;
+                if (is_dir($featureDir.'/Config') && is_file($featureDir.'/feature.json')) {
+                    $directories[] = $source['path'].'/Features/'.$entry.'/Config';
+                }
             }
         }
         $directories = array_values(array_unique($directories));
@@ -295,9 +326,21 @@ YAML;
         if (is_file($file) && ! unlink($file)) {
             throw new RuntimeException('Cannot remove stale managed file: '.$path);
         }
+        if (preg_match('~/dune-development/references/[^/]+$~D', $path) === 1) {
+            $referencesDir = dirname($file);
+            if (is_dir($referencesDir) && scandir($referencesDir) === ['.', '..'] && ! rmdir($referencesDir)) {
+                throw new RuntimeException('Cannot remove stale managed skill directory: '.$referencesDir);
+            }
+        }
         $directory = $this->skillDirectory($path);
-        if ($directory !== null && is_dir($directory) && ! rmdir($directory)) {
-            throw new RuntimeException('Cannot remove stale managed skill directory: '.$directory);
+        if ($directory !== null) {
+            $referencesDir = $directory.'/references';
+            if (is_dir($referencesDir) && scandir($referencesDir) === ['.', '..'] && ! rmdir($referencesDir)) {
+                throw new RuntimeException('Cannot remove stale managed skill directory: '.$referencesDir);
+            }
+            if (is_dir($directory) && ! rmdir($directory)) {
+                throw new RuntimeException('Cannot remove stale managed skill directory: '.$directory);
+            }
         }
     }
 

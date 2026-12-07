@@ -4,42 +4,161 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use Closure;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Contracts\Redis\Connection as RedisConnection;
+use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
+use Illuminate\Filesystem\FilesystemManager;
+use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
+use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Traits\ForwardsCalls;
 use PDO;
 use PDOStatement;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
+use PHPStan\Reflection\ClassReflection;
+use PHPStan\Reflection\ParametersAcceptor;
 use PHPStan\Reflection\ReflectionProvider;
+use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
+use PHPStan\Type\TypeCombinator;
+use PHPStan\Type\UnionType;
+use Psr\SimpleCache\CacheInterface;
 
-/** @implements Rule<Node\Expr> */
+/** @implements Rule<Node> */
 final class OwnershipRule implements Rule
 {
+    private const array DB_METHODS = [
+        'save', 'savequietly', 'saveorfail', 'saveorignore',
+        'push', 'pushquietly',
+        'create', 'createquietly', 'forcecreate', 'forcecreatequietly',
+        'createone', 'createonequietly', 'createmany', 'createmanyquietly', 'forcecreatemany', 'forcecreatemanyquietly',
+        'update', 'updatequietly', 'updateorfail', 'updatefrom', 'rawupdate',
+        'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'restoreorcreate', 'createorrestore',
+        'delete', 'deletequietly', 'deleteorfail', 'destroy', 'forcedelete', 'forcedeletequietly', 'forcedestroy',
+        'restore', 'restorequietly',
+        'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'incrementeach', 'decrementeach',
+        'touch', 'touchquietly', 'touchowners', 'touchiftouching',
+        'insert', 'insertgetid', 'insertorignore', 'insertorignorereturning', 'insertusing', 'insertorignoreusing',
+        'fillandinsert', 'fillandinsertorignore', 'fillandinsertgetid',
+        'updateorinsert', 'upsert', 'truncate',
+        'attach', 'attachorfail', 'detach', 'detachorfail', 'sync', 'syncorfail',
+        'syncwithoutdetaching', 'syncwithoutdetachingorfail', 'syncwithpivotvalues', 'syncwithpivotvaluesorfail',
+        'toggle', 'toggleorfail', 'updateexistingpivot', 'updateexistingpivotorfail',
+        'savemany', 'savemanyquietly',
+        'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
+    ];
+
+    private const array STORE_METHODS = [
+        'put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del',
+        'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem',
+        'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move',
+        'copytodisk', 'movetodisk', 'setvisibility',
+        'append', 'prepend', 'forget', 'flush', 'flushlocks', 'forever',
+        'remember', 'rememberforever', 'sear', 'flexible', 'touch',
+        'add', 'increment', 'decrement', 'pull', 'putmany', 'setmultiple', 'deletemultiple', 'clear',
+        'persist', 'expire', 'expireat', 'pexpire', 'pexpireat', 'unlink', 'getdel', 'getset',
+        'hincrby', 'incr', 'decr', 'incrby', 'decrby', 'flushdb', 'flushall', 'rename', 'renamenx', 'restore',
+        'eval', 'evalsha', 'command', 'pipeline', 'transaction',
+    ];
+
+    private const array SCHEMA_METHODS = [
+        'create', 'table', 'drop', 'dropifexists', 'dropcolumns', 'dropalltables', 'dropallviews', 'dropalltypes',
+        'createdatabase', 'dropdatabaseifexists', 'rename',
+        'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints',
+    ];
+
+    private const array SQL_READS = ['select', 'selectone', 'selectfromwriteconnection', 'selectresultsets', 'scalar', 'cursor'];
+
+    private const array SQL_WRITES = ['insert', 'update', 'delete', 'statement', 'unprepared', 'affectingstatement'];
+
+    private const array SQL_FRAGMENTS = [
+        'raw' => 'value',
+        'selectraw' => 'expression',
+        'fromraw' => 'expression',
+        'whereraw' => 'sql',
+        'orwhereraw' => 'sql',
+        'havingraw' => 'sql',
+        'orhavingraw' => 'sql',
+        'orderbyraw' => 'sql',
+        'groupbyraw' => 'sql',
+        'rawvalue' => 'expression',
+        'selectexpression' => 'expression',
+    ];
+
+    private const array FAIL_CLOSED_STORE_METHODS = ['eval', 'evalsha', 'command', 'pipeline', 'transaction', 'flush', 'clear', 'flushlocks', 'flushdb', 'flushall'];
+
+    private const array FAIL_CLOSED_DB_METHODS = [
+        'attach', 'attachorfail', 'detach', 'detachorfail', 'sync', 'syncorfail',
+        'syncwithoutdetaching', 'syncwithoutdetachingorfail', 'syncwithpivotvalues', 'syncwithpivotvaluesorfail',
+        'toggle', 'toggleorfail', 'updateexistingpivot', 'updateexistingpivotorfail',
+        'touchowners', 'push', 'pushquietly', 'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
+    ];
+
+    private const array BELONGS_TO_MANY_PIVOT_WRITES = [
+        'create', 'createquietly', 'forcecreate', 'forcecreatequietly',
+        'createmany', 'createmanyquietly', 'forcecreatemany', 'forcecreatemanyquietly',
+        'save', 'savequietly', 'savemany', 'savemanyquietly',
+        'firstorcreate', 'createorfirst', 'updateorcreate', 'restoreorcreate', 'createorrestore', 'incrementorcreate',
+        'touchiftouching',
+    ];
+
+    private const array RETARGETING_METHODS = ['from', 'fromraw', 'fromsub', 'setquery', 'setmodel', 'settable', 'settouchedrelations', 'withglobalscope', 'getquery', 'getbasequery', 'tobase'];
+
+    private const array TRANSACTION_METHODS = ['transaction', 'begintransaction', 'commit', 'rollback'];
+
+    private const array NATIVE_PDO_METHODS = ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback'];
+
+    private const array CONDITION_SAFE_METHODS = [
+        'latest', 'oldest', 'reorder', 'limit', 'take', 'skip', 'offset', 'forpage', 'forpageafterid', 'forpagebeforeid',
+        'lock', 'lockforupdate', 'lockfornokeyupdate', 'sharedlock', 'distinct', 'inrandomorder',
+        'withoutscopes', 'withoutglobalscope', 'withoutglobalscopes',
+        'withtrashed', 'onlytrashed', 'withouttrashed',
+        'select', 'addselect', 'selectraw', 'selectexpression', 'selectsub',
+        'with', 'withonly', 'withcount', 'withmax', 'withmin', 'withsum', 'withavg', 'withexists', 'withaggregate',
+        'withcasts', 'withattributes', 'withwherehas', 'withwherehasmorph', 'without', 'withoutrelations',
+        'has', 'orhas', 'doesnthave', 'ordoesnthave',
+        'usewritepdo', 'usereadpdo',
+    ];
+
     private readonly CatalogSet $catalogs;
+
+    /** @var array<string, true>|null */
+    private ?array $builderMacros = null;
 
     private readonly string $projectRoot;
 
     private readonly ?string $applicationDirectory;
+
+    private readonly Parser $parser;
 
     /** @var array<string, list<string>> */
     private array $tables = [];
@@ -50,31 +169,37 @@ final class OwnershipRule implements Rule
         $this->projectRoot = $project->root;
         $this->applicationDirectory = $project->applicationDirectory();
         $this->catalogs = new CatalogSet($project);
+        $this->parser = (new ParserFactory)->createForNewestSupportedVersion();
     }
 
     public function getNodeType(): string
     {
-        return Node\Expr::class;
+        return Node::class;
     }
 
     public function processNode(Node $node, Scope $scope): array
     {
-        if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
+        if (
+            ! $node instanceof Node\Expr\CallLike
+            && ! $node instanceof Node\Expr\Assign
+            && ! $node instanceof Node\Expr\AssignOp
+            && ! $node instanceof Node\Expr\AssignRef
+            && ! $node instanceof Node\Expr\PreInc
+            && ! $node instanceof Node\Expr\PostInc
+            && ! $node instanceof Node\Expr\PreDec
+            && ! $node instanceof Node\Expr\PostDec
+            && ! $node instanceof Node\Expr\Array_
+            && ! $node instanceof Node\Expr\List_
+            && ! $node instanceof Node\Expr\Yield_
+            && ! $node instanceof Node\Expr\Closure
+            && ! $node instanceof Node\Expr\ArrowFunction
+            && ! $node instanceof Node\Stmt\Foreach_
+            && ! $node instanceof Node\Stmt\Unset_
+            && ! $node instanceof Node\Stmt\Return_
+        ) {
             return [];
         }
-        $method = $this->methodName($node, $scope);
-        $dbMethods = ['save', 'savequietly', 'saveorfail', 'push', 'pushquietly', 'create', 'createquietly', 'forcecreate', 'forcecreatequietly', 'update', 'updatequietly', 'updateorcreate', 'firstorcreate', 'createorfirst', 'incrementorcreate', 'delete', 'deletequietly', 'destroy', 'forcedelete', 'forcedestroy', 'restore', 'restoreorcreate', 'createorrestore', 'increment', 'decrement', 'incrementquietly', 'decrementquietly', 'touch', 'touchquietly', 'touchowners', 'insert', 'insertgetid', 'insertorignore', 'insertusing', 'insertorignoreusing', 'updateorinsert', 'upsert', 'truncate', 'attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'savemany', 'savemanyquietly', 'createmany', 'createmanyquietly', 'updatefrom', 'settable', 'statement', 'unprepared', 'affectingstatement', 'incrementeach', 'decrementeach', 'updateorfail', 'deleteorfail'];
-        $storeMethods = ['put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del', 'rpush', 'lpush', 'lpop', 'rpop', 'sadd', 'srem', 'zadd', 'zrem', 'write', 'writestream', 'delete', 'deletedirectory', 'makedirectory', 'copy', 'move', 'append', 'prepend', 'forget', 'flush', 'forever', 'remember', 'rememberforever', 'add', 'increment', 'decrement', 'pull', 'putmany', 'setmultiple', 'deletemultiple', 'clear', 'persist', 'expire', 'expireat', 'pexpire', 'pexpireat', 'unlink', 'getdel', 'getset', 'hincrby', 'incr', 'decr', 'incrby', 'decrby', 'flushdb', 'flushall', 'rename', 'renamenx', 'restore', 'eval', 'evalsha', 'command', 'pipeline', 'transaction'];
-        $schemaMethods = ['create', 'table', 'drop', 'dropifexists', 'dropalltables', 'dropallviews', 'dropalltypes', 'createdatabase', 'dropdatabaseifexists', 'rename', 'enableforeignkeyconstraints', 'disableforeignkeyconstraints', 'withoutforeignkeyconstraints'];
-        $sqlReads = ['select', 'selectone', 'selectfromwriteconnection', 'selectresultsets', 'scalar', 'cursor'];
-        $sqlWrites = ['insert', 'update', 'delete', 'statement', 'unprepared', 'affectingstatement'];
-        $sqlFragments = ['raw' => 'value', 'selectraw' => 'expression', 'fromraw' => 'expression', 'whereraw' => 'sql', 'orwhereraw' => 'sql', 'havingraw' => 'sql', 'orhavingraw' => 'sql', 'orderbyraw' => 'sql', 'groupbyraw' => 'sql'];
-        if ($method !== null && ! in_array($method, $sqlReads, true) && ! isset($sqlFragments[$method]) && ! in_array($method, $dbMethods, true) && ! in_array($method, $storeMethods, true) && ! in_array($method, $schemaMethods, true) && ! in_array($method, ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback'], true)) {
-            return [];
-        }
-        $type = $node instanceof Node\Expr\StaticCall
-            ? ($node->class instanceof Node\Name ? new ObjectType($scope->resolveName($node->class)) : $scope->getType($node->class)->getObjectTypeOrClassStringObjectType())
-            : $scope->getType($node->var);
+
         $file = str_replace('\\', '/', realpath($scope->getFile()) ?: $scope->getFile());
         if (! str_starts_with($file, $this->projectRoot.'/')) {
             return [];
@@ -82,30 +207,59 @@ final class OwnershipRule implements Rule
         $relative = substr($file, strlen($this->projectRoot) + 1);
         $application = $this->applicationDirectory;
         $auxiliary = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
-        if (preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $auxiliary)) {
+        if ($this->isExemptMigration($relative, $auxiliary, $scope)) {
             return [];
         }
-        foreach ($this->catalogs->catalogs as $catalog) {
-            if (str_starts_with($relative, $catalog->source['path'].'/')) {
-                $local = substr($relative, strlen($catalog->source['path']) + 1);
-                if (preg_match('~^(?:Features/[^/]+/)?Database/Migrations/~', $local)) {
-                    return [];
-                }
-                break;
+        $inRuntime = $this->isInRuntime($relative, $auxiliary);
+        $inModel = $inRuntime && $scope->isInClass() && $this->isA(new ObjectType($scope->getClassReflection()->getName()), [Model::class]);
+
+        if ($inRuntime && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, false)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inModel && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, true)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($node instanceof Node\Expr\New_) {
+            return $this->checkNewExpression($node, $scope, $inRuntime);
+        }
+
+        if ($node instanceof Node\Expr\FuncCall) {
+            return $this->checkDynamicFunctionCallable($node, $scope, $inRuntime);
+        }
+
+        if ($inRuntime && $this->mutatesOrAliasesScopedProperty($node, $scope, false)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inModel && $this->mutatesOrAliasesScopedProperty($node, $scope, true)) {
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
+            return [];
+        }
+
+        $method = $this->methodName($node, $scope);
+        if ($inRuntime && $node instanceof Node\Expr\StaticCall && $method === 'fromcallable' && $this->isA($this->receiverType($node, $scope), [Closure::class])) {
+            $arg = $this->targetArgument($node, 'callback');
+            if ($arg !== null) {
+                return $this->checkCallableTarget($arg->value, $scope);
             }
         }
-        $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class]);
-        $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, 'Illuminate\Redis\Connections\Connection', Cache::class, Storage::class, Redis::class]);
+
+        if ($method !== null && ! in_array($method, [...self::SQL_READS, 'fromquery', 'when', 'unless', 'tap', 'pipe'], true) && ! isset(self::SQL_FRAGMENTS[$method]) && ! in_array($method, self::DB_METHODS, true) && ! in_array($method, self::STORE_METHODS, true) && ! in_array($method, self::SCHEMA_METHODS, true) && ! in_array($method, [...self::NATIVE_PDO_METHODS, ...self::RETARGETING_METHODS], true)) {
+            return [];
+        }
+
+        $type = $this->receiverType($node, $scope);
+        $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class]);
+        $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, RedisConnectionImplementation::class, RedisConnection::class, RedisManager::class, CacheManager::class, FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
-        $inRuntime = preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $auxiliary) === 1;
-        foreach ($this->catalogs->catalogs as $catalog) {
-            if (str_starts_with($relative, $catalog->source['path'].'/')) {
-                $inRuntime = true;
-                break;
-            }
-        }
-        if ($inRuntime && $nativeReceiver && ($method === null || in_array($method, ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback'], true))) {
+
+        if ($inRuntime && $nativeReceiver && ($method === null || in_array($method, self::NATIVE_PDO_METHODS, true))) {
             return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Use an owned Laravel query/action instead.')->identifier('architecture.writeOwner')->build()];
         }
         if ($method === null) {
@@ -115,30 +269,48 @@ final class OwnershipRule implements Rule
 
             return [];
         }
-        $connection = $this->isA($type, [ConnectionInterface::class, DB::class]);
-        if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, $dbMethods, true) || isset($sqlFragments[$method]) || ($connection && (in_array($method, $sqlReads, true) || in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true))))) || $storeReceiver && in_array($method, $storeMethods, true) || $schemaReceiver)) {
+
+        $connection = $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]);
+        if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || ($this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery') || ($connection && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true))))) || ($storeReceiver && in_array($method, self::STORE_METHODS, true)) || $schemaReceiver)) {
             return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
+
+        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, self::RETARGETING_METHODS, true)) {
+            return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Preserve model scopes and use a concrete owning model target.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['when', 'unless'], true) && ! $this->safeConditionalCall($node, $scope)) {
+            return [RuleErrorBuilder::message('Conditional Eloquent builder calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['tap', 'pipe'], true) && ! $this->safeSingleCallbackCall($node, $scope)) {
+            return [RuleErrorBuilder::message('Eloquent builder tap() and pipe() calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
+        }
+
         if ($inRuntime && $dbReceiver) {
-            $read = $connection && in_array($method, $sqlReads, true);
-            $parameter = $connection && ($read || in_array($method, $sqlWrites, true)) ? 'query' : ($sqlFragments[$method] ?? null);
+            $eloquentFromQuery = $this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery';
+            $read = ($connection && in_array($method, self::SQL_READS, true)) || $eloquentFromQuery;
+            $parameter = ($read || ($connection && in_array($method, self::SQL_WRITES, true))) ? 'query' : (self::SQL_FRAGMENTS[$method] ?? null);
             if ($parameter !== null) {
                 $argument = $this->targetArgument($node, $parameter);
-                $sql = $argument === null ? null : $this->constantString($scope->getType($argument->value));
+                $sql = $argument === null ? null : $this->constantSqlTemplate($argument->value, $scope);
                 if ($sql === null) {
                     return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
                 }
-                $leadingSql = preg_replace('~^\s*(?:(?:--[^\r\n]*(?:\R|$)|/\*.*?\*/)\s*)*~s', '', $sql) ?? $sql;
-                if ($connection && preg_match('~^(?:alter|drop|create|comment\s+on)\b~i', $leadingSql)) {
+                if (($connection || $eloquentFromQuery) && SqlSafety::isSchemaMutation($sql)) {
                     return [RuleErrorBuilder::message('Raw SQL schema mutations belong in migrations, not runtime or auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
                 }
-                if ($read && preg_match('~^(?:insert|update|delete|merge|truncate|call|do|copy|grant|revoke)\b~i', $leadingSql)) {
+                if (isset(self::SQL_FRAGMENTS[$method]) && (! SqlSafety::isSafeRawFragment($sql) || ($method === 'raw' && ! $this->isTrustedRawReceiver($type)))) {
+                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a trusted, safe SQL fragment.')->identifier('architecture.rawSql')->build()];
+                }
+                if ($read && ! SqlSafety::isProvablyReadOnly($sql)) {
                     return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];
                 }
             }
         }
-        $transaction = in_array($method, ['transaction', 'begintransaction', 'commit', 'rollback'], true) && $connection;
-        $schema = in_array($method, $schemaMethods, true) && $schemaReceiver;
+
+        $transaction = in_array($method, self::TRANSACTION_METHODS, true) && $connection;
+        $schema = in_array($method, self::SCHEMA_METHODS, true) && $schemaReceiver;
         if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary)) {
             return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
         }
@@ -167,35 +339,15 @@ final class OwnershipRule implements Rule
 
             return [];
         }
-        $database = in_array($method, $dbMethods, true) && $dbReceiver;
-        $store = in_array($method, $storeMethods, true) && $storeReceiver;
+
+        $database = in_array($method, self::DB_METHODS, true) && $dbReceiver;
+        $store = in_array($method, self::STORE_METHODS, true) && $storeReceiver;
         if (! $database && ! $store) {
             return [];
         }
-        $resource = $this->resource($node, $database, $scope);
-        $ambiguous = $resource === '';
-        $resources = $ambiguous || $resource === null ? [] : [$resource];
-        if ($database && ! $ambiguous && $resources === []) {
-            $models = $type->getObjectClassNames();
-            array_push($models, ...$type->getTemplateType(EloquentBuilder::class, 'TModel')->getObjectClassNames());
-            array_push($models, ...$type->getTemplateType(Relation::class, 'TRelatedModel')->getObjectClassNames());
-            $targets = [];
-            foreach (array_unique($models) as $model) {
-                if ($this->isA(new ObjectType($model), [Model::class])) {
-                    $targets[] = $this->modelTables($model);
-                }
-            }
-            $targets = array_unique($targets, SORT_REGULAR);
-            if (count($targets) === 1) {
-                $resources = reset($targets);
-            }
-        }
-        if ($store && in_array($method, ['eval', 'evalsha', 'command', 'pipeline', 'transaction'], true)) {
-            $resources = [];
-        }
-        if ($database && in_array($method, ['attach', 'detach', 'sync', 'syncwithoutdetaching', 'syncwithpivotvalues', 'toggle', 'updateexistingpivot', 'touchowners', 'push', 'pushquietly', 'settable', 'statement', 'unprepared', 'affectingstatement'], true)) {
-            $resources = [];
-        }
+
+        $resources = $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope);
+
         $class = $scope->getClassReflection()?->getName() ?? '';
         foreach ($this->catalogs->catalogs as $catalog) {
             $path = $catalog->source['path'].'/';
@@ -210,7 +362,7 @@ final class OwnershipRule implements Rule
                     return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
                 }
             }
-            if (! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
+            if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
@@ -230,6 +382,286 @@ final class OwnershipRule implements Rule
         }
 
         return [];
+    }
+
+    private function isExemptMigration(string $relative, string $auxiliary, Scope $scope): bool
+    {
+        $inMigrationPath = preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $auxiliary) === 1;
+        if (! $inMigrationPath) {
+            foreach ($this->catalogs->catalogs as $catalog) {
+                if (str_starts_with($relative, $catalog->source['path'].'/')) {
+                    $local = substr($relative, strlen($catalog->source['path']) + 1);
+                    if (preg_match('~^(?:Features/[^/]+/)?Database/Migrations/~', $local) === 1) {
+                        $inMigrationPath = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return $inMigrationPath && $scope->isInClass() && $scope->getClassReflection()->isSubclassOf(Migration::class);
+    }
+
+    private function isInRuntime(string $relative, string $auxiliary): bool
+    {
+        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $auxiliary) === 1) {
+            return true;
+        }
+
+        return array_any($this->catalogs->catalogs, fn ($catalog) => str_starts_with($relative, $catalog->source['path'].'/'));
+    }
+
+    /** @return list<IdentifierRuleError> */
+    private function checkNewExpression(Node\Expr\New_ $node, Scope $scope, bool $inRuntime): array
+    {
+        if (! $inRuntime) {
+            return [];
+        }
+        if (! $this->mayBeSqlExpression($node, $scope)) {
+            return [];
+        }
+        $value = $this->newExpressionTemplate($node, $scope);
+        if ($value === null || ! SqlSafety::isSafeRawFragment($value)) {
+            return [RuleErrorBuilder::message('Raw SQL Expression must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
+        }
+
+        return [];
+    }
+
+    /** @return list<IdentifierRuleError> */
+    private function checkDynamicFunctionCallable(Node\Expr\FuncCall $node, Scope $scope, bool $inRuntime): array
+    {
+        if (! $inRuntime || ! $node->name instanceof Node\Name || count($node->name->getParts()) !== 1) {
+            return [];
+        }
+        $function = $node->name->toLowerString();
+        if (! in_array($function, ['call_user_func', 'call_user_func_array'], true)) {
+            return [];
+        }
+        $argument = $this->targetArgumentFromArgs($node->args, 'callback');
+        if ($argument === null) {
+            return [];
+        }
+
+        return $this->checkCallableTarget($argument->value, $scope);
+    }
+
+    /** @return list<IdentifierRuleError> */
+    private function checkCallableTarget(Node\Expr $expr, Scope $scope): array
+    {
+        if ($expr instanceof Node\Expr\Array_ && count($expr->items) === 2) {
+            $first = $expr->items[0]->value;
+            $second = $expr->items[1]->value;
+            $receiverType = $this->callableReceiverType($first, $scope);
+            if (! $this->isDurableReceiver($receiverType)) {
+                return [];
+            }
+            $method = $this->constantString($scope->getType($second));
+            if ($method === null || $this->isSensitiveCallableMethod(strtolower($method), $receiverType)) {
+                return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            }
+
+            return [];
+        }
+
+        $literal = $this->constantString($scope->getType($expr));
+        if ($literal !== null && str_contains($literal, '::')) {
+            [$class, $method] = explode('::', $literal, 2);
+            $class = ltrim($class, '\\');
+            if ($class !== '' && $method !== '') {
+                $receiverType = new ObjectType($class);
+                if ($this->isDurableReceiver($receiverType) && $this->isSensitiveCallableMethod(strtolower($method), $receiverType)) {
+                    return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+                }
+            }
+        }
+
+        return [];
+    }
+
+    private function callableReceiverType(Node\Expr $expr, Scope $scope): Type
+    {
+        $class = $this->constantString($scope->getType($expr));
+        if ($class !== null) {
+            return new ObjectType(ltrim($class, '\\'));
+        }
+
+        return $scope->getType($expr);
+    }
+
+    private function isDurableReceiver(Type $type): bool
+    {
+        return $this->isA($type, [
+            Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
+            ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class,
+            Repository::class, Store::class, Filesystem::class,
+            RedisConnectionImplementation::class, RedisConnection::class,
+            RedisManager::class, CacheManager::class,
+            FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class,
+            SchemaBuilder::class, Schema::class, PDO::class, PDOStatement::class,
+        ]);
+    }
+
+    private function isSensitiveCallableMethod(string $method, Type $type): bool
+    {
+        if (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || in_array($method, self::STORE_METHODS, true) || in_array($method, self::SCHEMA_METHODS, true) || in_array($method, self::NATIVE_PDO_METHODS, true)) {
+            return true;
+        }
+        if ($this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && ($method === 'fromquery' || in_array($method, [...self::RETARGETING_METHODS, 'when', 'unless', 'tap', 'pipe'], true))) {
+            return true;
+        }
+
+        return $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]) && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true));
+    }
+
+    /** @return list<string> */
+    private function resolveWriteResources(
+        Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node,
+        string $method,
+        Type $type,
+        bool $database,
+        bool $store,
+        bool $connection,
+        Scope $scope,
+    ): array {
+        if ($store && in_array($method, self::FAIL_CLOSED_STORE_METHODS, true)) {
+            return [];
+        }
+        if ($database && ($connection || in_array($method, self::FAIL_CLOSED_DB_METHODS, true))) {
+            return [];
+        }
+        if ($database && $this->isA($type, [BelongsToMany::class]) && in_array($method, self::BELONGS_TO_MANY_PIVOT_WRITES, true)) {
+            return [];
+        }
+        if ($store && in_array($method, ['copytodisk', 'movetodisk'], true)) {
+            $diskArg = $this->targetArgument($node, 'disk');
+            if ($diskArg === null) {
+                return [];
+            }
+            $destination = $this->storeNameFromExpr($diskArg->value, $scope);
+            if ($destination === null) {
+                return [];
+            }
+            if ($method === 'copytodisk') {
+                return [$destination];
+            }
+            $source = $this->resource($node, false, $scope);
+            if ($source === null || $source === '') {
+                return [];
+            }
+
+            return array_values(array_unique([$source, $destination]));
+        }
+
+        $resource = $this->resource($node, $database, $scope);
+        $ambiguous = $resource === '';
+        $resources = $ambiguous || $resource === null ? [] : [$resource];
+        if ($database && ! $ambiguous && $resources === []) {
+            $resources = $this->inferModelResources($type);
+        }
+
+        return $resources;
+    }
+
+    private function storeNameFromExpr(Node\Expr $expr, Scope $scope): ?string
+    {
+        $name = $this->constantString($scope->getType($expr));
+        if ($name !== null && preg_match('/^[A-Za-z0-9_.:-]+$/D', $name) === 1) {
+            return 'store:'.$name;
+        }
+        $resolved = $this->resource($expr, false, $scope);
+
+        return $resolved !== null && $resolved !== '' ? $resolved : null;
+    }
+
+    /** @return list<string> */
+    private function inferModelResources(Type $type): array
+    {
+        $clean = TypeCombinator::removeNull($type);
+        $arms = $clean instanceof UnionType ? $clean->getTypes() : [$clean];
+        $all = [];
+        foreach ($arms as $arm) {
+            $models = $this->extractArmModels($arm);
+            if ($models === null || $models === []) {
+                return [];
+            }
+            foreach ($models as $model) {
+                if (! $this->isA(new ObjectType($model), [Model::class])) {
+                    return [];
+                }
+                $tables = $this->modelTables($model);
+                if ($tables === []) {
+                    return [];
+                }
+                array_push($all, ...$tables);
+            }
+        }
+
+        return $all === [] ? [] : array_values(array_unique($all));
+    }
+
+    /** @return list<string>|null */
+    private function extractArmModels(Type $arm): ?array
+    {
+        $classes = $arm->getObjectClassNames();
+        if ($classes === []) {
+            return null;
+        }
+        $models = [];
+        foreach ($classes as $class) {
+            $object = new ObjectType($class);
+            if ($this->isA($object, [Model::class])) {
+                $models[] = $class;
+
+                continue;
+            }
+            if ($this->isA($object, [EloquentBuilder::class])) {
+                $inner = TypeCombinator::removeNull($arm->getTemplateType(EloquentBuilder::class, 'TModel'));
+                $innerClasses = $inner->getObjectClassNames();
+                if ($innerClasses === []) {
+                    return null;
+                }
+                array_push($models, ...$innerClasses);
+
+                continue;
+            }
+            if ($this->isA($object, [Relation::class])) {
+                $inner = TypeCombinator::removeNull($arm->getTemplateType(Relation::class, 'TRelatedModel'));
+                $innerClasses = $inner->getObjectClassNames();
+                if ($innerClasses === []) {
+                    return null;
+                }
+                array_push($models, ...$innerClasses);
+
+                continue;
+            }
+            if ($this->isA($object, [Factory::class])) {
+                $inner = TypeCombinator::removeNull($arm->getTemplateType(Factory::class, 'TModel'));
+                $innerClasses = $inner->getObjectClassNames();
+                if ($innerClasses === []) {
+                    return null;
+                }
+                array_push($models, ...$innerClasses);
+
+                continue;
+            }
+
+            return null;
+        }
+
+        return array_values(array_unique($models));
+    }
+
+    private function receiverType(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): Type
+    {
+        if (! $node instanceof Node\Expr\StaticCall) {
+            return $scope->getType($node->var);
+        }
+        if ($node->class instanceof Node\Name) {
+            return new ObjectType($scope->resolveName($node->class));
+        }
+
+        return $scope->getType($node->class)->getObjectTypeOrClassStringObjectType();
     }
 
     /** @param list<string> $bases */
@@ -263,8 +695,72 @@ final class OwnershipRule implements Rule
         return count($strings) === 1 && $strings[0]->isSuperTypeOf($type)->yes() ? $strings[0]->getValue() : null;
     }
 
+    private function mayBeSqlExpression(Node\Expr\New_ $node, Scope $scope): bool
+    {
+        if ($node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'self', 'parent'], true)) {
+            return $this->isA(new ObjectType($scope->resolveName($node->class)), [ExpressionContract::class]);
+        }
+        if ($this->isA($scope->getType($node), [ExpressionContract::class])) {
+            return true;
+        }
+        if ($node->class instanceof Node\Stmt\Class_) {
+            return array_any(array_filter([$node->class->extends, ...$node->class->implements]), fn (Node\Name $name): bool => $this->isA(new ObjectType($scope->resolveName($name)), [ExpressionContract::class]));
+        }
+
+        return $node->class instanceof Node\Expr && $this->isA($scope->getType($node->class)->getObjectTypeOrClassStringObjectType(), [ExpressionContract::class]);
+    }
+
+    private function newExpressionTemplate(Node\Expr\New_ $node, Scope $scope): ?string
+    {
+        if (! $this->mayBeSqlExpression($node, $scope) || ! $node->class instanceof Node\Name || strcasecmp($scope->resolveName($node->class), Expression::class) !== 0) {
+            return null;
+        }
+        $argument = $this->targetArgumentFromArgs($node->args, 'value');
+
+        return $argument === null ? null : $this->constantString($scope->getType($argument->value));
+    }
+
+    private function isTrustedRawReceiver(Type $type): bool
+    {
+        $classes = $type->getObjectClassNames();
+
+        return $classes !== [] && array_all($classes, function (string $class): bool {
+            if (in_array($class, [DB::class, DatabaseManager::class], true)) {
+                return true;
+            }
+            if (! $this->reflectionProvider->hasClass($class)) {
+                return false;
+            }
+            $reflection = $this->reflectionProvider->getClass($class);
+
+            return $reflection->hasNativeMethod('raw') && $reflection->getNativeMethod('raw')->getDeclaringClass()->getName() === Connection::class;
+        });
+    }
+
+    private function constantSqlTemplate(Node\Expr $expr, Scope $scope): ?string
+    {
+        $direct = $this->constantString($scope->getType($expr));
+        if ($direct !== null) {
+            return $direct;
+        }
+        if ($expr instanceof Node\Expr\New_) {
+            return $this->newExpressionTemplate($expr, $scope);
+        }
+        if (($expr instanceof Node\Expr\StaticCall || $expr instanceof Node\Expr\MethodCall || $expr instanceof Node\Expr\NullsafeMethodCall)
+            && ! $expr->isFirstClassCallable()
+            && $this->methodName($expr, $scope) === 'raw'
+            && $this->isTrustedRawReceiver($this->receiverType($expr, $scope))) {
+            $argument = $this->targetArgument($expr, 'value');
+
+            return $argument === null ? null : $this->constantString($scope->getType($argument->value));
+        }
+
+        return null;
+    }
+
     private function resource(Node\Expr $node, bool $database, Scope $scope): ?string
     {
+        $step = 0;
         while ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) {
             $method = $this->methodName($node, $scope);
             if ($method === null) {
@@ -285,10 +781,437 @@ final class OwnershipRule implements Rule
 
                 return ($database ? 'table:' : 'store:').$target;
             }
+            if ($step > 0) {
+                if ($database && in_array($method, ['when', 'unless'], true)) {
+                    if (! $this->safeConditionalCall($node, $scope)) {
+                        return '';
+                    }
+                } elseif ($database && in_array($method, ['tap', 'pipe'], true)) {
+                    if (! $this->safeSingleCallbackCall($node, $scope)) {
+                        return '';
+                    }
+                } elseif ($database && in_array($method, ['newquery', 'getconnection', 'getquery', 'getbasequery', 'tobase', 'setquery', 'setmodel', 'settable', 'settouchedrelations', 'withglobalscope', 'has', 'hasattached', 'for', 'aftercreating', 'aftermaking'], true)) {
+                    return '';
+                } elseif (! $database && in_array($method, ['tap', 'pipe', 'getstore', 'getdisk'], true)) {
+                    return '';
+                } elseif ($database && in_array($method, self::DB_METHODS, true)) {
+                    return '';
+                } elseif ($database && $this->isA($this->receiverType($node, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class])) {
+                    return null;
+                } elseif (! $database && $this->isA($this->receiverType($node, $scope), [CacheManager::class, FilesystemManager::class, RedisManager::class, Cache::class, Storage::class, Redis::class])) {
+                    return null;
+                }
+            }
             if ($node instanceof Node\Expr\StaticCall) {
                 break;
             }
             $node = $node->var;
+            $step++;
+        }
+
+        return null;
+    }
+
+    private function safeConditionalCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        $receiver = $this->receiverType($node, $scope);
+        if (count($node->args) < 2) {
+            return false;
+        }
+        $valueArg = $this->namedOrPositionalArg($node->args, 'value', 0);
+        $callbackArg = $this->namedOrPositionalArg($node->args, 'callback', 1);
+        $defaultArg = $this->namedOrPositionalArg($node->args, 'default', 2);
+        if ($valueArg === null || $callbackArg === null) {
+            return false;
+        }
+        foreach ($node->args as $arg) {
+            if (! $arg instanceof Node\Arg || $arg->unpack) {
+                return false;
+            }
+        }
+        if ($valueArg->value instanceof Node\Expr\Closure || $valueArg->value instanceof Node\Expr\ArrowFunction) {
+            if (! $this->safeBuilderCallback($valueArg->value, true, $receiver)) {
+                return false;
+            }
+        } elseif (! new ObjectType(Closure::class)->isSuperTypeOf($scope->getType($valueArg->value))->no()) {
+            return false;
+        }
+
+        if (! $callbackArg->value instanceof Node\Expr\Closure && ! $callbackArg->value instanceof Node\Expr\ArrowFunction) {
+            return false;
+        }
+        if (! $this->safeBuilderCallback($callbackArg->value, false, $receiver)) {
+            return false;
+        }
+
+        if ($defaultArg !== null) {
+            $defaultExpr = $defaultArg->value;
+            $isNullLiteral = $defaultExpr instanceof Node\Expr\ConstFetch && strtolower($defaultExpr->name->toString()) === 'null';
+            if (! $isNullLiteral) {
+                if (! $defaultExpr instanceof Node\Expr\Closure && ! $defaultExpr instanceof Node\Expr\ArrowFunction) {
+                    return false;
+                }
+                if (! $this->safeBuilderCallback($defaultExpr, false, $receiver)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private function safeSingleCallbackCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        if (count($node->args) !== 1) {
+            return false;
+        }
+        $arg = $node->args[0];
+        if (! $arg instanceof Node\Arg || $arg->unpack) {
+            return false;
+        }
+        if ($arg->name !== null && $arg->name->toString() !== 'callback') {
+            return false;
+        }
+        if (! $arg->value instanceof Node\Expr\Closure && ! $arg->value instanceof Node\Expr\ArrowFunction) {
+            return false;
+        }
+
+        return $this->safeBuilderCallback($arg->value, false, $this->receiverType($node, $scope));
+    }
+
+    private function safeBuilderCallback(Node\Expr\Closure|Node\Expr\ArrowFunction $fn, bool $isCondition, Type $receiver): bool
+    {
+        $builderVar = null;
+        if (isset($fn->params[0])) {
+            if ($fn->params[0]->byRef || $fn->params[0]->variadic || ! $fn->params[0]->var instanceof Node\Expr\Variable || ! is_string($fn->params[0]->var->name)) {
+                return false;
+            }
+            $builderVar = $fn->params[0]->var->name;
+        }
+        if ($fn instanceof Node\Expr\Closure && $builderVar !== null) {
+            foreach ($fn->uses as $use) {
+                if ($use->var->name === $builderVar) {
+                    return false;
+                }
+            }
+        }
+        foreach ($fn->params as $index => $param) {
+            if ($index > 0 && $param->default !== null && $this->nodeMayReferenceBuilder($param->default, $builderVar)) {
+                return false;
+            }
+            if ($index > 0 && $builderVar !== null && $param->var instanceof Node\Expr\Variable && $param->var->name === $builderVar) {
+                return false;
+            }
+        }
+
+        if ($fn instanceof Node\Expr\ArrowFunction) {
+            return $this->isSafeReturnExpr($fn->expr, $builderVar, $isCondition, $receiver);
+        }
+
+        return $this->areSafeBuilderStatements($fn->stmts, $builderVar, $isCondition, $receiver);
+    }
+
+    /** @param array<Node\Stmt> $stmts */
+    private function areSafeBuilderStatements(array $stmts, ?string $builderVar, bool $isCondition, Type $receiver): bool
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Node\Stmt\Nop) {
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\Expression) {
+                if (($builderVar !== null && $this->isSafeBuilderChain($stmt->expr, $builderVar, $receiver)) || ! $this->nodeMayReferenceBuilder($stmt->expr, $builderVar)) {
+                    continue;
+                }
+
+                return false;
+            }
+            if ($stmt instanceof Node\Stmt\Return_) {
+                if (! $this->isSafeReturnExpr($stmt->expr, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\If_) {
+                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+                foreach ($stmt->elseifs as $elseif) {
+                    if ($this->nodeMayReferenceBuilder($elseif->cond, $builderVar) || ! $this->areSafeBuilderStatements($elseif->stmts, $builderVar, $isCondition, $receiver)) {
+                        return false;
+                    }
+                }
+                if ($stmt->else !== null && ! $this->areSafeBuilderStatements($stmt->else->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\Switch_) {
+                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar)) {
+                    return false;
+                }
+                foreach ($stmt->cases as $case) {
+                    if (($case->cond !== null && $this->nodeMayReferenceBuilder($case->cond, $builderVar)) || ! $this->areSafeBuilderStatements($case->stmts, $builderVar, $isCondition, $receiver)) {
+                        return false;
+                    }
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\Foreach_) {
+                if ($this->nodeMayReferenceBuilder([$stmt->expr, $stmt->keyVar, $stmt->valueVar], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\For_) {
+                if ($this->nodeMayReferenceBuilder([$stmt->init, $stmt->cond, $stmt->loop], $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\While_ || $stmt instanceof Node\Stmt\Do_) {
+                if ($this->nodeMayReferenceBuilder($stmt->cond, $builderVar) || ! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\TryCatch) {
+                if (! $this->areSafeBuilderStatements($stmt->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+                foreach ($stmt->catches as $catch) {
+                    if (($catch->var !== null && (! is_string($catch->var->name) || ($builderVar !== null && $catch->var->name === $builderVar))) || ! $this->areSafeBuilderStatements($catch->stmts, $builderVar, $isCondition, $receiver)) {
+                        return false;
+                    }
+                }
+                if ($stmt->finally !== null && ! $this->areSafeBuilderStatements($stmt->finally->stmts, $builderVar, $isCondition, $receiver)) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($stmt instanceof Node\Stmt\Break_ || $stmt instanceof Node\Stmt\Continue_) {
+                if ($stmt->num !== null && $this->nodeMayReferenceBuilder($stmt->num, $builderVar)) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function nodeMayReferenceBuilder(mixed $node, ?string $builderVar): bool
+    {
+        if ($node === null || is_scalar($node)) {
+            return false;
+        }
+        if (is_array($node)) {
+            return array_any($node, fn (mixed $item): bool => $this->nodeMayReferenceBuilder($item, $builderVar));
+        }
+        if (! $node instanceof Node || $node instanceof Node\Stmt\ClassLike || $node instanceof Node\Stmt\Function_) {
+            return false;
+        }
+        if ($node instanceof Node\Expr\Variable) {
+            return ! is_string($node->name) || ($builderVar !== null && $node->name === $builderVar);
+        }
+        if ($node instanceof Node\Expr\FuncCall && $node->name instanceof Node\Name && count($node->name->getParts()) === 1 && in_array($node->name->toLowerString(), ['func_get_arg', 'func_get_args', 'get_defined_vars', 'compact', 'extract'], true)) {
+            return true;
+        }
+        if ($node instanceof Node\Expr\Eval_) {
+            return true;
+        }
+        if ($node instanceof Node\Expr\Closure) {
+            return array_any($node->uses, fn ($use) => ! is_string($use->var->name) || ($builderVar !== null && $use->var->name === $builderVar));
+        }
+        if ($node instanceof Node\Expr\ArrowFunction) {
+            foreach ($node->params as $param) {
+                if ($param->default !== null && $this->nodeMayReferenceBuilder($param->default, $builderVar)) {
+                    return true;
+                }
+            }
+            if ($builderVar !== null) {
+                foreach ($node->params as $param) {
+                    if ($param->var instanceof Node\Expr\Variable && $param->var->name === $builderVar) {
+                        return false;
+                    }
+                }
+            }
+
+            return $this->nodeMayReferenceBuilder($node->expr, $builderVar);
+        }
+
+        return array_any($node->getSubNodeNames(), fn ($name) => $this->nodeMayReferenceBuilder($node->{$name}, $builderVar));
+    }
+
+    private function isSafeBuilderChain(Node\Expr $expr, string $builderVar, Type $receiver): bool
+    {
+        $methods = [];
+        $current = $expr;
+        while ($current instanceof Node\Expr\MethodCall || $current instanceof Node\Expr\NullsafeMethodCall) {
+            if (! $current->name instanceof Node\Identifier || $current->isFirstClassCallable()) {
+                return false;
+            }
+            $methods[] = strtolower($current->name->toString());
+            foreach ($current->args as $arg) {
+                if (! $arg instanceof Node\Arg || $this->nodeMayReferenceBuilder($arg->value, $builderVar)) {
+                    return false;
+                }
+            }
+            $current = $current->var;
+        }
+
+        if ($methods === [] || ! $current instanceof Node\Expr\Variable || $current->name !== $builderVar) {
+            return false;
+        }
+
+        return array_all($methods, fn (string $method): bool => $this->isTargetPreservingMethod($method, $receiver));
+    }
+
+    private function isSafeReturnExpr(?Node\Expr $expr, ?string $builderVar, bool $isCondition, Type $receiver): bool
+    {
+        if ($expr === null) {
+            return true;
+        }
+        if ($isCondition) {
+            return ! $this->nodeMayReferenceBuilder($expr, $builderVar) || ($builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar, $receiver));
+        }
+        if ($expr instanceof Node\Expr\ConstFetch && strtolower($expr->name->toString()) === 'null') {
+            return true;
+        }
+        if ($builderVar !== null && $expr instanceof Node\Expr\Variable && $expr->name === $builderVar) {
+            return true;
+        }
+
+        return $builderVar !== null && $this->isSafeBuilderChain($expr, $builderVar, $receiver);
+    }
+
+    private function isTargetPreservingMethod(string $method, Type $receiver): bool
+    {
+        if (! in_array($method, [
+            'where', 'orwhere', 'wherein', 'orwherein', 'wherenotin', 'orwherenotin',
+            'wherenull', 'orwherenull', 'wherenotnull', 'orwherenotnull',
+            'wherebetween', 'orwherebetween', 'wherenotbetween', 'orwherenotbetween',
+            'wherebetweencolumns', 'orwherebetweencolumns', 'wherenotbetweencolumns', 'orwherenotbetweencolumns',
+            'wherecolumn', 'orwherecolumn', 'wheredate', 'orwheredate', 'wheretime', 'orwheretime',
+            'whereday', 'orwhereday', 'wheremonth', 'orwheremonth', 'whereyear', 'orwhereyear',
+            'whereintegerinraw', 'orwhereintegerinraw', 'whereintegernotinraw', 'orwhereintegernotinraw',
+            'wherejsoncontains', 'orwherejsoncontains', 'wherejsondoesntcontain', 'orwherejsondoesntcontain',
+            'wherejsoncontainskey', 'orwherejsoncontainskey', 'wherejsondoesntcontainkey', 'orwherejsondoesntcontainkey',
+            'wherejsonlength', 'orwherejsonlength', 'wherelike', 'orwherelike', 'wherenotlike', 'orwherenotlike',
+            'whereexists', 'orwhereexists', 'wherenotexists', 'orwherenotexists', 'whereraw', 'orwhereraw',
+            'wherehas', 'orwherehas', 'wheredoesnthave', 'orwheredoesnthave',
+            'wherehasmorph', 'orwherehasmorph', 'wheredoesnthavemorph', 'orwheredoesnthavemorph',
+            'whererelation', 'orwhererelation', 'wherebelongsto', 'orwherebelongsto',
+            'wherekey', 'wherekeynot', 'whereany', 'orwhereany', 'whereall', 'orwhereall', 'wherenone', 'orwherenone',
+            'having', 'orhaving', 'havingraw', 'orhavingraw', 'havingbetween', 'havingnull', 'orhavingnull',
+            'havingnotnull', 'orhavingnotnull', 'orderby', 'orderbydesc', 'orderbyraw', 'groupby', 'groupbyraw',
+            ...self::CONDITION_SAFE_METHODS,
+        ], true)) {
+            return false;
+        }
+        $clean = TypeCombinator::removeNull($receiver);
+        $arms = $clean instanceof UnionType ? $clean->getTypes() : [$clean];
+
+        return array_all($arms, fn (Type $arm): bool => $this->isVerifiedBuilderMethod($method, $arm));
+    }
+
+    private function isVerifiedBuilderMethod(string $method, Type $receiver): bool
+    {
+        $classes = $receiver->getObjectClassNames();
+        if ($classes === []) {
+            return false;
+        }
+        foreach ($classes as $class) {
+            if (! $this->reflectionProvider->hasClass($class)) {
+                return false;
+            }
+            $reflection = $this->reflectionProvider->getClass($class);
+            $isModel = $this->isA(new ObjectType($class), [Model::class]);
+            $isEloquent = $this->isA(new ObjectType($class), [EloquentBuilder::class]);
+            $isRelation = $this->isA(new ObjectType($class), [Relation::class]);
+            if ($isModel) {
+                if (! $reflection->hasNativeMethod('newEloquentBuilder')
+                    || $reflection->getNativeMethod('newEloquentBuilder')->getDeclaringClass()->getName() !== Model::class
+                    || ! $reflection->hasNativeMethod('newBaseQueryBuilder')
+                    || $reflection->getNativeMethod('newBaseQueryBuilder')->getDeclaringClass()->getName() !== Model::class) {
+                    return false;
+                }
+                $reflection = $this->reflectionProvider->getClass(EloquentBuilder::class);
+                $isEloquent = true;
+            }
+            if ($reflection->hasNativeMethod($method)) {
+                $owner = $reflection->getNativeMethod($method)->getDeclaringClass()->getName();
+                if (in_array($owner, [QueryBuilder::class, EloquentBuilder::class, Relation::class], true)) {
+                    continue;
+                }
+
+                return false;
+            }
+            if (! $isEloquent && ! $isRelation) {
+                return false;
+            }
+            $expected = $isRelation ? Relation::class : EloquentBuilder::class;
+            if (! $reflection->hasNativeMethod('__call') || $reflection->getNativeMethod('__call')->getDeclaringClass()->getName() !== $expected) {
+                return false;
+            }
+            $forward = $isRelation ? 'forwardDecoratedCallTo' : 'forwardCallTo';
+            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, ForwardsCalls::class], true)) {
+                return false;
+            }
+            if ($isRelation && $reflection->hasNativeMethod('getQuery') && $reflection->getNativeMethod('getQuery')->getDeclaringClass()->getName() !== Relation::class) {
+                return false;
+            }
+            $query = $this->reflectionProvider->getClass(QueryBuilder::class);
+            $eloquent = $this->reflectionProvider->getClass(EloquentBuilder::class);
+            if (! $query->hasNativeMethod($method) || $query->getNativeMethod($method)->getDeclaringClass()->getName() !== QueryBuilder::class) {
+                if (! $isRelation || ! $eloquent->hasNativeMethod($method) || $eloquent->getNativeMethod($method)->getDeclaringClass()->getName() !== EloquentBuilder::class) {
+                    return false;
+                }
+            }
+            $models = $this->extractArmModels($receiver);
+            if ($models === null || $models === []) {
+                return false;
+            }
+            foreach ($models as $model) {
+                if (! $this->reflectionProvider->hasClass($model)) {
+                    return false;
+                }
+                $modelReflection = $this->reflectionProvider->getClass($model);
+                if ($modelReflection->hasNativeMethod('scope'.$method) || $modelReflection->hasNativeMethod($method)) {
+                    return false;
+                }
+                if (! $modelReflection->hasNativeMethod('newBaseQueryBuilder') || $modelReflection->getNativeMethod('newBaseQueryBuilder')->getDeclaringClass()->getName() !== Model::class) {
+                    return false;
+                }
+            }
+            $macros = $this->builderMacros ??= BuilderMacroInventory::names(new Project($this->projectRoot));
+            if (isset($macros['*']) || isset($macros[$method])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */
+    private function namedOrPositionalArg(array $args, string $name, int $position): ?Node\Arg
+    {
+        foreach ($args as $index => $arg) {
+            if (! $arg instanceof Node\Arg) {
+                return null;
+            }
+            if ($arg->name?->toString() === $name || ($arg->name === null && $index === $position)) {
+                return $arg;
+            }
         }
 
         return null;
@@ -296,8 +1219,14 @@ final class OwnershipRule implements Rule
 
     private function targetArgument(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, string $parameter): ?Node\Arg
     {
+        return $this->targetArgumentFromArgs($node->args, $parameter);
+    }
+
+    /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */
+    private function targetArgumentFromArgs(array $args, string $parameter): ?Node\Arg
+    {
         $target = null;
-        foreach ($node->args as $index => $arg) {
+        foreach ($args as $index => $arg) {
             if (! $arg instanceof Node\Arg || $arg->unpack) {
                 return null;
             }
@@ -323,15 +1252,27 @@ final class OwnershipRule implements Rule
             return [];
         }
         $reflection = $this->reflectionProvider->getClass($model);
+        if (! $reflection->isFinal()) {
+            return [];
+        }
         if (! $reflection->hasNativeMethod('getTable') || ! $reflection->hasNativeMethod('setTable') || $reflection->getNativeMethod('setTable')->getDeclaringClass()->getName() !== Model::class) {
             return [];
+        }
+        foreach (['getTouchedRelations', 'setTouchedRelations', 'touches', 'touchOwners'] as $touchMethod) {
+            if ($reflection->hasNativeMethod($touchMethod) && $reflection->getNativeMethod($touchMethod)->getDeclaringClass()->getName() !== Model::class) {
+                return [];
+            }
         }
         $getterOwner = $reflection->getNativeMethod('getTable')->getDeclaringClass()->getName();
         $file = $reflection->getFileName();
         if ($file === null || ! is_file($file)) {
             return [];
         }
-        $ast = (new ParserFactory)->createForNewestSupportedVersion()->parse((string) file_get_contents($file)) ?? [];
+        if ($this->hasMutableModelTableOrTouches($reflection)) {
+            return [];
+        }
+
+        $ast = $this->parser->parse((string) file_get_contents($file)) ?? [];
         $ast = new NodeTraverser(new NameResolver)->traverse($ast);
         foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
             if ($class->name === null || ! isset($class->namespacedName) || $class->namespacedName->toString() !== $model || $class->getMethod('setTable') !== null) {
@@ -362,5 +1303,532 @@ final class OwnershipRule implements Rule
         }
 
         return [];
+    }
+
+    private function hasMutableModelTableOrTouches(ClassReflection $reflection): bool
+    {
+        $targets = [$reflection];
+        foreach ($reflection->getParents() as $parent) {
+            if (str_starts_with($parent->getName(), 'Illuminate\\')) {
+                break;
+            }
+            $targets[] = $parent;
+        }
+        foreach ($reflection->getTraits(true) as $trait) {
+            if (str_starts_with($trait->getName(), 'Illuminate\\')) {
+                continue;
+            }
+            $targets[] = $trait;
+        }
+
+        $finder = new NodeFinder;
+        foreach ($targets as $target) {
+            $file = $target->getFileName();
+            if ($file === null || ! is_file($file)) {
+                return true;
+            }
+            $ast = $this->parser->parse((string) file_get_contents($file)) ?? [];
+            $ast = new NodeTraverser(new NameResolver)->traverse($ast);
+            /** @var array<string, true> $localFunctions */
+            $localFunctions = [];
+            foreach ($finder->findInstanceOf($ast, Node\Stmt\Function_::class) as $fn) {
+                if (isset($fn->namespacedName)) {
+                    $localFunctions[strtolower($fn->namespacedName->toString())] = true;
+                }
+            }
+            foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $node) {
+                if ($node->name === null || ! isset($node->namespacedName) || $node->namespacedName->toString() !== $target->getName()) {
+                    continue;
+                }
+                foreach ($node->getProperties() as $property) {
+                    foreach ($property->props as $prop) {
+                        $propName = $prop->name->toString();
+                        if ($propName === 'touches' && $prop->default !== null && (! $prop->default instanceof Node\Expr\Array_ || $prop->default->items !== [])) {
+                            return true;
+                        }
+                        if (in_array($propName, ['table', 'touches'], true) && ($property->isPublic() || $property->hooks !== [])) {
+                            return true;
+                        }
+                    }
+                }
+                if ($this->stmtListMutatesOrAliasesThisTable($node->stmts, $reflection, $localFunctions, false)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, true> $localFunctions */
+    private function stmtListMutatesOrAliasesThisTable(mixed $node, ClassReflection $reflection, array $localFunctions, bool $inByRefFunction): bool
+    {
+        if ($node === null || is_scalar($node)) {
+            return false;
+        }
+        if (is_array($node)) {
+            return array_any($node, fn (mixed $item): bool => $this->stmtListMutatesOrAliasesThisTable($item, $reflection, $localFunctions, $inByRefFunction));
+        }
+        if (! $node instanceof Node || $node instanceof Node\Stmt\ClassLike) {
+            return false;
+        }
+        if ($node instanceof Node\Stmt\ClassMethod || $node instanceof Node\Expr\Closure || $node instanceof Node\Stmt\Function_) {
+            return $this->stmtListMutatesOrAliasesThisTable($node->params, $reflection, $localFunctions, false)
+                || $this->stmtListMutatesOrAliasesThisTable($node->getStmts() ?? [], $reflection, $localFunctions, $node->returnsByRef());
+        }
+        if ($node instanceof Node\Expr\ArrowFunction) {
+            return $this->stmtListMutatesOrAliasesThisTable($node->params, $reflection, $localFunctions, false)
+                || ($node->returnsByRef() && $this->isThisProtectedModelProperty($node->expr))
+                || $this->stmtListMutatesOrAliasesThisTable($node->expr, $reflection, $localFunctions, $node->returnsByRef());
+        }
+        if (($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef)
+            && ($this->lvalueWritesThisTable($node->var)
+                || ($node instanceof Node\Expr\AssignRef && $this->isThisProtectedModelProperty($node->expr))
+                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isThisProtectedModelProperty($node->expr)))
+        ) {
+            return true;
+        }
+        if (($node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec)
+            && $this->lvalueWritesThisTable($node->var)
+        ) {
+            return true;
+        }
+        if ($node instanceof Node\Stmt\Foreach_
+            && (($node->keyVar !== null && $this->lvalueWritesThisTable($node->keyVar))
+                || $this->lvalueWritesThisTable($node->valueVar)
+                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isThisProtectedModelProperty($node->expr)))
+        ) {
+            return true;
+        }
+        if ($node instanceof Node\Stmt\Unset_ && array_any($node->vars, fn (Node\Expr $var): bool => $this->lvalueWritesThisTable($var))) {
+            return true;
+        }
+        if ($node instanceof Node\ArrayItem && $node->byRef && $this->isThisProtectedModelProperty($node->value)) {
+            return true;
+        }
+        if ($inByRefFunction && $node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isThisProtectedModelProperty($node->expr)) {
+            return true;
+        }
+        if ($inByRefFunction && $node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isThisProtectedModelProperty($node->value)) {
+            return true;
+        }
+        if ($node instanceof Node\Expr\CallLike && ! $node->isFirstClassCallable() && $this->modelCallMayMutateThisTable($node, $reflection, $localFunctions)) {
+            return true;
+        }
+
+        return array_any($node->getSubNodeNames(), fn (string $name): bool => $this->stmtListMutatesOrAliasesThisTable($node->{$name}, $reflection, $localFunctions, $inByRefFunction));
+    }
+
+    /** @param array<string, true> $localFunctions */
+    private function modelCallMayMutateThisTable(Node\Expr\CallLike $call, ClassReflection $reflection, array $localFunctions): bool
+    {
+        $hasPriorUnpack = false;
+        foreach ($call->getArgs() as $index => $arg) {
+            if ($this->isThisProtectedModelProperty($arg->value)) {
+                if ($arg->unpack || ($arg->name === null && $hasPriorUnpack)) {
+                    return true;
+                }
+                $variants = $this->resolveModelCallVariants($call, $reflection, $localFunctions);
+                if ($variants === null) {
+                    continue;
+                }
+                if ($this->variantsMayPassArgumentByRef($variants, $arg, $index)) {
+                    return true;
+                }
+            }
+            if ($arg->unpack) {
+                $hasPriorUnpack = true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, true>  $localFunctions
+     * @return list<ParametersAcceptor>|null
+     */
+    private function resolveModelCallVariants(Node\Expr\CallLike $call, ClassReflection $reflection, array $localFunctions): ?array
+    {
+        if ($call instanceof Node\Expr\FuncCall && $call->name instanceof Node\Name) {
+            if ($call->name instanceof Node\Name\FullyQualified) {
+                return $this->reflectionProvider->hasFunction($call->name, null)
+                    ? $this->reflectionProvider->getFunction($call->name, null)->getVariants()
+                    : [];
+            }
+            $namespaced = $call->name->getAttribute('namespacedName');
+            if ($namespaced instanceof Node\Name) {
+                if ($this->reflectionProvider->hasFunction($namespaced, null)) {
+                    return $this->reflectionProvider->getFunction($namespaced, null)->getVariants();
+                }
+                if (isset($localFunctions[strtolower($namespaced->toString())])) {
+                    return [];
+                }
+            }
+
+            return $this->reflectionProvider->hasFunction($call->name, null)
+                ? $this->reflectionProvider->getFunction($call->name, null)->getVariants()
+                : [];
+        }
+        if ($call instanceof Node\Expr\MethodCall && $call->var instanceof Node\Expr\Variable && $call->var->name === 'this' && $call->name instanceof Node\Identifier) {
+            $method = $call->name->toString();
+
+            return $reflection->hasNativeMethod($method) ? $reflection->getNativeMethod($method)->getVariants() : [];
+        }
+        if ($call instanceof Node\Expr\StaticCall && $call->class instanceof Node\Name && $call->name instanceof Node\Identifier) {
+            $targetClass = $this->resolveStaticClassReflection($call->class, $reflection);
+            $method = $call->name->toString();
+
+            return $targetClass !== null && $targetClass->hasNativeMethod($method) ? $targetClass->getNativeMethod($method)->getVariants() : [];
+        }
+        if ($call instanceof Node\Expr\New_ && $call->class instanceof Node\Name) {
+            $targetClass = $this->resolveStaticClassReflection($call->class, $reflection);
+            if ($targetClass === null) {
+                return [];
+            }
+
+            return $targetClass->hasConstructor() ? $targetClass->getConstructor()->getVariants() : null;
+        }
+
+        return [];
+    }
+
+    private function resolveStaticClassReflection(Node\Name $name, ClassReflection $reflection): ?ClassReflection
+    {
+        $raw = $name->toString();
+        $lower = strtolower($raw);
+        if ($lower === 'self' || $lower === 'static') {
+            return $reflection;
+        }
+        if ($lower === 'parent') {
+            return $reflection->getParentClass();
+        }
+
+        return $this->reflectionProvider->hasClass($raw) ? $this->reflectionProvider->getClass($raw) : null;
+    }
+
+    private function lvalueWritesThisTable(Node $expr): bool
+    {
+        if ($this->isThisProtectedModelProperty($expr)) {
+            return true;
+        }
+        if ($expr instanceof Node\Expr\Array_ || $expr instanceof Node\Expr\List_) {
+            foreach ($expr->items as $item) {
+                if ($item !== null && $this->lvalueWritesThisTable($item->value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function lvalueHasByRefBinding(Node $expr): bool
+    {
+        if (! $expr instanceof Node\Expr\Array_ && ! $expr instanceof Node\Expr\List_) {
+            return false;
+        }
+
+        return array_any($expr->items, fn ($item) => $item !== null && ($item->byRef || $this->lvalueHasByRefBinding($item->value)));
+    }
+
+    private function mutatesOrAliasesScopedProperty(Node $node, Scope $scope, bool $modelTarget): bool
+    {
+        if ($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef) {
+            return $this->containsScopedPropertyFetch($node->var, $scope, $modelTarget)
+                || ($node instanceof Node\Expr\AssignRef && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget))
+                || ($node instanceof Node\Expr\Assign && $this->lvalueHasByRefBinding($node->var) && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget));
+        }
+        if ($node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec) {
+            return $this->isScopedPropertyFetch($node->var, $scope, $modelTarget);
+        }
+        if ($node instanceof Node\Expr\Array_ || $node instanceof Node\Expr\List_) {
+            return array_any($node->items, fn (?Node\ArrayItem $item): bool => $item !== null && $item->byRef && $this->isScopedPropertyFetch($item->value, $scope, $modelTarget));
+        }
+        if ($node instanceof Node\Stmt\Foreach_) {
+            return ($node->keyVar !== null && $this->containsScopedPropertyFetch($node->keyVar, $scope, $modelTarget))
+                || $this->containsScopedPropertyFetch($node->valueVar, $scope, $modelTarget)
+                || (($node->byRef || $this->lvalueHasByRefBinding($node->valueVar)) && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget));
+        }
+        if ($node instanceof Node\Stmt\Unset_) {
+            return array_any($node->vars, fn (Node\Expr $var): bool => $this->isScopedPropertyFetch($var, $scope, $modelTarget));
+        }
+        if ($node instanceof Node\Stmt\Return_) {
+            return ! $scope->isInAnonymousFunction()
+                && $scope->getFunction() !== null
+                && ! $scope->getFunction()->returnsByReference()->no()
+                && $node->expr !== null
+                && $this->isScopedPropertyFetch($node->expr, $scope, $modelTarget);
+        }
+        if ($node instanceof Node\Expr\Yield_) {
+            return ! $scope->isInAnonymousFunction()
+                && $scope->getFunction() !== null
+                && ! $scope->getFunction()->returnsByReference()->no()
+                && $node->value !== null
+                && $this->isScopedPropertyFetch($node->value, $scope, $modelTarget);
+        }
+        if ($node instanceof Node\Expr\ArrowFunction) {
+            return $node->byRef && $this->isPotentialScopedPropertyFetchInByRefClosure($node->expr, $node, $scope, $modelTarget);
+        }
+        if ($node instanceof Node\Expr\Closure) {
+            return $node->byRef && $this->closureReturnsOrYieldsScopedProperty($node->getStmts(), $node, $scope, $modelTarget);
+        }
+
+        return false;
+    }
+
+    private function closureReturnsOrYieldsScopedProperty(mixed $node, Node\Expr\Closure $closure, Scope $scope, bool $modelTarget): bool
+    {
+        if ($node === null || is_scalar($node)) {
+            return false;
+        }
+        if (is_array($node)) {
+            return array_any($node, fn (mixed $item): bool => $this->closureReturnsOrYieldsScopedProperty($item, $closure, $scope, $modelTarget));
+        }
+        if (! $node instanceof Node || $node instanceof Node\FunctionLike || $node instanceof Node\Stmt\ClassLike) {
+            return false;
+        }
+        if ($node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isPotentialScopedPropertyFetchInByRefClosure($node->expr, $closure, $scope, $modelTarget)) {
+            return true;
+        }
+        if ($node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isPotentialScopedPropertyFetchInByRefClosure($node->value, $closure, $scope, $modelTarget)) {
+            return true;
+        }
+
+        return array_any($node->getSubNodeNames(), fn (string $name): bool => $this->closureReturnsOrYieldsScopedProperty($node->{$name}, $closure, $scope, $modelTarget));
+    }
+
+    private function isPotentialScopedPropertyFetchInByRefClosure(Node\Expr $expr, Node\Expr\Closure|Node\Expr\ArrowFunction $closure, Scope $scope, bool $modelTarget): bool
+    {
+        while ($expr instanceof Node\Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+        if (! $expr instanceof Node\Expr\PropertyFetch) {
+            return false;
+        }
+        if ($expr->name instanceof Node\Identifier && ! $this->matchesScopedPropertyName($expr->name->toString(), $modelTarget)) {
+            return false;
+        }
+        if ($expr->name instanceof Node\Scalar\String_ && ! $this->matchesScopedPropertyName($expr->name->value, $modelTarget)) {
+            return false;
+        }
+        $targetClass = $modelTarget ? Model::class : QueryBuilder::class;
+        if ($expr->var instanceof Node\Expr\Variable && is_string($expr->var->name)) {
+            $varName = $expr->var->name;
+            foreach ($closure->params as $param) {
+                if ($param->var instanceof Node\Expr\Variable && $param->var->name === $varName) {
+                    return $this->closureParamTypeMayBeTarget($param->type, $scope, $targetClass);
+                }
+            }
+            if ($closure instanceof Node\Expr\Closure) {
+                $captured = array_any($closure->uses, static fn (Node\ClosureUse $use): bool => $use->var->name === $varName);
+                if (! $captured) {
+                    return true;
+                }
+            }
+        }
+        if ($scope->hasExpressionType($expr->var)->yes()) {
+            $varType = $scope->getType($expr->var);
+            if ($this->isA($varType, [$targetClass])) {
+                return true;
+            }
+            if ($varType->getObjectClassNames() !== [] || $varType->isScalar()->yes()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function closureParamTypeMayBeTarget(?Node $type, Scope $scope, string $targetClass): bool
+    {
+        if ($type === null) {
+            return true;
+        }
+        if ($type instanceof Node\Identifier) {
+            return in_array(strtolower($type->toString()), ['object', 'mixed'], true);
+        }
+        if ($type instanceof Node\NullableType) {
+            return $this->closureParamTypeMayBeTarget($type->type, $scope, $targetClass);
+        }
+        if ($type instanceof Node\UnionType) {
+            return array_any($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeTarget($item, $scope, $targetClass));
+        }
+        if ($type instanceof Node\IntersectionType) {
+            return array_all($type->types, fn (Node $item): bool => $this->closureParamTypeMayBeTarget($item, $scope, $targetClass));
+        }
+        if ($type instanceof Node\Name) {
+            $resolved = $scope->resolveName($type);
+            if (! $this->reflectionProvider->hasClass($resolved)) {
+                return true;
+            }
+
+            return new ObjectType($targetClass)->isSuperTypeOf(new ObjectType($resolved))->yes()
+                || new ObjectType($resolved)->isSuperTypeOf(new ObjectType($targetClass))->yes();
+        }
+
+        return true;
+    }
+
+    private function callPassesScopedPropertyByRef(Node\Expr\CallLike $call, Scope $scope, bool $modelTarget): bool
+    {
+        if ($call->isFirstClassCallable()) {
+            return false;
+        }
+        $hasPriorUnpack = false;
+        foreach ($call->getArgs() as $index => $arg) {
+            if ($this->isScopedPropertyFetch($arg->value, $scope, $modelTarget)) {
+                if ($arg->unpack || ($arg->name === null && $hasPriorUnpack)) {
+                    return true;
+                }
+                $variants = $this->resolveCallVariants($call, $scope);
+                if ($variants === null) {
+                    continue;
+                }
+                if ($this->variantsMayPassArgumentByRef($variants, $arg, $index)) {
+                    return true;
+                }
+            }
+            if ($arg->unpack) {
+                $hasPriorUnpack = true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<ParametersAcceptor>|null */
+    private function resolveCallVariants(Node\Expr\CallLike $call, Scope $scope): ?array
+    {
+        if ($call instanceof Node\Expr\FuncCall) {
+            if ($call->name instanceof Node\Name) {
+                return $this->reflectionProvider->hasFunction($call->name, $scope)
+                    ? $this->reflectionProvider->getFunction($call->name, $scope)->getVariants()
+                    : [];
+            }
+            $callableType = $scope->getType($call->name);
+
+            return $callableType->isCallable()->yes() ? $callableType->getCallableParametersAcceptors($scope) : [];
+        }
+        if (($call instanceof Node\Expr\MethodCall || $call instanceof Node\Expr\NullsafeMethodCall) && $call->name instanceof Node\Identifier) {
+            return $scope->getMethodReflection($scope->getType($call->var), $call->name->toString())?->getVariants() ?? [];
+        }
+        if ($call instanceof Node\Expr\StaticCall && $call->name instanceof Node\Identifier) {
+            return $scope->getMethodReflection($this->receiverType($call, $scope), $call->name->toString())?->getVariants() ?? [];
+        }
+        if ($call instanceof Node\Expr\New_ && $call->class instanceof Node\Name) {
+            $className = $scope->resolveName($call->class);
+            if (! $this->reflectionProvider->hasClass($className)) {
+                return [];
+            }
+            $classRef = $this->reflectionProvider->getClass($className);
+
+            return $classRef->hasConstructor() ? $classRef->getConstructor()->getVariants() : null;
+        }
+
+        return [];
+    }
+
+    /** @param list<ParametersAcceptor> $variants */
+    private function variantsMayPassArgumentByRef(array $variants, Node\Arg $arg, int $index): bool
+    {
+        if ($variants === []) {
+            return true;
+        }
+        foreach ($variants as $variant) {
+            $params = $variant->getParameters();
+            $matched = null;
+            if ($arg->name !== null) {
+                $targetName = $arg->name->toString();
+                foreach ($params as $param) {
+                    if ($param->getName() === $targetName) {
+                        $matched = $param;
+
+                        break;
+                    }
+                }
+                if ($matched === null && $params !== []) {
+                    $last = array_last($params);
+                    if ($last->isVariadic()) {
+                        $matched = $last;
+                    }
+                }
+            } elseif (isset($params[$index])) {
+                $matched = $params[$index];
+            } elseif ($params !== []) {
+                $last = array_last($params);
+                if ($last->isVariadic()) {
+                    $matched = $last;
+                }
+            }
+            if ($matched === null || ! $matched->passedByReference()->no()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isThisProtectedModelProperty(Node $expr): bool
+    {
+        return $this->isThisPropertyFetch($expr, 'table', true) || $this->isThisPropertyFetch($expr, 'touches', true);
+    }
+
+    private function isThisPropertyFetch(Node $expr, string $property, bool $matchDynamic = false): bool
+    {
+        while ($expr instanceof Node\Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+        if (! $expr instanceof Node\Expr\PropertyFetch) {
+            return false;
+        }
+        if ($expr->name instanceof Node\Identifier) {
+            return $expr->name->toString() === $property;
+        }
+        if ($expr->name instanceof Node\Scalar\String_) {
+            return $expr->name->value === $property;
+        }
+
+        return $matchDynamic;
+    }
+
+    private function containsScopedPropertyFetch(Node\Expr $expr, Scope $scope, bool $modelTarget): bool
+    {
+        if ($this->isScopedPropertyFetch($expr, $scope, $modelTarget)) {
+            return true;
+        }
+        if ($expr instanceof Node\Expr\Array_ || $expr instanceof Node\Expr\List_) {
+            foreach ($expr->items as $item) {
+                if ($item !== null && $this->containsScopedPropertyFetch($item->value, $scope, $modelTarget)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function isScopedPropertyFetch(Node\Expr $expr, Scope $scope, bool $modelTarget): bool
+    {
+        while ($expr instanceof Node\Expr\ArrayDimFetch) {
+            $expr = $expr->var;
+        }
+        $targetClass = $modelTarget ? Model::class : QueryBuilder::class;
+        if (! $expr instanceof Node\Expr\PropertyFetch || ! $this->isA($scope->getType($expr->var), [$targetClass])) {
+            return false;
+        }
+        if ($expr->name instanceof Node\Identifier) {
+            return $this->matchesScopedPropertyName($expr->name->toString(), $modelTarget);
+        }
+        $name = $this->constantString($scope->getType($expr->name));
+
+        return $name === null || $this->matchesScopedPropertyName($name, $modelTarget);
+    }
+
+    private function matchesScopedPropertyName(string $name, bool $modelTarget): bool
+    {
+        return $modelTarget
+            ? in_array($name, ['table', 'touches'], true)
+            : strtolower($name) === 'from';
     }
 }

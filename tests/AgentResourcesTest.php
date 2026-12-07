@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\AgentResources;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\Project;
 
@@ -17,13 +18,18 @@ it('installs agent context without Boost and preserves consumer instructions', f
         expect($guidelines)->toStartWith("# Project policy\n\nKeep consumer instructions.\n")
             ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->')
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'))
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/bootstrap-and-conversion.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md'))
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'))
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/verification-and-ci.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/verification-and-ci.md'))
             ->and($installer->changes())->toBe([])
             ->and($installer->drift())->toBe([]);
         file_put_contents($project->root.'/AGENTS.md', str_replace('vendor/bin/dune rules', 'skip rules', (string) $guidelines));
         unlink($project->root.'/.agents/skills/dune-development/SKILL.md');
-        expect(implode("\n", $installer->drift()))->toContain('AGENTS.md', '.agents/skills/dune-development/SKILL.md');
+        unlink($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md');
+        expect(implode("\n", $installer->drift()))->toContain('AGENTS.md', '.agents/skills/dune-development/SKILL.md', '.agents/skills/dune-development/references/rules-and-remediation.md');
         $installer->install();
         expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($guidelines)
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'))
             ->and($installer->drift())->toBe([]);
     });
 });
@@ -51,7 +57,8 @@ it('reconciles native and Boost guidelines while preserving other content and sk
             ->and($installer->changes())->toBe([])
             ->and($installer->drift())->toBe([]);
         foreach (['.agents', '.claude', '.cursor', '.github'] as $directory) {
-            expect(file_get_contents($project->root.'/'.$directory.'/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'));
+            expect(file_get_contents($project->root.'/'.$directory.'/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'))
+                ->and(file_get_contents($project->root.'/'.$directory.'/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'));
         }
         file_put_contents($file, str_replace($canonical, '', $content));
         unlink($project->root.'/boost.json');
@@ -87,9 +94,11 @@ it('removes deselected agent resources without leaving obsolete guidelines or de
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         expect($installer->changes())->toMatchArray([
             'CLAUDE.md' => 'update',
+            '.claude/skills/dune-development/references/rules-and-remediation.md' => 'delete',
             '.claude/skills/dune-development/SKILL.md' => 'delete',
+            '.cursor/skills/dune-development/references/rules-and-remediation.md' => 'delete',
             '.cursor/skills/dune-development/SKILL.md' => 'delete',
-        ])->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', '.claude/skills/dune-development/SKILL.md');
+        ])->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', '.claude/skills/dune-development/SKILL.md', '.claude/skills/dune-development/references/rules-and-remediation.md');
         $installer->install();
         expect(is_dir($project->root.'/.claude/skills/dune-development'))->toBeFalse()
             ->and(is_dir($project->root.'/.cursor/skills/dune-development'))->toBeFalse()
@@ -147,9 +156,12 @@ it('deletes Dune-only Claude instructions and empty deselected skill directories
         $installer = new Installer($project);
         $installer->install();
         unlink($root.'/.cursor/skills/dune-development/SKILL.md');
+        array_map(unlink(...), glob($root.'/.cursor/skills/dune-development/references/*.md') ?: []);
+        expect(is_dir($root.'/.cursor/skills/dune-development/references'))->toBeTrue();
         unlink($root.'/boost.json');
         expect($installer->changes())->toMatchArray([
             'CLAUDE.md' => 'delete',
+            '.claude/skills/dune-development/references/rules-and-remediation.md' => 'delete',
             '.claude/skills/dune-development/SKILL.md' => 'delete',
             '.cursor/skills/dune-development/SKILL.md' => 'delete',
         ])->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', '.cursor/skills/dune-development/SKILL.md');
@@ -188,7 +200,7 @@ it('preflights every managed ancestor before modifying any file', function (stri
             ->and(file_exists($root.'/.dune/phpstan.neon'))->toBeFalse()
             ->and(file_exists($root.'/AGENTS.md'))->toBeFalse();
     });
-})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.dune', '.github/workflows']);
+})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.agents/skills/dune-development/references', '.dune', '.github/workflows']);
 
 it('requires actual Composer JSON objects and lists', function (string $extra): void {
     duneFixture(duneApp([
@@ -218,7 +230,9 @@ it('leaves Boost-only agent names to Boost and accepts empty JSON lists', functi
         $installer = new Installer($project);
         $installer->install();
         expect(is_file($project->root.'/.agents/skills/dune-development/SKILL.md'))->toBeTrue()
+            ->and(is_file($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBeTrue()
             ->and(is_file($project->root.'/.cursor/skills/dune-development/SKILL.md'))->toBeTrue()
+            ->and(is_file($project->root.'/.cursor/skills/dune-development/references/rules-and-remediation.md'))->toBeTrue()
             ->and(is_file($project->root.'/CLAUDE.md'))->toBeFalse()
             ->and($installer->drift())->toBe([]);
     });
@@ -251,5 +265,67 @@ it('cleans only local separators while leaving unrelated consumer formatting int
         $installer->install();
         expect(file_get_contents($project->root.'/CLAUDE.md'))->toBe($before."\n\n".$after)
             ->and($installer->drift())->toBe([]);
+    });
+});
+
+it('rejects unexpected files and symlinks inside reserved skill references directories before writing', function (): void {
+    duneFixture(duneApp([
+        '.agents/skills/dune-development/references/custom.md' => 'Consumer reference notes',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect(fn () => $installer->changes())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .agents/skills/dune-development/references')
+            ->and(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .agents/skills/dune-development/references')
+            ->and(fn () => $installer->drift())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .agents/skills/dune-development/references')
+            ->and(is_file($project->root.'/AGENTS.md'))->toBeFalse();
+    });
+
+    duneFixture(duneApp([
+        '.cursor/skills/dune-development/references/custom.md' => 'Deselected reference notes',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        expect(fn () => $installer->changes())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .cursor/skills/dune-development/references')
+            ->and(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .cursor/skills/dune-development/references')
+            ->and(fn () => $installer->drift())->toThrow(RuntimeException::class, 'Unexpected files in reserved Dune skill directory: .cursor/skills/dune-development/references')
+            ->and(is_file($project->root.'/AGENTS.md'))->toBeFalse();
+    });
+
+    duneFixture(duneApp(), function (Project $project): void {
+        $root = $project->root;
+        mkdir($root.'/.agents/skills/dune-development', 0775, true);
+        symlink($root, $root.'/.agents/skills/dune-development/references');
+        $installer = new Installer($project);
+        expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unsafe Dune agent resource: .agents/skills/dune-development/references')
+            ->and(is_file($root.'/AGENTS.md'))->toBeFalse();
+
+        unlink($root.'/.agents/skills/dune-development/references');
+        mkdir($root.'/.cursor/skills/dune-development/references', 0775, true);
+        symlink($root.'/composer.json', $root.'/.cursor/skills/dune-development/references/rules-and-remediation.md');
+        expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unsafe Dune agent resource: .cursor/skills/dune-development/references/rules-and-remediation.md')
+            ->and(is_file($root.'/AGENTS.md'))->toBeFalse();
+    });
+});
+
+it('validates canonical reference completeness and rejects symlinked canonical package resources', function (): void {
+    duneFixture([], function (Project $project): void {
+        $pkg = $project->root.'/pkg';
+        $refsDir = $pkg.'/resources/boost/skills/dune-development/references';
+        mkdir($pkg.'/resources/boost/guidelines', 0775, true);
+        mkdir($refsDir, 0775, true);
+        copy(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php', $pkg.'/resources/boost/guidelines/core.blade.php');
+        copy(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md', $pkg.'/resources/boost/skills/dune-development/SKILL.md');
+        foreach (AgentResources::SKILL_REFERENCES as $name) {
+            copy(dirname(__DIR__).'/resources/boost/skills/dune-development/references/'.$name, $refsDir.'/'.$name);
+        }
+
+        expect(array_keys(AgentResources::canonicalSkillResources($pkg)))->toContain('SKILL.md', 'references/verification-and-ci.md');
+
+        $missingTarget = $refsDir.'/verification-and-ci.md';
+        unlink($missingTarget);
+        expect(fn () => AgentResources::canonicalSkillResources($pkg))
+            ->toThrow(RuntimeException::class, 'Missing or unexpected canonical Dune skill references.');
+
+        symlink(dirname(__DIR__).'/resources/boost/skills/dune-development/references/verification-and-ci.md', $missingTarget);
+        expect(fn () => AgentResources::canonicalSkillResources($pkg))
+            ->toThrow(RuntimeException::class, 'Unsafe canonical Dune resource: skills/dune-development/references/verification-and-ci.md');
     });
 });

@@ -1,17 +1,24 @@
 {
     "name": "aiarmada/dune",
-    "description": "Executable Laravel Dune architecture governance and Boost guidelines",
+    "description": "Executable Laravel Dune architecture governance and native agent resources with optional Boost integration",
     "type": "library",
     "license": "MIT",
     "require": {
         "php": "^8.5",
-        "nikic/php-parser": "^5.0",
-        "phpstan/phpstan": "^2.3.5",
+        "ext-dom": "*",
+        "ext-libxml": "*",
+        "ext-tokenizer": "*",
         "larastan/larastan": "^3.0",
         "laravel/pint": "^1.0",
-        "rector/rector": "^2.0",
+        "league/commonmark": "^2.8.1",
+        "nikic/php-parser": "^5.0",
         "pestphp/pest": "^5.3.7",
+        "phpstan/phpstan": "^2.3.5",
+        "rector/rector": "^2.0",
         "symfony/process": "^8.1.12"
+    },
+    "require-dev": {
+        "laravel/framework": "^13.45"
     },
     "autoload": {
         "psr-4": {
