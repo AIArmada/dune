@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use Closure;
+use Illuminate\Routing\RedirectController;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollection;
-use Illuminate\Routing\RedirectController;
 use Illuminate\Routing\Router;
 use Illuminate\Routing\ViewController;
 use Illuminate\Support\ServiceProvider;
