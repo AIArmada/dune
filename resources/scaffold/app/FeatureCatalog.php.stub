@@ -20,6 +20,10 @@ final class FeatureCatalog
     {
         $override = $_SERVER['APP_PLATFORM_CACHE'] ?? $_ENV['APP_PLATFORM_CACHE'] ?? getenv('APP_PLATFORM_CACHE');
         if (is_string($override) && $override !== '') {
+            $segments = explode('/', DIRECTORY_SEPARATOR === '\\' ? str_replace('\\', '/', $override) : $override);
+            if (str_contains($override, "\0") || in_array('..', $segments, true)) {
+                throw new RuntimeException('Invalid platform cache path.');
+            }
             $isAbsolute = str_starts_with($override, '/')
                 || (DIRECTORY_SEPARATOR === '\\' && (str_starts_with($override, '\\') || preg_match('/^[A-Za-z]:[\/\\\\]/', $override) === 1));
             if ($isAbsolute) {
@@ -73,10 +77,19 @@ final class FeatureCatalog
                 continue;
             }
             $current .= '/'.$segment;
-            if (is_link($current)) {
+            if (is_link($current) && ! self::isDarwinSystemAlias($current)) {
                 throw new RuntimeException('Symlinked platform cache.');
             }
         }
+    }
+
+    private static function isDarwinSystemAlias(string $path): bool
+    {
+        return PHP_OS_FAMILY === 'Darwin' && match ($path) {
+            '/tmp' => realpath($path) === '/private/tmp',
+            '/var' => realpath($path) === '/private/var',
+            default => false,
+        };
     }
 
     /** @return array{features: array<string, string>, owners: array<string, string>, writes: array<string, list<string>>, extensions: array<string, list<class-string>>} */
@@ -88,10 +101,10 @@ final class FeatureCatalog
         }
         $file = self::cachePath($root);
         $cacheKey = $root.'|'.$file;
+        self::assertNoSymlink($file, $root);
         if (isset(self::$memory[$cacheKey])) {
             return self::$memory[$cacheKey];
         }
-        self::assertNoSymlink($file, $root);
         if (is_file($file)) {
             /** @var mixed $cached */
             $cached = require $file;

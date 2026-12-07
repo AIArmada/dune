@@ -22,3 +22,18 @@ jobs:
       - run: composer ci
         env:
           DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES || '1' }}
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: vendor/bin/pest tests/PlatformPathSafetyTest.php --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
