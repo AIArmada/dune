@@ -20,7 +20,11 @@ final class FeatureCatalog
     {
         $override = $_SERVER['APP_PLATFORM_CACHE'] ?? $_ENV['APP_PLATFORM_CACHE'] ?? getenv('APP_PLATFORM_CACHE');
         if (is_string($override) && $override !== '') {
-            return $override;
+            if (str_starts_with($override, '/') || str_starts_with($override, '\\') || preg_match('/^[A-Za-z]:[\/\\\\]/', $override) === 1) {
+                return $override;
+            }
+
+            return rtrim($root, '/\\').'/'.ltrim($override, '/\\');
         }
 
         return rtrim($root, '/').'/bootstrap/cache/platform.php';

@@ -174,6 +174,20 @@ PHP,
             ->and(file_get_contents($project->root.'/bootstrap/cache/config.php'))->toBe('<?php return ["live" => "config"];')
             ->and(file_get_contents($project->root.'/bootstrap/cache/routes-v7.php'))->toBe('<?php return ["live" => "routes"];');
 
+        $sibling = dirname($project->root).'/sibling-cwd-'.bin2hex(random_bytes(4));
+        mkdir($sibling, 0775, true);
+        try {
+            $pathProbe = new Process(
+                [PHP_BINARY, '-r', 'require '.var_export($project->root.'/vendor/autoload.php', true).'; echo App\\Platform\\FeatureCatalog::cachePath('.var_export($project->root, true).');'],
+                $sibling,
+                ['APP_PLATFORM_CACHE' => 'bootstrap/cache/custom.php'],
+            );
+            $pathProbe->mustRun();
+            expect($pathProbe->getOutput())->toBe($project->root.'/bootstrap/cache/custom.php');
+        } finally {
+            @rmdir($sibling);
+        }
+
         file_put_contents($project->root.'/app/Platform/FeatureCatalog.php', '<?php declare(strict_types=1); namespace App\Platform; final class FeatureCatalog { public static function cachePath(string $root): string { return $root."/bootstrap/cache/platform.php"; } }');
         $executor = new class implements ProcessExecutor
         {
@@ -245,7 +259,7 @@ it('captures expanded middleware with -vv, rejects empty feature middleware, and
         expect($runner->run(['cache:check']))->toBe(1)
             ->and($executor->routeListCommand)->toContain('--json', '-vv');
 
-        $viewExecutor = new class implements ProcessExecutor
+        $sharedControllerExecutor = new class implements ProcessExecutor
         {
             public function execute(array $command, string $directory, array $environment): int
             {
@@ -265,11 +279,37 @@ it('captures expanded middleware with -vv, rejects empty feature middleware, and
                 }
 
                 return json_encode([
-                    ['method' => 'GET|HEAD', 'uri' => 'promo', 'action' => '\Illuminate\Routing\ViewController', 'path' => null, 'vendor' => false, 'middleware' => []],
+                    ['method' => 'GET|HEAD', 'uri' => 'shared', 'action' => 'App\Shared\SharedController@show', 'path' => null, 'middleware' => []],
                 ], JSON_THROW_ON_ERROR);
             }
         };
-        expect(new Runner($project->root, $viewExecutor)->run(['cache:check']))->toBe(1);
+        expect(new Runner($project->root, $sharedControllerExecutor)->run(['cache:check']))->toBe(1);
+
+        $vendorRedirectExecutor = new class implements ProcessExecutor
+        {
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                foreach (['platform:cache' => 'APP_PLATFORM_CACHE', 'config:cache' => 'APP_CONFIG_CACHE', 'route:cache' => 'APP_ROUTES_CACHE'] as $artisan => $key) {
+                    if ($command[2] === $artisan) {
+                        file_put_contents($environment[$key], 'test');
+                    }
+                }
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                if (($command[1] ?? null) === '-r') {
+                    return $environment['APP_PLATFORM_CACHE'];
+                }
+
+                return json_encode([
+                    ['method' => 'ANY', 'uri' => 'package-shortcut', 'action' => 'Illuminate\Routing\RedirectController', 'path' => null, 'middleware' => []],
+                ], JSON_THROW_ON_ERROR);
+            }
+        };
+        expect(new Runner($project->root, $vendorRedirectExecutor)->run(['cache:check']))->toBe(0);
 
         $bracketTmp = $project->root.'/cache[fixture]';
         mkdir($bracketTmp, 0700);

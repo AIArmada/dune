@@ -129,6 +129,16 @@ final readonly class Architecture
 
         $parsed = [];
         $classes = [];
+        /** @var array<string, list<string>> $classTraitUses */
+        $classTraitUses = [];
+        /** @var list<array{0: string, 1: list<string>}> $anonymousModelTraits */
+        $anonymousModelTraits = [];
+        /** @var array<string, list<string>> $traitUses */
+        $traitUses = [];
+        /** @var array<string, true> $traitHasUsers */
+        $traitHasUsers = [];
+        /** @var array<string, true> $modelTraits */
+        $modelTraits = [];
         $finder = new NodeFinder;
         foreach ($targets as $target) {
             $file = $target['file'];
@@ -141,14 +151,55 @@ final readonly class Architecture
             $parsed[$file] = ['code' => $code, 'ast' => $ast];
             $source = $target['catalog']?->source;
             $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
-            foreach ($finder->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
-                if ($class->name === null) {
-                    continue;
+            foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $classLike) {
+                $usedTraits = self::directUsedTraits($classLike);
+                if ($classLike instanceof Node\Stmt\Class_) {
+                    if ($classLike->name !== null) {
+                        $declared = isset($classLike->namespacedName) ? $classLike->namespacedName->toString() : $classLike->name->toString();
+                        $classes[$declared] = ['parent' => $classLike->extends?->toString(), 'relative' => $relative];
+                        if ($usedTraits !== []) {
+                            $classTraitUses[$declared] = $usedTraits;
+                        }
+                    } elseif ($classLike->extends !== null && $usedTraits !== []) {
+                        $anonymousModelTraits[] = [$classLike->extends->toString(), $usedTraits];
+                    }
+                    foreach ($usedTraits as $traitName) {
+                        $traitHasUsers[$traitName] = true;
+                    }
+                } elseif ($classLike instanceof Node\Stmt\Trait_ && $classLike->name !== null) {
+                    $declaredTrait = isset($classLike->namespacedName) ? $classLike->namespacedName->toString() : $classLike->name->toString();
+                    foreach ($usedTraits as $traitName) {
+                        $traitUses[$declaredTrait][] = $traitName;
+                        $traitHasUsers[$traitName] = true;
+                    }
                 }
-                $declared = isset($class->namespacedName) ? $class->namespacedName->toString() : $class->name->toString();
-                $classes[$declared] = ['parent' => $class->extends?->toString(), 'relative' => $relative];
             }
         }
+        foreach ($classTraitUses as $className => $usedTraits) {
+            if (self::isEloquentModel($className, $classes)) {
+                foreach ($usedTraits as $traitName) {
+                    $modelTraits[$traitName] = true;
+                }
+            }
+        }
+        foreach ($anonymousModelTraits as [$parent, $usedTraits]) {
+            if (self::isEloquentModel($parent, $classes)) {
+                foreach ($usedTraits as $traitName) {
+                    $modelTraits[$traitName] = true;
+                }
+            }
+        }
+        do {
+            $changed = false;
+            foreach (array_keys($modelTraits) as $modelTrait) {
+                foreach ($traitUses[$modelTrait] ?? [] as $nestedTrait) {
+                    if (! isset($modelTraits[$nestedTrait])) {
+                        $modelTraits[$nestedTrait] = true;
+                        $changed = true;
+                    }
+                }
+            }
+        } while ($changed);
 
         $alwaysLoadedByPrefix = [];
         $manifestAutoloads = $this->project->autoloadFilesByManifest();
@@ -174,7 +225,7 @@ final readonly class Architecture
             foreach ($alwaysLoadedByPrefix[$manifestPrefix] ?? [] as $functionName => $present) {
                 $localFunctions[$functionName] = $present;
             }
-            array_push($errors, ...$this->inspect($file, $parsed[$file]['code'], $parsed[$file]['ast'], $target['catalog'], $sources, $application, $classes, $localFunctions));
+            array_push($errors, ...$this->inspect($file, $parsed[$file]['code'], $parsed[$file]['ast'], $target['catalog'], $sources, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
         }
 
         return array_values(array_unique($errors));
@@ -185,9 +236,11 @@ final readonly class Architecture
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  array<string, array{parent: ?string, relative: string}>  $classes
      * @param  array<string, true>  $functions
+     * @param  array<string, true>  $modelTraits
+     * @param  array<string, true>  $traitHasUsers
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, ?string $application, array $classes, array $functions): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, ?string $application, array $classes, array $functions, array $modelTraits, array $traitHasUsers): array
     {
         $errors = [];
         $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
@@ -432,7 +485,7 @@ final readonly class Architecture
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Expr\StaticCall::class) as $call) {
-            $this->checkStaticCall($call, $source, $action, $externalBoundary, $packageRuntime, $classes, $report);
+            $this->checkStaticCall($call, $source, $action, $externalBoundary, $packageRuntime, $classes, $modelTraits, $traitHasUsers, $report);
         }
         foreach (token_get_all($code) as $token) {
             if (! is_array($token) || ! in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
@@ -459,6 +512,8 @@ final readonly class Architecture
     /**
      * @param  array{namespace: string, path: string, application: bool}|null  $source
      * @param  array<string, array{parent: ?string, relative: string}>  $classes
+     * @param  array<string, true>  $modelTraits
+     * @param  array<string, true>  $traitHasUsers
      * @param  callable(string, int, string): void  $report
      */
     private function checkStaticCall(
@@ -468,6 +523,8 @@ final readonly class Architecture
         bool $externalBoundary,
         bool $packageRuntime,
         array $classes,
+        array $modelTraits,
+        array $traitHasUsers,
         callable $report,
     ): void {
         if (! $call->class instanceof Node\Name || ! $call->name instanceof Node\Identifier) {
@@ -476,6 +533,7 @@ final readonly class Architecture
         $enclosingClass = self::enclosingClass($call);
         $rawClass = $call->class->toString();
         $lowerClass = strtolower($rawClass);
+        $method = strtolower($call->name->toString());
         $enclosingName = $enclosingClass !== null && $enclosingClass->name !== null
             ? (isset($enclosingClass->namespacedName) ? $enclosingClass->namespacedName->toString() : $enclosingClass->name->toString())
             : null;
@@ -484,17 +542,21 @@ final readonly class Architecture
             $anonymousModel = $enclosingClass instanceof Node\Stmt\Class_ && $enclosingClass->name === null && $enclosingClass->extends !== null
                 ? self::isEloquentModel($enclosingClass->extends->toString(), $classes)
                 : false;
-            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_;
+            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_
+                && ! self::traitDeclaresMethod($enclosingClass, $method)
+                && (($enclosingName !== null && isset($modelTraits[$enclosingName]))
+                    || ($enclosingName !== null && ! isset($traitHasUsers[$enclosingName])));
         } elseif ($lowerClass === 'parent') {
             $class = ($enclosingClass instanceof Node\Stmt\Class_ ? $enclosingClass->extends?->toString() : null) ?? $rawClass;
             $anonymousModel = false;
-            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_;
+            $traitSelfCall = $enclosingClass instanceof Node\Stmt\Trait_
+                && (($enclosingName !== null && isset($modelTraits[$enclosingName]))
+                    || ($enclosingName !== null && ! isset($traitHasUsers[$enclosingName])));
         } else {
             $class = self::GLOBAL_CLASS_ALIASES[$lowerClass] ?? $rawClass;
             $anonymousModel = false;
             $traitSelfCall = false;
         }
-        $method = strtolower($call->name->toString());
         if ($action && in_array($class, [App::class, Container::class], true) && in_array($method, ['make', 'makewith', 'resolve', 'get', 'getinstance', 'call'], true)) {
             $report('banned-footgun', $call->getStartLine(), 'Inject action dependencies rather than resolving them from the container.');
         }
@@ -508,6 +570,27 @@ final readonly class Architecture
         if ($source !== null && ! $externalBoundary && in_array($class, [Http::class, Process::class, File::class], true)) {
             $report('layer-direction', $call->getStartLine(), 'Move external integration into Host or Drivers and depend on its contract.');
         }
+    }
+
+    /** @return list<string> */
+    private static function directUsedTraits(Node\Stmt\ClassLike $classLike): array
+    {
+        $traits = [];
+        foreach ($classLike->stmts as $stmt) {
+            if (! $stmt instanceof Node\Stmt\TraitUse) {
+                continue;
+            }
+            foreach ($stmt->traits as $trait) {
+                $traits[] = $trait->toString();
+            }
+        }
+
+        return $traits;
+    }
+
+    private static function traitDeclaresMethod(Node\Stmt\Trait_ $trait, string $lowerMethod): bool
+    {
+        return array_any($trait->getMethods(), static fn (Node\Stmt\ClassMethod $method): bool => strtolower($method->name->toString()) === $lowerMethod);
     }
 
     private static function enclosingClass(Node $node): ?Node\Stmt\ClassLike

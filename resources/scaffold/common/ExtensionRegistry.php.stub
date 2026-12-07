@@ -28,6 +28,7 @@ final readonly class ExtensionRegistry
     {
         $resolved = [];
         foreach ($this->classesFor($slot) as $class) {
+            /** @var mixed $instance */
             $instance = $this->container->make($class);
             if (! is_object($instance) || ($expectedInterface !== null && ! $instance instanceof $expectedInterface)) {
                 throw new RuntimeException('Invalid extension '.$class.' in slot '.$slot.'.');

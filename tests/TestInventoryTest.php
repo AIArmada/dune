@@ -264,6 +264,7 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
             'tests/BetaTest.php' => "<?php declare(strict_types=1);\nit('beta', fn () => expect(true)->toBeTrue());\n",
             'tests/GammaTest.php' => "<?php declare(strict_types=1);\nit('gamma', fn () => expect(true)->toBeTrue());\n",
             'tests/DeltaTest.php' => "<?php declare(strict_types=1);\nit('delta', fn () => expect(true)->toBeTrue());\n",
+            'tests/NativeTest.php' => "<?php declare(strict_types=1);\nnamespace Tests;\nuse PHPUnit\\Framework\\TestCase;\nfinal class NativeTest extends TestCase { public function testNative(): void { self::assertTrue(true); } }\n",
         ];
 
         $writeCheckout = static function (string $dir) use ($files, $vendorTarget): void {
@@ -295,5 +296,44 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
         $metadata = json_decode((string) file_get_contents($discoveryDir.'/metadata.json'), true, 512, JSON_THROW_ON_ERROR);
         expect($metadata['pestRoot'])->toBe($sharedPestRoot)
             ->and(new Runner($checkoutA, $executor)->run(['tests:reconcile', $discoveryDir, $shard1Dir, $shard2Dir]))->toBe(0);
+    });
+});
+
+it('does not strip Pest root prefixes from native PHPUnit test classes during reconciliation', function (): void {
+    duneFixture(duneApp([
+        'tests/NativeTest.php' => '<?php declare(strict_types=1);',
+        'tests/DatasetTest.php' => '<?php declare(strict_types=1);',
+    ]), function (Project $project): void {
+        $inventory = new TestInventory($project);
+        $discoveryRoot = '/workspace/checkout-a';
+        $shardRoot = '/workspace/Cases';
+        $sharedPestRoot = '/workspace';
+
+        $discovery = '<testSuite><tests>'
+            .'<testClass name="Cases\NativeTest" file="'.$discoveryRoot.'/tests/NativeTest.php">'
+            .'<testMethod id="Cases\NativeTest::testNative" name="testNative"/>'
+            .'</testClass>'
+            .'<testClass name="P\Tests\DatasetTest" file="'.$discoveryRoot.'/tests/DatasetTest.php">'
+            .'<testMethod id="P\Tests\DatasetTest::it works" name="it works"/>'
+            .'</testClass>'
+            .'</tests></testSuite>';
+        $identities = [
+            'Cases\NativeTest::testNative' => 'Cases\NativeTest::testNative',
+            'P\Tests\DatasetTest::it works' => 'Tests\DatasetTest::it works',
+        ];
+        $junit = '<testsuites><testsuite>'
+            .'<testcase class="Cases\NativeTest" name="testNative" file="'.$shardRoot.'/tests/NativeTest.php"/>'
+            .'<testcase class="Cases\Tests\DatasetTest" name="it works" file="'.$shardRoot.'/tests/DatasetTest.php"/>'
+            .'</testsuite></testsuites>';
+
+        expect($inventory->distributedExecutionErrors(
+            $discovery,
+            [$junit],
+            $identities,
+            $discoveryRoot,
+            [$shardRoot],
+            $sharedPestRoot,
+            [$sharedPestRoot],
+        ))->toBe([]);
     });
 });

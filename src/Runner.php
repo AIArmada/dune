@@ -70,7 +70,7 @@ final readonly class Runner
             'tests' => $this->tests(),
             'test', 'ci' => $this->ci(),
             'ci:prepare' => $this->prepareCi(),
-            'routes:snapshot' => $this->artisan(['route:list', '--json', '-vv'], ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php']),
+            'routes:snapshot' => $this->routesSnapshot(),
             'cache:check' => $this->cacheCheck(),
             'inventory' => $this->output($this->inventory()),
             'rules' => $this->output(Architecture::RULES),
@@ -499,7 +499,7 @@ final readonly class Runner
             if ($result === 0) {
                 $afterRaw = $this->captureRawRoutes($environment);
                 $comparison = RouteSnapshot::compare($before, RouteSnapshot::decode($afterRaw));
-                [$featureNamespaces, $featurePaths] = $this->featurePrefixes();
+                [$featureNamespaces, $featurePaths] = $this->projectRoutePrefixes();
                 $emptyFeatureMiddleware = array_values(array_unique([
                     ...RouteSnapshot::emptyFeatureMiddlewareRoutes($beforeRaw, $featureNamespaces, $featurePaths),
                     ...RouteSnapshot::emptyFeatureMiddlewareRoutes($afterRaw, $featureNamespaces, $featurePaths),
@@ -579,6 +579,17 @@ final readonly class Runner
         ];
     }
 
+    private function routesSnapshot(): int
+    {
+        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
+
+        return $this->executor->execute(
+            $this->routeSnapshotCommand($root),
+            $root,
+            ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php'],
+        );
+    }
+
     /**
      * @param  array<string, string|false>  $environment
      */
@@ -586,21 +597,31 @@ final readonly class Runner
     {
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
 
-        return $this->executor->capture([PHP_BINARY, 'artisan', 'route:list', '--json', '-vv'], $root, $environment);
+        return $this->executor->capture($this->routeSnapshotCommand($root), $root, $environment);
+    }
+
+    /** @return list<string> */
+    private function routeSnapshotCommand(string $root): array
+    {
+        if (is_file($root.'/bootstrap/app.php') && is_file($root.'/vendor/autoload.php')) {
+            return [PHP_BINARY, dirname(__DIR__).'/bin/route-snapshot.php'];
+        }
+
+        return [PHP_BINARY, 'artisan', 'route:list', '--json', '-vv'];
     }
 
     /** @return array{0: list<string>, 1: list<string>} */
-    private function featurePrefixes(): array
+    private function projectRoutePrefixes(): array
     {
         $namespaces = [];
         $paths = [];
         $appDir = $this->project->applicationDirectory();
         foreach ($this->project->sources() as $source) {
-            $namespaces[] = rtrim($source['namespace'], '\\').'\\Features\\';
+            $namespaces[] = rtrim($source['namespace'], '\\').'\\';
             $sourcePath = rtrim($source['path'], '/');
-            $paths[] = $sourcePath.'/Features/';
+            $paths[] = $sourcePath.'/';
             if ($appDir !== null && $appDir !== '' && str_starts_with($sourcePath, $appDir.'/')) {
-                $paths[] = substr($sourcePath, strlen($appDir) + 1).'/Features/';
+                $paths[] = substr($sourcePath, strlen($appDir) + 1).'/';
             }
         }
 

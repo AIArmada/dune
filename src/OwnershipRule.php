@@ -1217,14 +1217,11 @@ final class OwnershipRule implements Rule
         }
         if ($node instanceof Node\Expr\ArrowFunction) {
             return $this->stmtListMutatesOrAliasesThisTable($node->params, $reflection, $localFunctions, false)
-                || ($node->returnsByRef() && $this->isThisPropertyFetch($node->expr, 'table', true))
+                || ($node->returnsByRef() && $this->isThisProtectedModelProperty($node->expr))
                 || $this->stmtListMutatesOrAliasesThisTable($node->expr, $reflection, $localFunctions, $node->returnsByRef());
         }
-        if ($node instanceof Node\Expr\PropertyFetch && $this->isThisPropertyFetch($node, 'touches')) {
-            return true;
-        }
         if (($node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef)
-            && ($this->lvalueWritesThisTable($node->var) || ($node instanceof Node\Expr\AssignRef && $this->isThisPropertyFetch($node->expr, 'table', true)))
+            && ($this->lvalueWritesThisTable($node->var) || ($node instanceof Node\Expr\AssignRef && $this->isThisProtectedModelProperty($node->expr)))
         ) {
             return true;
         }
@@ -1236,20 +1233,20 @@ final class OwnershipRule implements Rule
         if ($node instanceof Node\Stmt\Foreach_
             && (($node->keyVar !== null && $this->lvalueWritesThisTable($node->keyVar))
                 || $this->lvalueWritesThisTable($node->valueVar)
-                || ($node->byRef && $this->isThisPropertyFetch($node->expr, 'table', true)))
+                || ($node->byRef && $this->isThisProtectedModelProperty($node->expr)))
         ) {
             return true;
         }
         if ($node instanceof Node\Stmt\Unset_ && array_any($node->vars, fn (Node\Expr $var): bool => $this->lvalueWritesThisTable($var))) {
             return true;
         }
-        if ($node instanceof Node\ArrayItem && $node->byRef && $this->isThisPropertyFetch($node->value, 'table', true)) {
+        if ($node instanceof Node\ArrayItem && $node->byRef && $this->isThisProtectedModelProperty($node->value)) {
             return true;
         }
-        if ($inByRefFunction && $node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isThisPropertyFetch($node->expr, 'table', true)) {
+        if ($inByRefFunction && $node instanceof Node\Stmt\Return_ && $node->expr !== null && $this->isThisProtectedModelProperty($node->expr)) {
             return true;
         }
-        if ($inByRefFunction && $node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isThisPropertyFetch($node->value, 'table', true)) {
+        if ($inByRefFunction && $node instanceof Node\Expr\Yield_ && $node->value !== null && $this->isThisProtectedModelProperty($node->value)) {
             return true;
         }
         if ($node instanceof Node\Expr\CallLike && ! $node->isFirstClassCallable() && $this->modelCallMayMutateThisTable($node, $reflection, $localFunctions)) {
@@ -1264,7 +1261,7 @@ final class OwnershipRule implements Rule
     {
         $hasPriorUnpack = false;
         foreach ($call->getArgs() as $index => $arg) {
-            if ($this->isThisPropertyFetch($arg->value, 'table', true)) {
+            if ($this->isThisProtectedModelProperty($arg->value)) {
                 if ($arg->unpack || ($arg->name === null && $hasPriorUnpack)) {
                     return true;
                 }
@@ -1349,7 +1346,7 @@ final class OwnershipRule implements Rule
 
     private function lvalueWritesThisTable(Node $expr): bool
     {
-        if ($this->isThisPropertyFetch($expr, 'table', true)) {
+        if ($this->isThisProtectedModelProperty($expr)) {
             return true;
         }
         if ($expr instanceof Node\Expr\Array_ || $expr instanceof Node\Expr\List_) {
@@ -1599,6 +1596,11 @@ final class OwnershipRule implements Rule
         }
 
         return false;
+    }
+
+    private function isThisProtectedModelProperty(Node $expr): bool
+    {
+        return $this->isThisPropertyFetch($expr, 'table', true) || $this->isThisPropertyFetch($expr, 'touches', true);
     }
 
     private function isThisPropertyFetch(Node $expr, string $property, bool $matchDynamic = false): bool

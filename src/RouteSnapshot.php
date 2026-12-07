@@ -94,10 +94,8 @@ final class RouteSnapshot
                 continue;
             }
             $action = is_string($data['action'] ?? null) ? ltrim($data['action'], '\\') : '';
-            $actionClass = explode('@', $action, 2)[0];
             $path = is_string($data['path'] ?? null) ? str_replace('\\', '/', $data['path']) : '';
-            $isFeature = in_array($actionClass, ['Illuminate\Routing\ViewController', 'Illuminate\Routing\RedirectController'], true)
-                || ($action !== '' && array_any($featureNamespaces, static fn (string $prefix): bool => str_starts_with($action, $prefix)))
+            $isFeature = ($action !== '' && array_any($featureNamespaces, static fn (string $prefix): bool => str_starts_with($action, $prefix)))
                 || ($path !== '' && array_any($featurePaths, static fn (string $prefix): bool => str_starts_with($path, $prefix)));
             if (! $isFeature) {
                 continue;

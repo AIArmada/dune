@@ -9,7 +9,7 @@ After `composer require aiarmada/dune --dev`:
 1. Classify (`extra.dune.application` host; `extra.dune.ci="external"` after deleting `.github/workflows/dune.yml`):
    - **App** (`artisan`): `scaffold:app --apply`; register `App\Platform\PlatformServiceProvider` once in `bootstrap/providers.php`.
    - **Focused pkg**: `scaffold:focused <src> <Name> --apply`.
-   - **Modular pkg**: `scaffold:package <src> --apply`; wire `FeatureCatalog::load($root, __NAMESPACE__, '<src>')`, `ExtensionRegistry`, `FeatureModule` register/boot (no host globals).
+   - **Modular pkg**: `scaffold:package <src> --apply`; wire `FeatureCatalog::load($root, '<RootNs>', '<src>')`, `ExtensionRegistry`, `FeatureModule` register/boot (no host globals).
 2. Tests in `autoload-dev`. Preview `scaffold:*`; upgrade via `scaffold:sync <src> [--apply]`.
 3. Run `install --dry-run && install`, `rules`, `inventory`, `doctor`.
 

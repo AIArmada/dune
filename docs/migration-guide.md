@@ -6,14 +6,14 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
 
 ## Step-by-step adoption plan
 
-1. **Pin a clean git baseline and snapshot existing routes.**
-   In Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
+1. **Pin a clean git baseline, require Dune, and snapshot existing routes.**
+   Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
    ```sh
+   composer require aiarmada/dune --dev
    vendor/bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 
-2. **Install Dune in `require-dev` and normalize Composer autoloading.**
-   - Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo).
+2. **Normalize Composer autoloading and install Dune.**
    - Move test namespaces (`Tests\*`) into `autoload-dev`, move helpers into scanned PSR-4 roots, and set `extra.dune.application` / `extra.dune.ci` if converting a monorepo.
    - Preview and run installer:
      ```sh
@@ -34,7 +34,7 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
    - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
 
 5. **Synchronize agent context atomically.**
-   Replace legacy generic architecture prompts cleanly with Laravel Boost's published `aiarmada/dune` guidelines and `dune-development` skill while keeping your product-specific rules intact.
+   Replace legacy generic architecture prompts cleanly with Dune's published guidelines (`AGENTS.md`, plus `CLAUDE.md` when configured) and `dune-development` skill—`vendor/bin/dune install` and `sync` publish these natively without requiring Laravel Boost, while Boost users can additionally run `php artisan boost:install --guidelines --skills --no-interaction` followed by `vendor/bin/dune sync && vendor/bin/dune doctor` to preserve product-specific instructions cleanly.
 
 6. **Verify full parity and production `--no-dev` boot.**
    ```sh

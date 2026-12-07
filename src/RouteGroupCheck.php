@@ -503,6 +503,10 @@ final class RouteGroupCheck
         $optionsExcludedWasScalar = ! $hasRegistrarExcluded && $hasActionExcludedKey && $actionExcludedIsScalar;
         $optionsMiddlewareFor = $actionMiddlewareFor;
         $optionsExcludedFor = $actionRemovedFor;
+        /** @var list<array<int|string, string>> $dynamicExcludedFor */
+        $dynamicExcludedFor = [];
+        /** @var list<array<int|string, string|true>> $dynamicMiddlewareFor */
+        $dynamicMiddlewareFor = [];
         $effectiveOnly = $hasOptionsOnly ? $optionsOnly : self::initialApiOnlyFilter($routeMethod);
         if (! $hasOptionsOnly && $effectiveOnly !== null && $optionsExcept !== []) {
             $effectiveOnly = array_values(array_diff($effectiveOnly, $optionsExcept));
@@ -521,34 +525,68 @@ final class RouteGroupCheck
             } elseif ($method === 'withoutmiddlewarefor') {
                 $methodsArg = self::actionArgument($postCall->args, 'methods', 0, $hasDynamicExclusion);
                 $middlewareArg = self::actionArgument($postCall->args, 'middleware', 1, $hasDynamicExclusion);
+                if ($methodsArg !== null && self::isNullLiteral($methodsArg->value)) {
+                    continue;
+                }
                 $callMap = [];
                 if ($middlewareArg === null) {
                     $hasDynamicExclusion = true;
                 } else {
                     self::collectExclusionEntries([$middlewareArg], $callMap, $hasDynamicExclusion);
                 }
-                $targets = $methodsArg === null ? ['*'] : (self::collectLiteralStringList($methodsArg->value) ?? ['*']);
-                foreach ($targets as $target) {
-                    $optionsExcludedFor[$target] = $callMap;
+                $targets = $methodsArg === null ? null : self::collectLiteralStringList($methodsArg->value);
+                if ($targets === null) {
+                    $dynamicExcludedFor[] = $callMap;
+                } else {
+                    foreach ($targets as $target) {
+                        $optionsExcludedFor[$target] = $callMap;
+                    }
                 }
             } elseif ($method === 'middleware') {
+                $mwArg = self::actionArgument($postCall->args, 'middleware', 0, $hasDynamicExclusion);
+                if ($mwArg === null) {
+                    $hasDynamicExclusion = true;
+
+                    continue;
+                }
                 $dummyDynamic = false;
-                $optionsMiddleware = self::collectCallMiddlewareMap($postCall->args, $dummyDynamic);
+                $parsed = [];
+                if (! self::parseSingleResourceMiddleware($mwArg->value, $parsed, $dummyDynamic)) {
+                    $hasDynamicExclusion = true;
+
+                    continue;
+                }
+                $optionsMiddleware = $parsed;
                 $optionsMiddlewareSet = true;
                 foreach ($optionsMiddlewareFor as $forMethod => $existingFor) {
                     $optionsMiddlewareFor[$forMethod] = array_values(self::mergeFlatOptionMap($existingFor, $optionsMiddleware));
                 }
+                foreach ($dynamicMiddlewareFor as $dynIdx => $existingFor) {
+                    $dynamicMiddlewareFor[$dynIdx] = array_values(self::mergeFlatOptionMap($existingFor, $optionsMiddleware));
+                }
             } elseif ($method === 'middlewarefor') {
                 $methodsArg = self::actionArgument($postCall->args, 'methods', 0, $hasDynamicExclusion);
                 $middlewareArg = self::actionArgument($postCall->args, 'middleware', 1, $hasDynamicExclusion);
+                if ($methodsArg !== null && self::isNullLiteral($methodsArg->value)) {
+                    continue;
+                }
                 $dummyDynamic = false;
-                $callMap = $middlewareArg === null ? [] : self::collectCallMiddlewareMap([$middlewareArg], $dummyDynamic);
+                $callMap = [];
+                if ($middlewareArg === null || ! self::parseSingleResourceMiddleware($middlewareArg->value, $callMap, $dummyDynamic)) {
+                    $hasDynamicExclusion = true;
+
+                    continue;
+                }
                 $stored = $optionsMiddlewareSet
                     ? array_values(self::mergeFlatOptionMap($optionsMiddleware, $callMap))
                     : $callMap;
-                $targets = $methodsArg === null ? ['*'] : (self::collectLiteralStringList($methodsArg->value) ?? ['*']);
-                foreach ($targets as $target) {
-                    $optionsMiddlewareFor[$target] = $stored;
+                $targets = $methodsArg === null ? null : self::collectLiteralStringList($methodsArg->value);
+                if ($targets === null) {
+                    $dynamicMiddlewareFor[] = $stored;
+                } else {
+                    foreach ($targets as $target) {
+                        $optionsMiddlewareFor[$target] = $stored;
+                    }
                 }
             } elseif ($method === 'only') {
                 $effectiveOnly = self::collectMethodFilterArgs($postCall->args);
@@ -572,9 +610,6 @@ final class RouteGroupCheck
         if ($optionsExcept !== []) {
             $activeMethods = array_values(array_diff($activeMethods, $optionsExcept));
         }
-        if (isset($optionsMiddlewareFor['*']) || isset($optionsExcludedFor['*'])) {
-            $activeMethods[] = '*';
-        }
 
         foreach ($activeMethods as $targetMethod) {
             $methodAdded = $optionsMiddlewareFor[$targetMethod] ?? $optionsMiddleware;
@@ -595,6 +630,26 @@ final class RouteGroupCheck
             if (self::hasMiddlewareCollision($methodEffectiveAdded, $methodEffectiveRemoved)
                 || self::stripsAllMiddleware($methodEffectiveRemoved, self::literalMiddlewareList($methodEffectiveAdded), false)) {
                 return true;
+            }
+
+            foreach ($dynamicExcludedFor as $dynExcluded) {
+                if ($optionsExcludedWasScalar) {
+                    return true;
+                }
+                $dynRemoved = $groupEffectiveRemoved;
+                self::mergeRecursiveEntries($dynRemoved, array_values(self::mergeFlatOptionMap($optionsExcluded, $dynExcluded)));
+                if (self::hasMiddlewareCollision($methodEffectiveAdded, $dynRemoved)
+                    || self::stripsAllMiddleware($dynRemoved, self::literalMiddlewareList($methodEffectiveAdded), false)) {
+                    return true;
+                }
+            }
+
+            foreach ($dynamicMiddlewareFor as $dynAdded) {
+                $dynEffectiveAdded = $groupEffectiveAdded;
+                self::mergeRecursiveEntries($dynEffectiveAdded, $dynAdded);
+                if (self::hasMiddlewareCollision($dynEffectiveAdded, $methodEffectiveRemoved)) {
+                    return true;
+                }
             }
         }
 
@@ -680,30 +735,63 @@ final class RouteGroupCheck
         if ($expr instanceof Node\Scalar\String_) {
             return [$expr->value];
         }
+        $values = self::collectLiteralStringArray($expr);
+
+        return $values === null ? null : array_values($values);
+    }
+
+    /** @return array<int|string, string>|null */
+    private static function collectLiteralStringArray(Node\Expr $expr): ?array
+    {
         if (! $expr instanceof Node\Expr\Array_) {
             return null;
         }
         $values = [];
         foreach ($expr->items as $item) {
             if ($item->unpack) {
-                if (! $item->value instanceof Node\Expr\Array_) {
-                    return null;
-                }
-                $sub = self::collectLiteralStringList($item->value);
+                $sub = self::collectLiteralStringArray($item->value);
                 if ($sub === null) {
                     return null;
                 }
-                array_push($values, ...$sub);
+                foreach ($sub as $subKey => $subVal) {
+                    if (is_int($subKey)) {
+                        $values[] = $subVal;
+                    } else {
+                        $values[$subKey] = $subVal;
+                    }
+                }
 
                 continue;
             }
             if (! $item->value instanceof Node\Scalar\String_) {
                 return null;
             }
-            $values[] = $item->value->value;
+            if ($item->key === null) {
+                $values[] = $item->value->value;
+            } elseif ($item->key instanceof Node\Scalar\String_ || $item->key instanceof Node\Scalar\Int_) {
+                $key = array_key_first([$item->key->value => true]);
+                $values[$key] = $item->value->value;
+            } else {
+                return null;
+            }
         }
 
         return $values;
+    }
+
+    /** @param array<int|string, string|true> $entries */
+    private static function parseSingleResourceMiddleware(Node\Expr $expr, array &$entries, bool &$hasDynamic): bool
+    {
+        if (self::isNullLiteral($expr)) {
+            $entries = [];
+
+            return true;
+        }
+        if ($expr instanceof Node\Expr\Array_) {
+            return self::resolveMiddlewareArray($expr, $entries, $hasDynamic, true);
+        }
+
+        return self::validAttribute('middleware', $expr, $entries, $hasDynamic);
     }
 
     /** @return array{name: string, position: int}|null */
@@ -899,6 +987,9 @@ final class RouteGroupCheck
                 self::collectExclusionMapFromValue($item->value, $removed, $dynamicExclusion);
             } elseif ($isResource && $key === 'excluded_middleware_for') {
                 $removedFor = [];
+                if (self::isNullLiteral($item->value)) {
+                    continue;
+                }
                 if (! $item->value instanceof Node\Expr\Array_) {
                     $dynamicExclusion = true;
 
@@ -911,6 +1002,9 @@ final class RouteGroupCheck
                     continue;
                 }
                 foreach ($forAttrs as $forMethod => $forValue) {
+                    if (self::isNullLiteral($forValue)) {
+                        continue;
+                    }
                     if (! $forValue instanceof Node\Expr\Array_) {
                         $dynamicExclusion = true;
 
@@ -921,20 +1015,23 @@ final class RouteGroupCheck
                     $removedFor[$forMethod] = $perAction;
                 }
             } elseif ($key === 'middleware') {
+                if ($isResource && self::isNullLiteral($item->value)) {
+                    $hasMiddlewareKey = false;
+                    $added = [];
+
+                    continue;
+                }
                 $hasMiddlewareKey = true;
                 $added = [];
                 $dummyDynamic = false;
-                if ($item->value instanceof Node\Expr\Array_) {
-                    $entries = [];
-                    self::resolveMiddlewareArray($item->value, $entries, $dummyDynamic, true);
-                    $added = $entries;
-                } else {
-                    $parsed = [];
-                    self::validAttribute('middleware', $item->value, $parsed, $dummyDynamic);
-                    $added = $parsed;
+                if (! self::parseSingleResourceMiddleware($item->value, $added, $dummyDynamic)) {
+                    $dynamicExclusion = true;
                 }
             } elseif ($isResource && $key === 'middleware_for') {
                 $middlewareFor = [];
+                if (self::isNullLiteral($item->value)) {
+                    continue;
+                }
                 if (! $item->value instanceof Node\Expr\Array_) {
                     $dynamicExclusion = true;
 
@@ -947,12 +1044,15 @@ final class RouteGroupCheck
                     continue;
                 }
                 foreach ($forAttrs as $forMethod => $forValue) {
+                    if (self::isNullLiteral($forValue)) {
+                        continue;
+                    }
                     $dummyDynamic = false;
                     $parsed = [];
-                    if ($forValue instanceof Node\Expr\Array_) {
-                        self::resolveMiddlewareArray($forValue, $parsed, $dummyDynamic, true);
-                    } else {
-                        self::validAttribute('middleware', $forValue, $parsed, $dummyDynamic);
+                    if (! self::parseSingleResourceMiddleware($forValue, $parsed, $dummyDynamic)) {
+                        $dynamicExclusion = true;
+
+                        continue;
                     }
                     $middlewareFor[$forMethod] = $parsed;
                 }
@@ -1016,37 +1116,13 @@ final class RouteGroupCheck
      */
     private static function collectExclusionEntries(array $args, array &$removed, bool &$dynamicRemoved): void
     {
-        if ($args === []) {
+        $arg = self::actionArgument($args, 'middleware', 0, $dynamicRemoved);
+        if ($arg === null) {
             $dynamicRemoved = true;
 
             return;
         }
-        if (count($args) === 1 && $args[0] instanceof Node\Arg && ! $args[0]->unpack) {
-            if (self::isNullLiteral($args[0]->value)) {
-                return;
-            }
-            if ($args[0]->value instanceof Node\Expr\Array_) {
-                self::collectExclusionMapFromValue($args[0]->value, $removed, $dynamicRemoved);
-
-                return;
-            }
-        }
-        foreach ($args as $arg) {
-            $excluded = [];
-            if (! $arg instanceof Node\Arg || $arg->unpack || $arg->value instanceof Node\Expr\Array_ || ! self::validAttribute('middleware', $arg->value, $excluded, $dynamicRemoved)) {
-                $dynamicRemoved = true;
-            } else {
-                foreach ($excluded as $itemKey => $item) {
-                    if (is_string($item)) {
-                        if (is_int($itemKey)) {
-                            $removed[] = $item;
-                        } else {
-                            $removed[$itemKey] = $item;
-                        }
-                    }
-                }
-            }
-        }
+        self::collectExclusionMapFromValue($arg->value, $removed, $dynamicRemoved);
     }
 
     private static function isNullLiteral(Node\Expr $expr): bool

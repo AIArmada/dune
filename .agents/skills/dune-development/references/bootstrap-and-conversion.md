@@ -80,7 +80,7 @@ Always preview without `--apply` first, inspect collisions, then apply:
 - **Modular package**:
   1. `bin/dune scaffold:package <source-root> --apply`.
   2. In the package service provider:
-     - Load catalog via `FeatureCatalog::load($packageRoot, __NAMESPACE__, '<source-dir>')` (3rd parameter defaults to `'src'`; pass e.g. `'lib'` when the package source directory is not `src`).
+     - Load catalog via `FeatureCatalog::load($packageRoot, '<PackageRootNamespace>', '<source-dir>')` using the package's root PSR-4 namespace (pass `__NAMESPACE__` only if the provider lives directly at that root namespace rather than under `Providers\`; 3rd parameter defaults to `'src'`, or e.g. `'lib'`).
      - Bind `ExtensionRegistry` with `$catalog['extensions']`.
      - Validate every `Features\<Name>\FeatureModule` implements `<PkgNamespace>\Platform\FeatureModule` before `register($this->app)` and `boot($this->app)`.
      - Never import `App\*` or mutate host globals (`Model::unguard`, `Model::shouldBeStrict`, `Date::use`, etc.).
@@ -96,11 +96,12 @@ Always preview without `--apply` first, inspect collisions, then apply:
 ## 5. Hard-cutover migration procedure (existing projects)
 
 Do NOT create compatibility shims, legacy aliases, or dual code paths:
-1. Pin git baseline and snapshot current routes (`Laravel` app):
+1. Pin git baseline, require `aiarmada/dune` in root `--dev`, and snapshot current routes (`Laravel` app):
    ```sh
+   composer require aiarmada/dune --dev
    bin/dune routes:snapshot > /tmp/routes-before.json
    ```
-2. Require `aiarmada/dune` in `--dev`, fix `composer.json` autoload/test separation, run `dune install`.
+2. Fix `composer.json` autoload/test separation and run `bin/dune install --dry-run && bin/dune install`.
 3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or non-Action/Persistence writers, unknown top-level keys, and duplicate JSON keys.
 4. Migrate one capability at a time:
    - Extract immutable `Api/` DTOs and contracts for cross-feature callers.

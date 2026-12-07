@@ -213,6 +213,8 @@ final readonly class TestInventory
         }
         $expected = [];
         $selectedIds = [];
+        $expectedPestClasses = [];
+        $expectedNativeClasses = [];
         foreach ($selected->getElementsByTagName('testMethod') as $method) {
             $id = $method->getAttribute('id');
             $key = $identities[$id] ?? null;
@@ -220,7 +222,16 @@ final readonly class TestInventory
                 throw new RuntimeException('Missing execution identity for discovered test: '.$id);
             }
             $selectedIds[$id] = true;
-            $normalizedKey = self::normalizeExecutionIdentity($key, $discoveryRoot, $discoveryPestRoot);
+            $isPest = str_starts_with($id, 'P\\');
+            $normalizedKey = $isPest
+                ? self::normalizeExecutionIdentity($key, $discoveryRoot, $discoveryPestRoot)
+                : $key;
+            $classPart = explode('::', $normalizedKey, 2)[0];
+            if ($isPest) {
+                $expectedPestClasses[$classPart] = true;
+            } else {
+                $expectedNativeClasses[$classPart] = true;
+            }
             $expected[$normalizedKey] = ($expected[$normalizedKey] ?? 0) + 1;
         }
         foreach ($selected->getElementsByTagName('phpt') as $test) {
@@ -246,7 +257,16 @@ final readonly class TestInventory
                 $class = $case->getAttribute('class');
                 $file = $case->getAttribute('file');
                 $normalizedFile = $this->normalizeRelativePath($file, $shardRoot) ?? (realpath($file) ?: $file);
-                $normalizedClass = $class === '' ? '' : self::normalizePestClassName($class, $shardRoot, $shardPestRoot);
+                if ($class === '') {
+                    $normalizedClass = '';
+                } else {
+                    $normalizedCandidate = self::normalizePestClassName($class, $shardRoot, $shardPestRoot);
+                    $normalizedClass = $normalizedCandidate !== $class
+                        && isset($expectedPestClasses[$normalizedCandidate])
+                        && ! isset($expectedNativeClasses[$class])
+                        ? $normalizedCandidate
+                        : $class;
+                }
                 $key = $class === '' ? 'phpt:'.$normalizedFile : $normalizedClass.'::'.$case->getAttribute('name');
                 $actual[$key] = ($actual[$key] ?? 0) + 1;
                 foreach (['failure', 'error', 'skipped', 'incomplete', 'risky'] as $status) {

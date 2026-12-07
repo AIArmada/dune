@@ -10,6 +10,7 @@
         "ext-tokenizer": "*",
         "larastan/larastan": "^3.0",
         "laravel/pint": "^1.0",
+        "league/commonmark": "^2.8.1",
         "nikic/php-parser": "^5.0",
         "pestphp/pest": "^5.3.7",
         "phpstan/phpstan": "^2.3.5",
