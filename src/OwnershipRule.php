@@ -9,6 +9,8 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Contracts\Redis\Connection as RedisConnection;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
+use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
@@ -291,6 +293,9 @@ final class OwnershipRule implements Rule
                 if (($connection || $eloquentFromQuery) && SqlSafety::isSchemaMutation($sql)) {
                     return [RuleErrorBuilder::message('Raw SQL schema mutations belong in migrations, not runtime or auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
                 }
+                if (isset(self::SQL_FRAGMENTS[$method]) && (! SqlSafety::isSafeRawFragment($sql) || ($method === 'raw' && ! $this->isTrustedRawReceiver($type)))) {
+                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a trusted, safe SQL fragment.')->identifier('architecture.rawSql')->build()];
+                }
                 if ($read && ! SqlSafety::isProvablyReadOnly($sql)) {
                     return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];
                 }
@@ -405,15 +410,11 @@ final class OwnershipRule implements Rule
         if (! $inRuntime) {
             return [];
         }
-        $isExpression = $node->class instanceof Node\Name
-            ? $scope->resolveName($node->class) === Expression::class
-            : $this->isA($scope->getType($node), [Expression::class]);
-        if (! $isExpression) {
+        if (! $this->mayBeSqlExpression($node, $scope)) {
             return [];
         }
-        $argument = $this->targetArgumentFromArgs($node->args, 'value');
-        $value = $argument === null ? null : $this->constantString($scope->getType($argument->value));
-        if ($value === null) {
+        $value = $this->newExpressionTemplate($node, $scope);
+        if ($value === null || ! SqlSafety::isSafeRawFragment($value)) {
             return [RuleErrorBuilder::message('Raw SQL Expression must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
         }
 
@@ -687,6 +688,43 @@ final class OwnershipRule implements Rule
         return count($strings) === 1 && $strings[0]->isSuperTypeOf($type)->yes() ? $strings[0]->getValue() : null;
     }
 
+    private function mayBeSqlExpression(Node\Expr\New_ $node, Scope $scope): bool
+    {
+        $contract = new ObjectType(ExpressionContract::class);
+        if ($node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'self', 'parent'], true)) {
+            return $contract->isSuperTypeOf(new ObjectType($scope->resolveName($node->class)))->yes();
+        }
+
+        return ! $contract->isSuperTypeOf($scope->getType($node))->no();
+    }
+
+    private function newExpressionTemplate(Node\Expr\New_ $node, Scope $scope): ?string
+    {
+        if (! $this->mayBeSqlExpression($node, $scope) || ! $node->class instanceof Node\Name || $scope->resolveName($node->class) !== Expression::class) {
+            return null;
+        }
+        $argument = $this->targetArgumentFromArgs($node->args, 'value');
+
+        return $argument === null ? null : $this->constantString($scope->getType($argument->value));
+    }
+
+    private function isTrustedRawReceiver(Type $type): bool
+    {
+        $classes = $type->getObjectClassNames();
+
+        return $classes !== [] && array_all($classes, function (string $class): bool {
+            if (in_array($class, [DB::class, DatabaseManager::class], true)) {
+                return true;
+            }
+            if (! $this->reflectionProvider->hasClass($class)) {
+                return false;
+            }
+            $reflection = $this->reflectionProvider->getClass($class);
+
+            return $reflection->hasNativeMethod('raw') && $reflection->getNativeMethod('raw')->getDeclaringClass()->getName() === Connection::class;
+        });
+    }
+
     private function constantSqlTemplate(Node\Expr $expr, Scope $scope): ?string
     {
         $direct = $this->constantString($scope->getType($expr));
@@ -694,19 +732,12 @@ final class OwnershipRule implements Rule
             return $direct;
         }
         if ($expr instanceof Node\Expr\New_) {
-            $isExpression = $expr->class instanceof Node\Name
-                ? $scope->resolveName($expr->class) === Expression::class
-                : $this->isA($scope->getType($expr), [Expression::class]);
-            if ($isExpression) {
-                $argument = $this->targetArgumentFromArgs($expr->args, 'value');
-
-                return $argument === null ? null : $this->constantString($scope->getType($argument->value));
-            }
+            return $this->newExpressionTemplate($expr, $scope);
         }
         if (($expr instanceof Node\Expr\StaticCall || $expr instanceof Node\Expr\MethodCall || $expr instanceof Node\Expr\NullsafeMethodCall)
             && ! $expr->isFirstClassCallable()
             && $this->methodName($expr, $scope) === 'raw'
-            && $this->isA($this->receiverType($expr, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class, QueryBuilder::class, EloquentBuilder::class, Model::class, Relation::class])) {
+            && $this->isTrustedRawReceiver($this->receiverType($expr, $scope))) {
             $argument = $this->targetArgument($expr, 'value');
 
             return $argument === null ? null : $this->constantString($scope->getType($argument->value));

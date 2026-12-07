@@ -47,6 +47,71 @@ final class SqlSafety
         'UPSERT',
     ];
 
+    private const array FORBIDDEN_PG_MUTATING_FUNCTIONS = [
+        'NEXTVAL',
+        'SETVAL',
+        'LO_CREAT',
+        'LO_CREATE',
+        'LO_UNLINK',
+        'LO_IMPORT',
+        'LO_EXPORT',
+        'LO_OPEN',
+        'LO_CLOSE',
+        'LO_WRITE',
+        'LOWRITE',
+        'LO_READ',
+        'LOREAD',
+        'LO_TRUNCATE',
+        'LO_TRUNCATE64',
+        'LO_LSEEK',
+        'LO_LSEEK64',
+        'LO_PUT',
+        'LO_FROM_BYTEA',
+        'PG_WRITE_FILE',
+        'PG_FILE_WRITE',
+        'PG_FILE_RENAME',
+        'PG_FILE_UNLINK',
+        'PG_FILE_SYNC',
+        'SET_CONFIG',
+        'PG_NOTIFY',
+        'PG_LOGICAL_EMIT_MESSAGE',
+        'PG_BACKUP_START',
+        'PG_BACKUP_STOP',
+        'PG_ADVISORY_LOCK',
+        'PG_ADVISORY_LOCK_SHARED',
+        'PG_TRY_ADVISORY_LOCK',
+        'PG_TRY_ADVISORY_LOCK_SHARED',
+        'PG_ADVISORY_UNLOCK',
+        'PG_ADVISORY_UNLOCK_SHARED',
+        'PG_ADVISORY_UNLOCK_ALL',
+        'PG_ADVISORY_XACT_LOCK',
+        'PG_ADVISORY_XACT_LOCK_SHARED',
+        'PG_TRY_ADVISORY_XACT_LOCK',
+        'PG_TRY_ADVISORY_XACT_LOCK_SHARED',
+        'PG_CANCEL_BACKEND',
+        'PG_TERMINATE_BACKEND',
+        'PG_RELOAD_CONF',
+        'PG_ROTATE_LOGFILE',
+        'PG_PROMOTE',
+        'PG_CREATE_RESTORE_POINT',
+        'PG_SWITCH_WAL',
+        'PG_CREATE_PHYSICAL_REPLICATION_SLOT',
+        'PG_CREATE_LOGICAL_REPLICATION_SLOT',
+        'PG_DROP_REPLICATION_SLOT',
+        'PG_REPLICATION_SLOT_ADVANCE',
+        'PG_LOGICAL_SLOT_GET_CHANGES',
+        'PG_LOGICAL_SLOT_GET_BINARY_CHANGES',
+        'PG_REPLICATION_ORIGIN_CREATE',
+        'PG_REPLICATION_ORIGIN_DROP',
+        'PG_REPLICATION_ORIGIN_ADVANCE',
+        'PG_REPLICATION_ORIGIN_SESSION_SETUP',
+        'PG_REPLICATION_ORIGIN_SESSION_RESET',
+        'PG_STAT_RESET',
+        'PG_STAT_RESET_SHARED',
+        'PG_STAT_RESET_SINGLE_TABLE_COUNTERS',
+        'PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS',
+    ];
+
     private const array SCHEMA_LEADING = ['ALTER', 'DROP', 'CREATE', 'REINDEX', 'CLUSTER', 'VACUUM'];
 
     public static function isSchemaMutation(string $sql): bool
@@ -101,15 +166,30 @@ final class SqlSafety
         if ($tokens[0]['type'] !== 'WORD' || ! in_array($tokens[0]['value'], self::ALLOWED_READ_LEADING, true)) {
             return false;
         }
-        $hasQueryBody = false;
+        return self::hasSafeReadTokens($tokens) && ($tokens[0]['value'] !== 'WITH' || array_any($tokens, fn (array $token): bool => $token['type'] === 'WORD' && in_array($token['value'], ['SELECT', 'VALUES', 'TABLE'], true)));
+    }
+
+    public static function isSafeRawFragment(string $sql): bool
+    {
+        $tokens = self::tokenize($sql);
+
+        return $tokens !== null && $tokens !== [] && ! array_any($tokens, fn (array $token): bool => $token['type'] === 'SEMI') && self::hasSafeReadTokens($tokens);
+    }
+
+    /** @param list<array{type: string, value: string}> $tokens */
+    private static function hasSafeReadTokens(array $tokens): bool
+    {
         foreach ($tokens as $index => $token) {
+            if (in_array($token['type'], ['WORD', 'IDENT'], true)
+                && in_array($token['value'], self::FORBIDDEN_PG_MUTATING_FUNCTIONS, true)
+                && ($tokens[$index + 1]['type'] ?? null) === 'OTHER'
+                && $tokens[$index + 1]['value'] === '(') {
+                return false;
+            }
             if ($token['type'] !== 'WORD') {
                 continue;
             }
             $word = $token['value'];
-            if (in_array($word, ['SELECT', 'VALUES', 'TABLE'], true)) {
-                $hasQueryBody = true;
-            }
             if ($word === 'UPDATE') {
                 $forUpdate = ($tokens[$index - 1]['type'] ?? null) === 'WORD' && $tokens[$index - 1]['value'] === 'FOR';
                 $forNoKeyUpdate = ($tokens[$index - 3]['type'] ?? null) === 'WORD' && $tokens[$index - 3]['value'] === 'FOR'
@@ -147,10 +227,6 @@ final class SqlSafety
                 return false;
             }
         }
-        if ($tokens[0]['value'] === 'WITH' && ! $hasQueryBody) {
-            return false;
-        }
-
         return true;
     }
 
@@ -250,13 +326,18 @@ final class SqlSafety
 
                 continue;
             }
+            if (($char === 'U' || $char === 'u') && substr($sql, $index + 1, 2) === '&"') {
+                return null;
+            }
             if ($char === '"' || $char === '`') {
                 $quote = $char;
                 $index++;
                 $closed = false;
+                $identifier = '';
                 while ($index < $length) {
                     if ($sql[$index] === $quote) {
                         if (($sql[$index + 1] ?? '') === $quote) {
+                            $identifier .= $quote;
                             $index += 2;
 
                             continue;
@@ -266,12 +347,13 @@ final class SqlSafety
 
                         break;
                     }
+                    $identifier .= $sql[$index];
                     $index++;
                 }
                 if (! $closed) {
                     return null;
                 }
-                $tokens[] = ['type' => 'IDENT', 'value' => ''];
+                $tokens[] = ['type' => 'IDENT', 'value' => strtoupper($identifier)];
 
                 continue;
             }
