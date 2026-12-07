@@ -2750,3 +2750,74 @@ it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vend
         expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Unsafe production autoload files: composer.json');
     });
 });
+
+it('allows target-preserving eager loading in when(), SQL comment columns, and literal DB::raw() inside selectExpression()', function (): void {
+    expect(SqlSafety::isProvablyReadOnly('SELECT comment FROM reviews'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly('SELECT start, UPPER(comment) FROM reviews'))->toBeTrue()
+        ->and(SqlSafety::isProvablyReadOnly("COMMENT ON TABLE reviews IS 'x'"))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly("EXPLAIN COMMENT ON TABLE reviews IS 'x'"))->toBeFalse()
+        ->and(SqlSafety::isProvablyReadOnly('START TRANSACTION'))->toBeFalse();
+
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/SafeEagerRead.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Queries;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+
+final readonly class SafeEagerRead
+{
+    public function run(bool $includeAuthor): void
+    {
+        Invoice::query()->when($includeAuthor, fn ($query) => $query->with('author')->withCount('lines'))->get();
+        DB::select('SELECT comment FROM reviews');
+        Invoice::query()->selectExpression(DB::raw('UPPER(comment)'), 'normalized_comment')->get();
+    }
+}
+PHP,
+        'app/Features/Billing/Queries/BadExprAndScope.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Queries;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+
+final readonly class BadExprAndScope
+{
+    public function run(bool $flag, string $column): void
+    {
+        Invoice::query()->selectExpression(DB::raw($column), 'normalized_comment')->get();
+        Invoice::query()->when($flag, fn ($q) => $q->withGlobalScope('s', fn () => null))->get();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $stan = new Process([
+            PHP_BINARY,
+            dirname(__DIR__).'/vendor/bin/phpstan',
+            'analyse',
+            '--configuration=.dune/phpstan.neon',
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json',
+            '--no-progress',
+            'app/Features/Billing/Models',
+            'app/Features/Billing/Queries/SafeEagerRead.php',
+            'app/Features/Billing/Queries/BadExprAndScope.php',
+        ], $project->root);
+        $stan->run();
+        $report = json_decode($stan->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $badMessages = $files[$project->root.'/app/Features/Billing/Queries/BadExprAndScope.php']['messages'] ?? [];
+        expect($stan->getExitCode())->not->toBe(0)
+            ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Queries/SafeEagerRead.php')
+            ->and(array_column($badMessages, 'identifier'))->toContain('architecture.rawSql', 'architecture.writeOwner');
+    });
+});

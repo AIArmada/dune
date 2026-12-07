@@ -132,11 +132,15 @@ final class OwnershipRule implements Rule
     private const array NATIVE_PDO_METHODS = ['exec', 'query', 'prepare', 'execute', 'begintransaction', 'commit', 'rollback'];
 
     private const array CONDITION_SAFE_METHODS = [
-        'latest', 'oldest', 'reorder', 'limit', 'take', 'skip', 'offset', 'forpage',
-        'lock', 'lockforupdate', 'lockfornokeyupdate', 'sharedlock', 'distinct',
+        'latest', 'oldest', 'reorder', 'limit', 'take', 'skip', 'offset', 'forpage', 'forpageafterid', 'forpagebeforeid',
+        'lock', 'lockforupdate', 'lockfornokeyupdate', 'sharedlock', 'distinct', 'inrandomorder',
         'withoutscopes', 'withoutglobalscope', 'withoutglobalscopes',
         'withtrashed', 'onlytrashed', 'withouttrashed',
-        'select', 'addselect', 'selectraw', 'selectexpression', 'without', 'usewritepdo', 'usereadpdo',
+        'select', 'addselect', 'selectraw', 'selectexpression', 'selectsub',
+        'with', 'withonly', 'withcount', 'withmax', 'withmin', 'withsum', 'withavg', 'withexists', 'withaggregate',
+        'withcasts', 'withattributes', 'withwherehas', 'withwherehasmorph', 'without', 'withoutrelations',
+        'has', 'orhas', 'doesnthave', 'ordoesnthave',
+        'usewritepdo', 'usereadpdo',
     ];
 
     private readonly CatalogSet $catalogs;
@@ -698,6 +702,14 @@ final class OwnershipRule implements Rule
 
                 return $argument === null ? null : $this->constantString($scope->getType($argument->value));
             }
+        }
+        if (($expr instanceof Node\Expr\StaticCall || $expr instanceof Node\Expr\MethodCall || $expr instanceof Node\Expr\NullsafeMethodCall)
+            && ! $expr->isFirstClassCallable()
+            && $this->methodName($expr, $scope) === 'raw'
+            && $this->isA($this->receiverType($expr, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class, QueryBuilder::class, EloquentBuilder::class, Model::class, Relation::class])) {
+            $argument = $this->targetArgument($expr, 'value');
+
+            return $argument === null ? null : $this->constantString($scope->getType($argument->value));
         }
 
         return null;

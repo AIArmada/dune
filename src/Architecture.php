@@ -25,11 +25,13 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Sleep;
+use Override;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\NodeVisitor\ParentConnectingVisitor;
+use PhpParser\NodeVisitorAbstract;
 use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use Psr\Container\ContainerInterface;
@@ -127,7 +129,6 @@ final readonly class Architecture
             }
         }
 
-        $parsed = [];
         $classes = [];
         /** @var array<string, list<string>> $classTraitUses */
         $classTraitUses = [];
@@ -139,6 +140,18 @@ final readonly class Architecture
         $traitHasUsers = [];
         /** @var array<string, true> $modelTraits */
         $modelTraits = [];
+        /** @var array<string, array<string, true>> $alwaysLoadedByPrefix */
+        $alwaysLoadedByPrefix = [];
+        $manifestAutoloads = $this->project->autoloadFilesByManifest();
+        $manifestPrefixes = array_keys($manifestAutoloads);
+        /** @var array<string, list<string>> $autoloadPrefixesByFile */
+        $autoloadPrefixesByFile = [];
+        foreach ($manifestAutoloads as $prefix => $autoloadFiles) {
+            foreach ($autoloadFiles as $autoloadFile) {
+                $autoloadPrefixesByFile[$autoloadFile][] = $prefix;
+            }
+        }
+        $nameTraverser = new NodeTraverser(new NameResolver);
         $finder = new NodeFinder;
         foreach ($targets as $target) {
             $file = $target['file'];
@@ -147,8 +160,7 @@ final readonly class Architecture
                 throw new RuntimeException('Cannot read '.$file);
             }
             $ast = $this->parser->parse($code) ?? [];
-            $ast = new NodeTraverser(new NameResolver, new ParentConnectingVisitor)->traverse($ast);
-            $parsed[$file] = ['code' => $code, 'ast' => $ast];
+            $ast = $nameTraverser->traverse($ast);
             $source = $target['catalog']?->source;
             $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
             foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $classLike) {
@@ -177,6 +189,15 @@ final readonly class Architecture
                     }
                 }
             }
+            if (isset($autoloadPrefixesByFile[$file])) {
+                $topLevelFunctions = self::topLevelFunctions($ast);
+                foreach ($autoloadPrefixesByFile[$file] as $prefix) {
+                    foreach ($topLevelFunctions as $functionName) {
+                        $alwaysLoadedByPrefix[$prefix][$functionName] = true;
+                    }
+                }
+            }
+            unset($ast, $code);
         }
         foreach ($classTraitUses as $className => $usedTraits) {
             if (self::isEloquentModel($className, $classes)) {
@@ -215,31 +236,37 @@ final readonly class Architecture
             }
         } while ($changed);
 
-        $alwaysLoadedByPrefix = [];
-        $manifestAutoloads = $this->project->autoloadFilesByManifest();
-        $manifestPrefixes = array_keys($manifestAutoloads);
-        foreach ($manifestAutoloads as $prefix => $autoloadFiles) {
-            foreach ($autoloadFiles as $autoloadFile) {
-                if (! isset($parsed[$autoloadFile])) {
-                    continue;
-                }
-                foreach (self::topLevelFunctions($parsed[$autoloadFile]['ast']) as $functionName) {
-                    $alwaysLoadedByPrefix[$prefix][$functionName] = true;
-                }
+        $parentTraverser = new NodeTraverser(new NameResolver, new ParentConnectingVisitor);
+        $detachParentTraverser = new NodeTraverser(new class extends NodeVisitorAbstract
+        {
+            #[Override]
+            public function enterNode(Node $node): null
+            {
+                $node->setAttribute('parent', null);
+
+                return null;
             }
-        }
+        });
 
         foreach ($targets as $target) {
             $file = $target['file'];
+            $code = file_get_contents($this->project->root.'/'.$file);
+            if ($code === false) {
+                throw new RuntimeException('Cannot read '.$file);
+            }
+            $ast = $this->parser->parse($code) ?? [];
+            $ast = $parentTraverser->traverse($ast);
             $localFunctions = [];
-            foreach (self::topLevelFunctions($parsed[$file]['ast']) as $functionName) {
+            foreach (self::topLevelFunctions($ast) as $functionName) {
                 $localFunctions[$functionName] = true;
             }
             $manifestPrefix = self::manifestPrefixForFile($file, $manifestPrefixes);
             foreach ($alwaysLoadedByPrefix[$manifestPrefix] ?? [] as $functionName => $present) {
                 $localFunctions[$functionName] = $present;
             }
-            array_push($errors, ...$this->inspect($file, $parsed[$file]['code'], $parsed[$file]['ast'], $target['catalog'], $sources, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
+            $detachParentTraverser->traverse($ast);
+            unset($ast, $code);
         }
 
         return array_values(array_unique($errors));

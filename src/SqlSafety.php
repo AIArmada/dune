@@ -36,7 +36,6 @@ final class SqlSafety
         'ANALYZE',
         'ANALYSE',
         'INTO',
-        'COMMENT',
         'IMPORT',
         'ATTACH',
         'DETACH',
@@ -45,7 +44,6 @@ final class SqlSafety
         'BEGIN',
         'COMMIT',
         'ROLLBACK',
-        'START',
         'UPSERT',
     ];
 
@@ -126,6 +124,20 @@ final class SqlSafety
             if ($word === 'REPLACE') {
                 $isFunctionCall = $index > 0 && ($tokens[$index + 1]['type'] ?? null) === 'OTHER' && $tokens[$index + 1]['value'] === '(';
                 if (! $isFunctionCall) {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($word === 'COMMENT') {
+                if (($tokens[$index + 1]['type'] ?? null) === 'WORD' && $tokens[$index + 1]['value'] === 'ON') {
+                    return false;
+                }
+
+                continue;
+            }
+            if ($word === 'START') {
+                if (($tokens[$index + 1]['type'] ?? null) === 'WORD' && $tokens[$index + 1]['value'] === 'TRANSACTION') {
                     return false;
                 }
 
