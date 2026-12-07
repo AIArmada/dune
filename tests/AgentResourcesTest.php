@@ -73,3 +73,28 @@ it('rejects malformed ownership boundaries and symlinked resources before writin
         expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'Unsafe Dune agent resource');
     });
 });
+
+it('removes deselected agent resources without leaving obsolete guidelines or deleting consumer instructions', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"agents":["claude_code","cursor"]}}}',
+        'CLAUDE.md' => "Consumer Claude policy\n",
+        '.cursor/skills/custom/SKILL.md' => 'Custom Cursor skill',
+    ]), function (Project $project): void {
+        $installer = new Installer($project);
+        $installer->install();
+        $manifest = $project->manifest();
+        $manifest['extra']['dune']['agents'] = [];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect($installer->changes())->toMatchArray([
+            'CLAUDE.md' => 'update',
+            '.claude/skills/dune-development/SKILL.md' => 'delete',
+            '.cursor/skills/dune-development/SKILL.md' => 'delete',
+        ])->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', '.claude/skills/dune-development/SKILL.md');
+        $installer->install();
+        expect(is_file($project->root.'/.claude/skills/dune-development/SKILL.md'))->toBeFalse()
+            ->and(is_file($project->root.'/.cursor/skills/dune-development/SKILL.md'))->toBeFalse()
+            ->and(file_get_contents($project->root.'/CLAUDE.md'))->toContain('Consumer Claude policy')->not->toContain('dune:guidelines')
+            ->and(file_get_contents($project->root.'/.cursor/skills/custom/SKILL.md'))->toBe('Custom Cursor skill')
+            ->and($installer->drift())->toBe([]);
+    });
+});

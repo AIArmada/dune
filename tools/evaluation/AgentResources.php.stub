@@ -8,7 +8,7 @@ final readonly class AgentResources
 {
     public function __construct(Project $project) {}
 
-    /** @return array<string, string> */
+    /** @return array<string, string|null> */
     public function plannedFiles(): array
     {
         return [];

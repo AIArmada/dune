@@ -25,7 +25,7 @@ final readonly class AgentResources
 
     public function __construct(private Project $project) {}
 
-    /** @return array<string, string> */
+    /** @return array<string, string|null> */
     public function plannedFiles(): array
     {
         $guideline = $this->resource('guidelines/core.blade.php');
@@ -35,16 +35,26 @@ final readonly class AgentResources
             $skill = str_replace('vendor/bin/dune', 'bin/dune', $skill);
         }
         $files = ['AGENTS.md' => $this->guideline('AGENTS.md', $guideline)];
-        foreach ($this->agents() as $agent) {
-            if ($agent === 'claude_code') {
-                $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline);
-            }
-            $path = self::SKILLS[$agent].'/dune-development/SKILL.md';
+        $agents = $this->agents();
+        $claude = $this->read('CLAUDE.md');
+        if (in_array('claude_code', $agents, true)) {
+            $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline);
+        } elseif (str_contains($claude, self::START) || str_contains($claude, self::END)) {
+            $remaining = $this->guideline('CLAUDE.md', null);
+            $files['CLAUDE.md'] = trim($remaining) === '' ? null : $remaining;
+        }
+        foreach (self::SKILLS as $agent => $directory) {
+            $path = $directory.'/dune-development/SKILL.md';
             $existing = $this->read($path);
-            if ($existing !== '' && ! str_starts_with($existing, "---\nname: dune-development\n")) {
+            $selected = in_array($agent, $agents, true);
+            if (! $selected && ! is_file($this->project->root.'/'.$path)) {
+                continue;
+            }
+            if (is_file($this->project->root.'/'.$path) && ! str_starts_with($existing, "---\nname: dune-development\n")) {
                 throw new RuntimeException('Conflicting reserved Dune skill: '.$path);
             }
-            $files[$path] = $skill;
+            $this->assertSkillDirectory($path);
+            $files[$path] = $selected ? $skill : null;
         }
 
         return $files;
@@ -79,14 +89,20 @@ final readonly class AgentResources
                 }
             }
         }
-        foreach (self::SKILLS as $agent => $directory) {
-            $path = $directory.'/dune-development/SKILL.md';
-            if ($this->project->hasSymlink($path) || file_exists($this->project->root.'/'.$path)) {
-                $agents[] = $agent;
-            }
-        }
 
         return array_values(array_unique($agents));
+    }
+
+    private function assertSkillDirectory(string $path): void
+    {
+        $directory = dirname($this->project->root.'/'.$path);
+        if (! is_dir($directory)) {
+            return;
+        }
+        $entries = scandir($directory);
+        if ($entries === false || array_diff($entries, ['.', '..', 'SKILL.md']) !== []) {
+            throw new RuntimeException('Unexpected files in reserved Dune skill directory: '.dirname($path));
+        }
     }
 
     private function resource(string $path): string
@@ -116,10 +132,10 @@ final readonly class AgentResources
         return $content;
     }
 
-    private function guideline(string $path, string $canonical): string
+    private function guideline(string $path, ?string $canonical): string
     {
         $content = $this->read($path);
-        $canonical = rtrim($canonical);
+        $canonical = $canonical === null ? null : rtrim($canonical);
         $pattern = '~'.preg_quote(self::START, '~').'.*?'.preg_quote(self::END, '~').'~s';
         $count = preg_match_all($pattern, $content, $matches, PREG_OFFSET_CAPTURE);
         if ($count === false || substr_count($content, self::START) !== $count || substr_count($content, self::END) !== $count) {
@@ -145,12 +161,15 @@ final readonly class AgentResources
             }
         }
         if ($count === 0) {
+            if ($canonical === null) {
+                return $content;
+            }
             $separator = $content === '' || str_ends_with($content, "\n\n") ? '' : (str_ends_with($content, "\n") ? "\n" : "\n\n");
 
             return $content.$separator.$canonical."\n";
         }
         foreach (array_reverse($matches[0], true) as $index => [$block, $offset]) {
-            $content = substr_replace($content, $index === $keep ? $canonical : '', $offset, strlen($block));
+            $content = substr_replace($content, $index === $keep && $canonical !== null ? $canonical : '', $offset, strlen($block));
         }
 
         return $content;

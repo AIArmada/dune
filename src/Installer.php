@@ -192,7 +192,7 @@ YAML;
         return false;
     }
 
-    /** @return array<string, string> */
+    /** @return array<string, string|null> */
     private function plannedFiles(): array
     {
         $errors = $this->project->developmentDependencyErrors();
@@ -234,7 +234,11 @@ YAML;
         $changes = [];
         foreach ($this->plannedFiles() as $path => $content) {
             $file = $this->project->root.'/'.$path;
-            if (! is_file($file)) {
+            if ($content === null) {
+                if (is_file($file)) {
+                    $changes[$path] = 'delete';
+                }
+            } elseif (! is_file($file)) {
                 $changes[$path] = 'create';
             } elseif (file_get_contents($file) !== $content) {
                 $changes[$path] = 'update';
@@ -248,7 +252,11 @@ YAML;
     {
         foreach ($this->plannedFiles() as $path => $content) {
             $file = $this->project->root.'/'.$path;
-            if (! is_file($file) || file_get_contents($file) !== $content) {
+            if ($content === null) {
+                if (is_file($file) && ! unlink($file)) {
+                    throw new RuntimeException('Cannot remove stale managed file: '.$path);
+                }
+            } elseif (! is_file($file) || file_get_contents($file) !== $content) {
                 $this->write($path, $content);
             }
         }
@@ -276,7 +284,8 @@ YAML;
             $errors[] = 'composer.json: ci must begin with the process-timeout hook and @dune:ci.';
         }
         foreach ([...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()] as $path => $content) {
-            if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
+            $file = $this->project->root.'/'.$path;
+            if ($this->project->hasSymlink($path) || ($content === null ? file_exists($file) : (! is_file($file) || file_get_contents($file) !== $content))) {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
             }
         }

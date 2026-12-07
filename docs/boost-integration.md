@@ -6,7 +6,7 @@ Dune owns its architecture context independently of Laravel Boost. The canonical
 
 Run `vendor/bin/dune install` (or `sync`). Dune manages a marked section in `AGENTS.md` and the reserved `.agents/skills/dune-development/SKILL.md` file. Existing consumer instructions outside the marked section and unrelated skills are preserved. Preview with `sync --dry-run`; commit the generated resources. Doctor, check and CI detect missing, stale or duplicated managed guidance.
 
-For additional agent destinations, set `extra.dune.agents` in the root Composer manifest to a list of `claude_code`, `cursor` and/or `copilot`. Codex-compatible AGENTS.md and .agents/skills are always installed. Claude Code also receives CLAUDE.md. Dune recognizes supported agents selected in boost.json and continues synchronizing already installed Dune skill destinations; to stop publishing to an additional destination, deselect it in both configurations and remove its reserved Dune skill file and Dune-marked guideline section if present.
+For additional agent destinations, set `extra.dune.agents` in the root Composer manifest to a list of `claude_code`, `cursor` and/or `copilot`. Codex-compatible AGENTS.md and .agents/skills are always installed. Claude Code also receives CLAUDE.md. Dune recognizes supported agents selected in boost.json; deselect an additional agent in both configurations and run Dune sync to remove its reserved Dune skill and marked guideline section while preserving consumer content. The reserved skill directory must contain only the canonical SKILL.md; conflicting content fails closed.
 
 ## Optional Boost
 
