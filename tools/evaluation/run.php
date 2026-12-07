@@ -62,6 +62,7 @@ function prepare(string $destination, int $repetitions, array $models): void
     foreach (['src', 'bin'] as $directory) {
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
+    copy(__DIR__.'/AgentResources.php.stub', $root.'/tooling/src/AgentResources.php');
     chmod($root.'/tooling/bin/dune', 0755);
     copy($package.'/composer.json', $root.'/tooling/composer.json');
     writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
@@ -153,7 +154,10 @@ function runTrials(string $root, string $adapter): void
             throw new RuntimeException('Cannot initialize the Pest mutation cache directory.');
         }
         $installer = new Installer(new Project($workspace));
-        $installer->install();
+        $installation = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'install'], $workspace);
+        if (! $installation->isSuccessful()) {
+            throw new RuntimeException('Cannot install sanitized evaluation tooling: '.$installation->getErrorOutput());
+        }
         $protected = ['composer.json', 'composer.lock', 'phpunit.xml', ...array_keys($installer->managedFiles()), ...array_keys($trial['testHashes'])];
         foreach ($trial['testHashes'] as $path => $hash) {
             if (hash_file('sha256', $workspace.'/'.$path) !== $hash) {

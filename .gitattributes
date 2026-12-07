@@ -2,3 +2,5 @@
 /tools export-ignore
 /.github export-ignore
 /.dune export-ignore
+/AGENTS.md export-ignore
+/.agents export-ignore

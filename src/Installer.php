@@ -215,7 +215,7 @@ YAML;
         $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, [...self::CI_GATE, '@php '.$this->binary().' ci'], true)));
         $scripts['ci'] = [...self::CI_GATE, ...$ci];
         $manifest->scripts = (object) $scripts;
-        $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles()];
+        $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
         foreach (array_keys($files) as $path) {
             if ($this->project->hasSymlink($path)) {
                 throw new RuntimeException('Refusing to modify symlinked managed file: '.$path);
@@ -275,7 +275,7 @@ YAML;
         if (! is_array($ci) || array_slice($ci, 0, count(self::CI_GATE)) !== self::CI_GATE) {
             $errors[] = 'composer.json: ci must begin with the process-timeout hook and @dune:ci.';
         }
-        foreach ($this->managedFiles() as $path => $content) {
+        foreach ([...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()] as $path => $content) {
             if ($this->project->hasSymlink($path) || ! is_file($this->project->root.'/'.$path) || file_get_contents($this->project->root.'/'.$path) !== $content) {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
             }

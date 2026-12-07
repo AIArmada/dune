@@ -1,6 +1,6 @@
 # Dune
 
-Development-only Laravel Dune governance and Boost resources. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. Canonical runtime scaffolding templates are generated into consumer source; no runtime dependency or auto-discovered service provider is shipped.
+Development-only Laravel Dune governance and native agent resources with optional Boost integration. Baseline: PHP 8.5, Pest 5.3.7+, PHPStan 2.3 at level 8, Pint, Rector and PostgreSQL 19 for generated Laravel CI. Canonical runtime scaffolding templates are generated into consumer source; no runtime dependency or auto-discovered service provider is shipped.
 
 ## Documentation
 
@@ -26,11 +26,10 @@ composer config repositories.dune vcs https://github.com/AIArmada/dune
 composer require aiarmada/dune:dev-main --dev
 vendor/bin/dune install --dry-run
 vendor/bin/dune install
-php artisan boost:install # Laravel applications with Boost installed
 composer test
 ```
 
-Use the main development branch until a release is tagged. Review and commit the managed files and configure the `dune` job as a required check. Use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` after source-layout or dependency changes; do not edit managed files directly. The installer preserves custom Composer test/CI steps after mandatory gates, deduplicates equivalent unfiltered test runners, and retains filtered runs and project-specific wrappers. Other project-specific PHPStan/Rector checks can run separately.
+Use the main development branch until a release is tagged. The installer publishes Dune guidance to AGENTS.md and .agents/skills without Boost. See [agent guidance and Boost integration](docs/boost-integration.md) for additional agents and optional Boost publishing. Review and commit the managed files and configure the `dune` job as a required check. Use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` after source-layout or dependency changes; do not edit managed files directly. The installer preserves custom Composer test/CI steps after mandatory gates, deduplicates equivalent unfiltered test runners, and retains filtered runs and project-specific wrappers. Other project-specific PHPStan/Rector checks can run separately.
 
 ## Commands
 

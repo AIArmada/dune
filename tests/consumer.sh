@@ -366,6 +366,9 @@ test ! -e bootstrap/cache/platform.php
 printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
 APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
 grep -F 'vendor/bin/dune rules' AGENTS.md
+vendor/bin/dune sync
+vendor/bin/dune doctor
+test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test -f .agents/skills/dune-development/SKILL.md
 
 cat > app/Features/Greeting/Actions/Bad.php <<'PHP'
