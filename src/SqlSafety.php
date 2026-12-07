@@ -166,6 +166,7 @@ final class SqlSafety
         if ($tokens[0]['type'] !== 'WORD' || ! in_array($tokens[0]['value'], self::ALLOWED_READ_LEADING, true)) {
             return false;
         }
+
         return self::hasSafeReadTokens($tokens) && ($tokens[0]['value'] !== 'WITH' || array_any($tokens, fn (array $token): bool => $token['type'] === 'WORD' && in_array($token['value'], ['SELECT', 'VALUES', 'TABLE'], true)));
     }
 
@@ -227,6 +228,7 @@ final class SqlSafety
                 return false;
             }
         }
+
         return true;
     }
 

@@ -17,6 +17,9 @@
         "rector/rector": "^2.0",
         "symfony/process": "^8.1.12"
     },
+    "require-dev": {
+        "laravel/framework": "^13.45"
+    },
     "autoload": {
         "psr-4": {
             "AIArmada\\Dune\\": "src/"

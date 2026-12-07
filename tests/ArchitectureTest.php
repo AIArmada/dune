@@ -2822,7 +2822,6 @@ PHP,
     });
 });
 
-
 it('rejects expression contract bypasses and unsafe SQL with precise architecture diagnostics', function (): void {
     $source = <<<'PHP'
 <?php

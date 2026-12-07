@@ -26,7 +26,7 @@ final class BuilderMacroInventory
                 if ($source === false) {
                     throw new RuntimeException('Cannot read builder macro source: '.$file);
                 }
-                if (preg_match('/\b(?:macro|mixin)\s*\(/i', $source) !== 1) {
+                if (stripos($source, 'macro') === false && stripos($source, 'mixin') === false) {
                     continue;
                 }
                 $ast = $parser->parse($source) ?? [];

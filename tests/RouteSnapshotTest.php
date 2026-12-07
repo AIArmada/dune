@@ -44,7 +44,6 @@ it('matches unnamed routes against Laravel generated cache names without masking
         ->and(RouteSnapshot::compare($uncached, $differentGenerated)['same'])->toBeFalse();
 });
 
-
 it('requires exact complete route origin evidence including duplicate multiplicity', function (): void {
     $file = tempnam(sys_get_temp_dir(), 'dune-origins-');
     if ($file === false) {

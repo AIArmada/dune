@@ -7,9 +7,9 @@ namespace AIArmada\Dune;
 use Closure;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
+use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Contracts\Redis\Connection as RedisConnection;
-use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
@@ -1160,7 +1160,7 @@ final class OwnershipRule implements Rule
                 return false;
             }
             $forward = $isRelation ? 'forwardDecoratedCallTo' : 'forwardCallTo';
-            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, 'Illuminate\Support\Traits\ForwardsCalls'], true)) {
+            if (! $reflection->hasNativeMethod($forward) || ! in_array($reflection->getNativeMethod($forward)->getDeclaringClass()->getName(), [$expected, \Illuminate\Support\Traits\ForwardsCalls::class], true)) {
                 return false;
             }
             if ($isRelation && $reflection->hasNativeMethod('getQuery') && $reflection->getNativeMethod('getQuery')->getDeclaringClass()->getName() !== Relation::class) {
