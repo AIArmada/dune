@@ -13,7 +13,7 @@ cat > composer.json <<'JSON'
 {
     "name": "example/quotes",
     "require": {
-        "php": "^8.5",
+        "php": "^8.6",
         "spatie/laravel-package-tools": "^1.0",
         "example/ledger": "dev-main"
     },
@@ -35,7 +35,7 @@ composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"opt
 cat > packages/ledger/composer.json <<'JSON'
 {
     "name": "example/ledger",
-    "require": {"php":"^8.5","spatie/laravel-package-tools":"^1.0"},
+    "require": {"php":"^8.6","spatie/laravel-package-tools":"^1.0"},
     "autoload": {"psr-4":{"Example\\Ledger\\":"src/","Example\\Ledger\\Database\\Factories\\":"database/factories/"}},
     "extra":{"laravel":{"providers":["Example\\Ledger\\LedgerServiceProvider"]}}
 }
@@ -381,7 +381,7 @@ rm src/Actions/Bad.php
 
 mkdir -p host/{app,bootstrap/cache,config,routes,tests,database/factories,database/seeders,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
 cat > host/composer.json <<'JSON'
-{"name":"example/host","require":{"php":"^8.5","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
+{"name":"example/host","require":{"php":"^8.6","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
 JSON
 cat > host/artisan <<'PHP'
 #!/usr/bin/env php
