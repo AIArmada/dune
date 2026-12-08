@@ -1,9 +1,9 @@
 # Getting Started
 
-Dune is a **development-only** architecture and verification toolkit for PHP 8.5 Laravel applications, modular packages, focused packages, and monorepos. It combines structural AST rules, PHPStan/Larastan ownership analysis, Pint formatting, Rector refactoring, strict Pest test discovery, and isolated route/cache parity checks—without shipping any runtime dependency in production.
+Dune is a **development-only** architecture and verification toolkit for PHP 8.6 Laravel applications, modular packages, focused packages, and monorepos. It combines structural AST rules, PHPStan/Larastan ownership analysis, Pint formatting, Rector refactoring, strict Pest test discovery, and isolated route/cache parity checks—without shipping any runtime dependency in production.
 
 Verified targets:
-- **PHP**: `^8.5`
+- **PHP**: `^8.6`
 - **Frameworks**: Laravel 13, Orchestra Testbench 11
 - **Tooling**: Pest `^5.3.7`, PHPStan `^2.3.5` (level 8), Larastan 3, Laravel Pint, Rector 2
 - **Generated CI database**: PostgreSQL 19 (with disposable credentials)

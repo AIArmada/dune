@@ -9,7 +9,7 @@ Make aiarmada/dune the single canonical source of the original Laravel Dune arch
 - Development-only tooling; generated runtime Platform components belong to the consumer and work with Composer --no-dev. No runtime imports from AIArmada\\Dune.
 - No dependency on Commerce or Commerce Support, no product-specific policy, namespace exceptions, hardcoded consumer resource names, or application business logic.
 - No backward compatibility, legacy aliases, obsolete parallel implementations, leftovers, backfills, broad suppressions or migration ratchets.
-- Preserve strict fail-closed mechanical enforcement, PHP 8.5, Pest 5.3.7+, PHPStan 2.3 level 8, Pint, Rector and PostgreSQL 19 for Laravel CI.
+- Preserve strict fail-closed mechanical enforcement, PHP 8.6, Pest 5.4+, PHPStan 2.4 level 8, Pint, Rector and PostgreSQL 19 for Laravel CI.
 - Preserve consumer-owned configuration, policies, tests and CI orchestration. Do not absorb unrelated consumer rules or scripts.
 - Each implementation item requires passing and negative regression evidence; record exact commit and workflow run before marking done.
 

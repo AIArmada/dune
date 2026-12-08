@@ -4,7 +4,7 @@
 
 Dune verifies Laravel applications, standalone packages, modular packages, and Composer monorepos against strict architectural boundaries without adding any runtime dependency to production.
 
-- **Targets:** PHP `^8.5`, Laravel 13, Orchestra Testbench 11
+- **Targets:** PHP `^8.6`, Laravel 13, Orchestra Testbench 11
 - **Bundled governance stack:** Pest `^5.3.7`, PHPStan `^2.3.5` (level 8), Larastan 3, Laravel Pint, Rector 2, PostgreSQL 19 (for generated CI)
 - **Zero production footprint:** Generates self-contained `Platform/` templates inside your repository and publishes no auto-discovered runtime service providers.
 

@@ -90,7 +90,7 @@ function prepare(string $destination, int $repetitions, array $models): void
                     $workspace = $root.'/workspaces/'.$id;
                     $manifest = [
                         'name' => 'example/workspace',
-                        'require' => ['php' => '^8.5'],
+                        'require' => ['php' => '^8.6'],
                         'require-dev' => ['aiarmada/dune' => 'dev-main'],
                         'repositories' => [['type' => 'path', 'url' => $root.'/tooling', 'options' => ['symlink' => false, 'versions' => ['aiarmada/dune' => 'dev-main']]]],
                         'autoload' => ['psr-4' => ['App\\' => 'app/']],
