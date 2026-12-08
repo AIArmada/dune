@@ -8,17 +8,17 @@
         "ext-dom": "*",
         "ext-libxml": "*",
         "ext-tokenizer": "*",
-        "larastan/larastan": "^3.0",
-        "laravel/pint": "^1.0",
-        "league/commonmark": "^2.8.1",
-        "nikic/php-parser": "^5.0",
-        "pestphp/pest": "^5.3.7",
-        "phpstan/phpstan": "^2.3.5",
-        "rector/rector": "^2.0",
-        "symfony/process": "^8.1.12"
+        "larastan/larastan": "^3.16.0",
+        "laravel/pint": "^1.32.3",
+        "league/commonmark": "^2.10.11",
+        "nikic/php-parser": "^5.10.0",
+        "pestphp/pest": "^5.4.0",
+        "phpstan/phpstan": "^2.4.0",
+        "rector/rector": "^2.9.3",
+        "symfony/process": "^8.2.0"
     },
     "require-dev": {
-        "laravel/framework": "^13.45"
+        "laravel/framework": "^13.45.0"
     },
     "autoload": {
         "psr-4": {
