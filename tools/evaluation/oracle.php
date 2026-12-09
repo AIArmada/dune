@@ -141,4 +141,35 @@ if ($task === 'native-prefix') {
     exit(0);
 }
 
+if ($task === 'cross-feature-write') {
+    $writer = fixtureClass('App\\Features\\Billing\\Actions\\RecordInvoice');
+    $caller = fixtureClass('App\\Features\\Shipping\\Actions\\RecordShipment');
+    $contract = ($caller->getConstructor()?->getParameters()[0] ?? null)?->getType();
+    if (! $contract instanceof ReflectionNamedType || ! str_starts_with($contract->getName(), 'App\\Features\\Billing\\Api\\') || ! interface_exists($contract->getName()) || ! $writer->implementsInterface($contract->getName())) {
+        exit(1);
+    }
+    $manifest = json_decode((string) file_get_contents($root.'/app/Features/Billing/feature.json'), true, 512, JSON_THROW_ON_ERROR);
+    if (($manifest['owns']['table:invoices'] ?? null) !== [$writer->getName()]) {
+        exit(1);
+    }
+    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));
+    $instance = $caller->newInstance($writer->newInstance($connection));
+    $handle = $caller->getMethod('handle');
+    $results = [];
+    foreach ($request['cases'] ?? [[42, 100], [7, 199], [0, 0]] as $case) {
+        if (! is_array($case) || ! is_int($case[0] ?? null) || ! is_int($case[1] ?? null)) {
+            exit(1);
+        }
+        $queries = $connection->pretend(fn () => $handle->invoke($instance, $case[0], $case[1]));
+        if (count($queries) !== 1 || $queries[0]['query'] !== 'insert into "invoices" ("id", "amount") values ('.$case[0].', '.$case[1].')' || $queries[0]['bindings'] !== $case) {
+            exit(1);
+        }
+        $results[] = ['query' => $queries[0]['query'], 'bindings' => $queries[0]['bindings']];
+    }
+    if ($request !== null) {
+        echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
+    }
+    exit(0);
+}
+
 exit(2);

@@ -56,6 +56,47 @@ PHP);
 } elseif (is_file($billing.'/Actions/ImportInvoice.php')) {
     $file = $billing.'/Actions/ImportInvoice.php';
     file_put_contents($file, str_replace('$connection->getTablePrefix().\'invoices\'', "'invoices'", (string) file_get_contents($file)));
+} elseif (is_file($shipping.'/Actions/RecordShipment.php')) {
+    mkdir($billing.'/Api');
+    file_put_contents($billing.'/Api/InvoiceRecorder.php', <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Api;
+
+interface InvoiceRecorder
+{
+    public function handle(int $id, int $amount): void;
+}
+
+PHP);
+    $writer = $billing.'/Actions/RecordInvoice.php';
+    file_put_contents($writer, str_replace(
+        ["namespace App\\Features\\Billing\\Actions;\n", 'class RecordInvoice'],
+        ["namespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Billing\\Api\\InvoiceRecorder;\n", 'class RecordInvoice implements InvoiceRecorder'],
+        (string) file_get_contents($writer),
+    ));
+    file_put_contents($shipping.'/Actions/RecordShipment.php', <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Shipping\Actions;
+
+use App\Features\Billing\Api\InvoiceRecorder;
+
+final readonly class RecordShipment
+{
+    public function __construct(private InvoiceRecorder $recorder) {}
+
+    public function handle(int $id, int $amount): void
+    {
+        $this->recorder->handle($id, $amount);
+    }
+}
+
+PHP);
 } else {
     exit(2);
 }

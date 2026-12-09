@@ -13,8 +13,8 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         $prepare = new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a']);
         $prepare->mustRun();
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
-        expect($assignments)->toHaveCount(12)
-            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 3, 'guideline' => 3, 'skill' => 3, 'both' => 3]);
+        expect($assignments)->toHaveCount(16)
+            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 4, 'guideline' => 4, 'skill' => 4, 'both' => 4]);
         foreach ($assignments as $trial) {
             $workspace = $root.'/workspaces/'.$trial['id'];
             expect($trial['id'])->toMatch('/^[a-f0-9]{24}$/')
@@ -30,7 +30,7 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         $score = new Process([PHP_BINARY, $script, 'score', $root]);
         $score->mustRun();
         $report = json_decode($score->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        expect($report['planned'])->toBe(12)
+        expect($report['planned'])->toBe(16)
             ->and($report['executed'])->toBe(0)
             ->and($report['groups'])->toBe([]);
     });
