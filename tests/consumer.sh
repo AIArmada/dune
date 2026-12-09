@@ -495,6 +495,11 @@ it('resolves a manifest extension from the generated runtime platform', function
 PHP
 composer dump-autoload
 vendor/bin/dune install
+sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > native-context-before.txt
+vendor/bin/dune install
+vendor/bin/dune sync
+vendor/bin/dune doctor
+sha256sum -c native-context-before.txt
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
@@ -672,6 +677,10 @@ cmp .agents/skills/dune-development/references/verification-and-ci.md vendor/aia
 APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
 vendor/bin/dune sync
 vendor/bin/dune doctor
+sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > boost-context-before.txt
+vendor/bin/dune sync
+vendor/bin/dune doctor
+sha256sum -c boost-context-before.txt
 test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
 
@@ -707,3 +716,32 @@ php artisan route:list --json | grep -F 'greeting'
 php artisan platform:cache
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:clear
+
+cat > database/migrations/2026_01_02_000000_create_production_probe_table.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('dune_production_probe', static function (Blueprint $table): void {
+            $table->id();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('dune_production_probe');
+    }
+};
+PHP
+APP_ENV=production php artisan config:cache
+APP_ENV=production php artisan migrate --force
+APP_ENV=production php artisan migrate:status | grep -F 'create_production_probe_table'
+APP_ENV=production php artisan route:cache
+APP_ENV=production php artisan route:list --json | grep -F 'greeting'
+APP_ENV=production php artisan migrate:rollback --step=1 --force
+APP_ENV=production php artisan optimize:clear
