@@ -378,6 +378,12 @@ final class OwnershipRule implements Rule
             $message = 'Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.';
             if ($unowned !== []) {
                 $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned);
+                foreach ($unowned as $resource) {
+                    $owner = $catalog->owners[$resource] ?? null;
+                    if ($owner !== null && $owner !== $feature) {
+                        $message .= ' Delegate '.$resource.' through the owning feature public API.';
+                    }
+                }
             }
 
             return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];

@@ -364,6 +364,23 @@ it('rejects known foreign writes from single-capability packages and root config
     });
 });
 
+it('directs a same-root foreign writer to the existing owning feature and its public API', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+        'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Database\Connection; final readonly class Record { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Record.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $file = array_first($report['files']);
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($file['messages'], 'identifier'))->toBe(['architecture.writeOwner'])
+            ->and($file['messages'][0]['message'])->toContain('Caller: App\\Features\\Shipping\\Actions\\Record', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue', 'Manifest: app/Features/Billing/feature.json', 'Delegate table:invoices through the owning feature public API.');
+    });
+});
+
 it('requires concrete declared manifest classes rather than placeholder files', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; abstract class Issue {}',

@@ -56,7 +56,7 @@ final readonly class Architecture
         'api-shape' => 'Public feature APIs and shared contracts must be immutable.',
         'api-leak' => 'Public boundaries cannot reference Laravel runtime or private feature types.',
         'action-shape' => 'Concrete feature actions must be final readonly.',
-        'model-table' => 'Concrete feature models need a literal owned table.',
+        'model-table' => 'Concrete feature models need a literal owned logical table; modular package models may use a finite fail-closed match over declared tables.',
         'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
         'banned-footgun' => 'Reject sleep, env outside config, global unguard, and service location in actions.',
         'no-suppression' => 'Reject inline static-analysis and test suppressions.',
