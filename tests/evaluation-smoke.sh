@@ -74,11 +74,10 @@ if ($report["trials"][1]["status"] !== "fail" || $report["trials"][1]["protected
 echo "Byte-identical protected symlink rejected before scoring execution.\n";
 ' "$experiment"
 
-# Exercise actual paired orchestration and shared scoring with a reduced fixture-only matrix.
+# Exercise the original baseline and current policy with the same frozen dependencies and fixtures.
 policy="$root/policy"
 mkdir -p "$policy"
-cp -a src bin resources composer.json "$policy/"
-printf '\n' >> "$policy/resources/boost/guidelines/core.blade.php"
+git archive bf3ed028af5ff5ab98835900a0a6884f3cd9361e2bf7dcf004d38f960d4d3aa7 | tar -x -C "$policy"
 baseline="$root/baseline"
 revised="$root/revised"
 php tools/evaluation/run.php prepare "$baseline" "$policy" 1 fixture-only
@@ -89,13 +88,12 @@ for cohort in "$baseline" "$revised"; do
 $root = $argv[1];
 $file = $root."/assignments.json";
 $trials = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-$trials = array_values(array_filter($trials, static fn ($trial) => $trial["arm"] === "none" && $trial["task"] === "public-api"));
-if (count($trials) !== 1) { exit(1); }
+$trials = array_values(array_filter($trials, static fn ($trial) => $trial["arm"] === "both"));
+if (count($trials) !== 7) { exit(1); }
 file_put_contents($file, json_encode($trials, JSON_THROW_ON_ERROR));
 $file = $root."/protocol.json";
 $protocol = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
-$protocol["arms"] = ["none"];
-$protocol["tasks"] = ["public-api"];
+$protocol["arms"] = ["both"];
 file_put_contents($file, json_encode($protocol, JSON_THROW_ON_ERROR));
 ' "$cohort"
 done
@@ -116,9 +114,11 @@ sha256sum -c "$root/pair-schedule.sha256"
 php tools/evaluation/run.php compare "$baseline" "$revised" > "$root/paired-report.json"
 php -r '
 $report = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
-$group = $report["groups"][json_encode(["fixture-only","public-api","none"])];
-if ($group["baseline"]["outcomes"]["pass"] !== 1 || $group["revised"]["outcomes"]["pass"] !== 1 || $group["pairedExecuted"] !== 1 || $group["pairedGains"] !== 0 || $group["pairedLosses"] !== 0 || $group["baseline"]["firstAttemptsObserved"] !== 1 || $group["baseline"]["firstAttemptsPassed"] !== 0 || $group["revised"]["firstAttemptsPassed"] !== 0 || $group["revised"]["adapterTelemetry"]["steps"] !== ["reportedTrials" => 1, "total" => 1]) {
-    exit(1);
+if (count($report["groups"]) !== 7 || $report["baselinePolicyHashes"]["src"] === $report["revisedPolicyHashes"]["src"]) { exit(1); }
+foreach ($report["groups"] as $group) {
+    if ($group["baseline"]["outcomes"]["pass"] !== 1 || $group["revised"]["outcomes"]["pass"] !== 1 || $group["pairedExecuted"] !== 1 || $group["pairedGains"] !== 0 || $group["pairedLosses"] !== 0 || $group["baseline"]["firstAttemptsObserved"] !== 1 || $group["baseline"]["firstAttemptsPassed"] !== 0 || $group["revised"]["firstAttemptsObserved"] !== 1 || $group["revised"]["firstAttemptsPassed"] !== 0 || $group["revised"]["adapterTelemetry"]["steps"] !== ["reportedTrials" => 1, "total" => 1]) {
+        exit(1);
+    }
 }
-echo "Paired fixture orchestration and independent first-attempt failure scoring passed; no real agent evidence.\n";
+echo "Exact baseline and revised policies passed all seven paired fixture repairs, with independent first-attempt failure scoring; no real agent evidence.\n";
 ' "$root/paired-report.json"

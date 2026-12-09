@@ -43,4 +43,6 @@ Run the full Dune and real Laravel/PostgreSQL consumer gates independently from 
 
 ## Status
 
+CI exercises the exact historical baseline checkout and revised policy with the same seven deterministic fixture repairs, common lock, both-context arm, persisted schedule, first-attempt capture and final shared acceptance oracle. The no-context smoke and tampering controls remain separate. This is compatibility and orchestration verification, not actual agent performance.
+
 Protocol and policy-source preparation are implemented. Comparative report generation and approximate paired uncertainty are implemented; counterbalanced execution and optional trusted adapter telemetry are implemented; independent first-attempt scoring is implemented when trusted captures exist; real agent runs remain open. No empirical result is claimed.
