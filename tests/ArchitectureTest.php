@@ -1161,6 +1161,8 @@ it('requires finite manifest-owned configurable table targets in modular package
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return config("ledger.table", "entries"); } }');
         expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return config("ledger.prefix", "")."entries"; } }');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
     });
 });
 

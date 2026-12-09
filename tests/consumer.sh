@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} database/migrations app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
+mkdir -p app/Features/Greeting/{Api,Actions,Models,EntryPoints/Http,Routes} database/migrations app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
 
 cat > composer.json <<'JSON'
 {
@@ -138,11 +138,42 @@ final readonly class RecordGreeting
     }
 }
 PHP
+cat > app/Features/Greeting/Models/Greeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Models;
+use Illuminate\Database\Eloquent\Model;
+final class Greeting extends Model
+{
+    protected $table = 'greetings';
+    public $timestamps = false;
+    protected $fillable = ['message'];
+}
+PHP
+cat > app/Features/Greeting/Actions/RenameGreeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Models\Greeting;
+final readonly class RenameGreeting
+{
+    public function handle(Greeting $greeting, string $message): void
+    {
+        $greeting->setAttribute('message', $message);
+        if (! $greeting->saveOrFail()) {
+            throw new \RuntimeException('Greeting update was cancelled.');
+        }
+    }
+}
+PHP
 cat > tests/GreetingPersistenceTest.php <<'PHP'
 <?php
 declare(strict_types=1);
 use App\Features\Greeting\Actions\RecordGreeting;
+use App\Features\Greeting\Actions\RenameGreeting;
+use App\Features\Greeting\Models\Greeting;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 uses(Tests\TestCase::class);
 it('commits owned writes and rolls back failed action transactions on PostgreSQL 19', function (): void {
     expect(DB::connection()->getDriverName())->toBe('pgsql');
@@ -159,6 +190,36 @@ it('commits owned writes and rolls back failed action transactions on PostgreSQL
         expect(DB::table('greetings')->whereIn('message', [$committed, $rolledBack])->pluck('message')->all())->toBe([$committed]);
     } finally {
         DB::table('greetings')->whereIn('message', [$committed, $rolledBack])->delete();
+    }
+});
+
+it('uses one literal owned table across migrations, query builders and Eloquent on a prefixed PostgreSQL connection', function (): void {
+    $name = 'dune_prefixed';
+    $prefix = 'dune_'.bin2hex(random_bytes(4)).'_';
+    $default = DB::getDefaultConnection();
+    $configuration = config('database.connections.'.$default);
+    expect($configuration)->toBeArray();
+    config(['database.connections.'.$name => array_replace($configuration, ['prefix' => $prefix])]);
+    $connection = DB::connection($name);
+    $physical = $prefix.'greetings';
+    try {
+        expect($connection->getDriverName())->toBe('pgsql')
+            ->and($connection->getTablePrefix())->toBe($prefix)
+            ->and((new Greeting)->getTable())->toBe('greetings');
+        $this->artisan('migrate', ['--database' => $name, '--force' => true])->assertSuccessful();
+        expect(Schema::connection($default)->hasTable($physical))->toBeTrue();
+        (new RecordGreeting($connection))->handle('before');
+        $greeting = Greeting::on($name)->where('message', 'before')->sole();
+        (new RenameGreeting)->handle($greeting, 'after');
+        expect($connection->table('greetings')->pluck('message')->all())->toBe(['after'])
+            ->and(DB::connection($default)->table($physical)->pluck('message')->all())->toBe(['after']);
+        expect(fn () => (new RecordGreeting($connection))->handle('rollback', true))->toThrow(RuntimeException::class)
+            ->and($connection->table('greetings')->count())->toBe(1)
+            ->and(DB::getDefaultConnection())->toBe($default);
+    } finally {
+        Schema::connection($name)->dropIfExists('greetings');
+        Schema::connection($name)->dropIfExists('migrations');
+        DB::purge($name);
     }
 });
 PHP
@@ -208,7 +269,7 @@ vendor/bin/dune scaffold:app
 test ! -f app/Platform/FeatureCatalog.php
 vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting"]}}' > app/Features/Greeting/feature.json
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
 mkdir -p app/Features/Greeting/Extensions
 cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'

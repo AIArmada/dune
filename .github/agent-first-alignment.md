@@ -42,6 +42,8 @@ Model the initiating authorized Action separately from Laravel's internal execut
 ## Implementation waves and progress ledger
 
 - [x] W0a: inspect current main architecture, ownership, configuration, agent publishing, evaluation and rule coverage; commit mission alignment and synchronized guidance. Baseline sources identified above.
+- [x] W0b inventory slice: mapped all 29 coverage entries and 20 registered rule IDs to baseline sources and existing fixtures; fixed stale toolchain version text; exact-head full verification and deeper proof review remain pending.
+- [x] W1a fixture implementation: native Laravel connection prefix, real migration, literal owned query-builder and Eloquent writes, rollback plus negative arbitrary getter control. Verification pending; no policy change.
 - [ ] W0b: exhaustive per-rule inventory with exact line/test evidence and clean baseline of unit, PHPStan, consumer, PostgreSQL and evaluation smoke; record each rule disposition and known proof limits. Review source beyond the initial targeted inspection.
 - [ ] W1: produce executable generic reproductions for candidate A and B, including lawful Laravel behavior that current gates reject and unsafe examples that must continue failing. Compare unchanged Dune to the proposed canonical pattern; approve the selected design before broad implementation. Keep current diagnostics until then.
 - [ ] W2: implement selected table identity solution across ConfiguredTable (or its single replacement), Architecture, OwnershipRule, Catalog/CatalogSet, generated CatalogScanner and ownership cache invalidation. Include deterministic diagnostics, model/query/migration parity and cold/warm cache checks. If no new mechanism is necessary, document and test the canonical native pattern instead.
@@ -52,6 +54,46 @@ Model the initiating authorized Action separately from Laravel's internal execut
 - [ ] W7: independent adversarial review, counter-audit, fixes; full exact-head CI and consumer adoption proof across app, focused/modular packages and monorepo. Re-run all gates after final changes. Confirm zero production Dune imports/dependencies, no Commerce-specific rules, no suppressions/legacy/backfill, no parallel implementations, no unexplained enforcement regression. Only then consider merge.
 
 Update this ledger and PR description with exact commits, tests, decisions, contradictions, blockers and residual proof limitations. A checked item requires evidence; pending CI is not green. Independent review can challenge decisions, but not silently weaken hard invariants.
+
+## W0b rule inventory (baseline inspection; verification pending)
+
+Source and fixture anchors below refer to the initial PR head `dfcbe64304ff42b4a2865fbdc2e82bb6f4f13e43b6d937f6d6e20bbc4c0578b9`; they are stable for review, not a second rule registry. Active rules remain `Architecture::RULES` (src/Architecture.php:47–67), and coverage remains resources/rule-coverage.json. This inventory covers all 29 coverage entries and all 20 registered architecture rule IDs. Status is a disposition, not a claim of full proof.
+
+| Coverage entry / rule | Source anchor | Existing fixture anchor | Disposition and remaining proof |
+| --- | --- | --- | --- |
+| feature-manifest / manifest, namespace-path | Catalog.php:54–145; Architecture.php:333–340 | ArchitectureTest.php:322,1393 | Retain; compare generated scanner and static errors for identity, class loading, extensions, duplicate keys and roots. Improve actionable errors. |
+| feature-isolation / feature-private | Architecture.php:432–485 | ArchitectureTest.php:58,234,282,566 | Retain; audit computed names and relative PHPDoc resolution; avoid declaring dynamic dispatch proven. |
+| single-writer / architecture.writeOwner | OwnershipRule.php:518–653,761,1245–1308; CatalogSet.php | ArchitectureTest.php:128,297,308,399,1756,1965,2078,2201,2566,2703,2949 | Retain fail-closed. Candidate B tests must cover native lifecycle, explicit receiver proof and opaque calls; candidate A must resolve logical identity without collision. |
+| action-shape | Architecture.php:348–349 | ArchitectureTest.php:104,649 | Retain final readonly and explicit injection. |
+| action-transactions / architecture.transactionOwner | OwnershipRule.php:315–338 | ArchitectureTest.php:422,1069; consumer.sh:129–164 | Retain business transaction boundary; candidate B only with proven safety. |
+| models / model-table | Architecture.php:361–384; ConfiguredTable.php; OwnershipRule.php:1245–1308 | ArchitectureTest.php:170,225,1048,1145,1190,1756 | Retain literal/final default, finite match only as already enforced. Test native connection prefixes before considering more config. |
+| observers-and-entrypoints / architecture.writeOwner | OwnershipRule.php:340–382 | ArchitectureTest.php:128,1069 | Retain; verify indirect lifecycle effects and event vetoes rather than claim semantic proof. |
+| routes / route-group | RouteGroupCheck.php; Architecture.php:47–67 | ArchitectureTest.php:193,480,1338,1932,2310,2402,2442,2468,2495,2657 | Retain; effective middleware and runtime snapshot checks complement each other. |
+| extensions / manifest | Catalog.php:104–133; generated CatalogScanner | ArchitectureTest.php:180,322,1422 | Retain; runtime discovery and registration need consumer coverage. |
+| public-api / api-shape, api-leak | Architecture.php:346,387,441,469,485,493–496 | ArchitectureTest.php:58,234,453 | Retain; arbitrary nested third-party object mutability remains outside proof. |
+| platform / layer-direction | Architecture.php:445,465,473–479 | ArchitectureTest.php:104,335,1422 | Retain; no manual wiring, dynamic runtime registrations require tests. |
+| platform-cache | Runner.php:446 onward | CacheCheckTest.php; consumer.sh | Retain; real cache parity and fresh runtime boot. |
+| host-adapters / layer-direction, api-leak | Architecture.php:438,490–524,614 | ArchitectureTest.php:234,361,683,2057 | Retain; explicit adapter contracts and recognized SDK boundaries. |
+| host-parsing | No generic semantic checker | Project-specific tests | Judgment; require boundary tests rather than pretending semantic validation is statically proven. |
+| package-host | Architecture.php:456,611 | ArchitectureTest.php:95,785; package-consumer.sh | Retain; prohibit host global mutation and App imports. |
+| php-strict / strict-types | Architecture.php:inspect | ArchitectureTest.php:159,886 | Retain; scanned runtime/auxiliary coverage, not test fixtures. |
+| footguns / banned-footgun, architecture.rawSql | Architecture.php:356,418,527,604–608; SqlSafety.php; OwnershipRule.php:287–313 | ArchitectureTest.php:361,649,696,1584,1884,2160,2837 | Retain; evaluate opaque SQL/runtime behavior honestly. |
+| comments / comment-hygiene, no-suppression | Architecture.php:541,681 onward | ArchitectureTest.php:104,180,991,1003 | Retain no-suppression; document transfer of substantive contract information before deleting narrative. |
+| no-legacy / banned-footgun | Architecture.php:527 | ArchitectureTest.php:225 | Retain; class aliases are mechanically detectable, redundant wrappers and dead paths require review. |
+| toolchain | Installer.php:89,150,296,348; Runner.php:110–196 | ArchitectureTest.php:81,116,267,517,662,742,1601; TestInventoryTest.php | Retain; corrected obsolete version assertions in coverage and README. Composer is version authority. |
+| conversion-routes | RouteSnapshot.php; Runner.php:590–643 | RouteSnapshotTest.php; consumer.sh | Retain exact route identity comparisons, runtime checks for groups. |
+| conversion-runtime | Scaffolder; consumer protocol | ArchitectureTest.php:1123,1422; consumer.sh | Judgment; require real no-dev and domain behavior evidence. |
+| feature-map | VerificationMap.php | VerificationMapTest.php; consumer.sh | Retain structural validation; does not prove all features are mapped. |
+| verification-harness | VerificationHarness.php | VerificationHarnessTest.php; consumer.sh | Retain artifact/cleanup integrity; caller sandbox remains explicit. |
+| boost | AgentResources.php; canonical resources | BoostResourcesTest.php; AgentResourcesTest.php; consumer.sh | Retain optional integration and source parity. |
+| ratchet-and-exceptions | No general waiver mechanism | ArchitectureTest.php:991 | Retain; no implicit exception or baseline suppression. |
+| empirical-guidelines | tools/evaluation/run.php, tasks.json, oracle.php, integrity.php | EvaluationTest.php; evaluation-smoke.sh | Extend controlled evaluation, no efficacy claims from smoke. |
+| development-only | Architecture.php:check/inspect | ArchitectureTest.php:214,348; consumer.sh | Retain; runtime no-dev proof, dynamic reference limits. |
+| schema-mutation / architecture.schemaMutation | OwnershipRule.php:315–338 | ArchitectureTest.php:422,551,869,1884 | Retain; migration-only, recognized raw SQL and schema calls. |
+
+### W1a native prefix experiment
+
+Added a PostgreSQL consumer test using a unique, named connection prefix with the existing literal `table:greetings` declaration. The real migration, owning query-builder Action, final Eloquent model and separate owning rename Action must agree on the physical table; a rollback must remain isolated. Added a negative AST control for arbitrary prefix concatenation in a modular model getter. No runtime policy change and no assumption that per-package prefixing, arbitrary names or cross-connection collision detection are solved. The experiment's success or failure will determine the next design decision.
 
 ## Acceptance gates
 
