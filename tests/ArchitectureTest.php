@@ -485,7 +485,6 @@ it('accepts explicit concrete native model lifecycle writers without granting ot
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
-use App\Features\Billing\Actions\Issue;
 use Illuminate\Database\Eloquent\Model;
 final class Invoice extends Model
 {
@@ -493,7 +492,7 @@ final class Invoice extends Model
     /** @param array<string, mixed> $options */
     public function save(array $options = []): bool
     {
-        return (new Issue)->guard($this, fn (): bool => parent::save($options));
+        return $this->getConnection()->transaction(fn (): bool => parent::save($options));
     }
     public function delete(): ?bool
     {
@@ -509,14 +508,8 @@ PHP;
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Actions;
 use App\Features\Billing\Models\Invoice;
-use Closure;
 final readonly class Issue
 {
-    /** @param Closure(): bool $persist */
-    public function guard(Invoice $invoice, Closure $persist): bool
-    {
-        return $invoice->getConnection()->transaction($persist);
-    }
     public function run(Invoice $invoice): void
     {
         $invoice->saveQuietly();
@@ -565,6 +558,12 @@ use Illuminate\Support\Facades\DB;
 final class Invoice extends Model
 {
     protected $table = 'invoices';
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        $escaped = fn (): bool => parent::save($options);
+        return $escaped();
+    }
     public function delete(): ?bool { return parent::delete(); }
     public function bypass(): void { DB::table('invoices')->delete(); }
     public function wrongHook(): ?bool { return parent::delete(); }
@@ -581,7 +580,7 @@ PHP;
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.transactionOwner']);
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner', 'architecture.transactionOwner']);
     });
 });
 

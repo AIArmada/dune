@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use PhpParser\Node;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\NodeVisitor\ParentConnectingVisitor;
+use PhpParser\Parser;
+
+final class NativeLifecycle
+{
+    public static function isParentCall(Node\Expr\StaticCall $call, string $method): bool
+    {
+        return $call->class instanceof Node\Name
+            && $call->class->toLowerString() === 'parent'
+            && $call->name instanceof Node\Identifier
+            && $call->name->toLowerString() === $method
+            && ! $call->isFirstClassCallable();
+    }
+
+    public static function isTransaction(Node\Expr\MethodCall $call, string $method): bool
+    {
+        if (! in_array($method, ['save', 'delete'], true) || ! $call->name instanceof Node\Identifier || $call->name->toLowerString() !== 'transaction' || ! $call->var instanceof Node\Expr\MethodCall || ! $call->var->name instanceof Node\Identifier || $call->var->name->toLowerString() !== 'getconnection' || ! $call->var->var instanceof Node\Expr\Variable || $call->var->var->name !== 'this' || $call->var->args !== [] || count($call->args) !== 1) {
+            return false;
+        }
+        $argument = $call->args[0];
+        if (! $argument instanceof Node\Arg || $argument->unpack || $argument->name !== null) {
+            return false;
+        }
+        $callback = $argument->value;
+        if ((! $callback instanceof Node\Expr\Closure && ! $callback instanceof Node\Expr\ArrowFunction) || $callback->static) {
+            return false;
+        }
+
+        return self::containsParentCall($callback instanceof Node\Expr\Closure ? $callback->stmts : $callback->expr, $method);
+    }
+
+    public static function inTransactionCallback(Parser $parser, string $file, Node\Expr\StaticCall $call, string $method, string $class): bool
+    {
+        $source = file_get_contents($file);
+        if ($source === false) {
+            return false;
+        }
+        $ast = $parser->parse($source) ?? [];
+        $ast = new NodeTraverser(new NameResolver, new ParentConnectingVisitor)->traverse($ast);
+        $matches = array_values(array_filter(new NodeFinder()->findInstanceOf($ast, Node\Expr\StaticCall::class), static function (Node\Expr\StaticCall $candidate) use ($call, $method): bool {
+            if (! self::isParentCall($candidate, $method)) {
+                return false;
+            }
+
+            return $call->getStartFilePos() >= 0
+                ? $candidate->getStartFilePos() === $call->getStartFilePos() && $candidate->getEndFilePos() === $call->getEndFilePos()
+                : $candidate->getStartLine() === $call->getStartLine() && $candidate->getEndLine() === $call->getEndLine();
+        }));
+        if (count($matches) !== 1) {
+            return false;
+        }
+        for ($parent = $matches[0]->getAttribute('parent'); $parent instanceof Node; $parent = $parent->getAttribute('parent')) {
+            if ($parent instanceof Node\Stmt\ClassMethod || $parent instanceof Node\Stmt\ClassLike || $parent instanceof Node\Stmt\Function_) {
+                return false;
+            }
+            if (! $parent instanceof Node\Expr\Closure && ! $parent instanceof Node\Expr\ArrowFunction) {
+                continue;
+            }
+            $argument = $parent->getAttribute('parent');
+            if (! $argument instanceof Node\Arg) {
+                return false;
+            }
+            $transaction = $argument->getAttribute('parent');
+            if (! $transaction instanceof Node\Expr\MethodCall || ! self::isTransaction($transaction, $method) || $transaction->args[0] !== $argument) {
+                return false;
+            }
+            for ($enclosing = $transaction->getAttribute('parent'); $enclosing instanceof Node; $enclosing = $enclosing->getAttribute('parent')) {
+                if ($enclosing instanceof Node\Stmt\ClassMethod) {
+                    $owner = $enclosing->getAttribute('parent');
+
+                    return ! $enclosing->isStatic()
+                        && $enclosing->name->toLowerString() === $method
+                        && $owner instanceof Node\Stmt\Class_
+                        && isset($owner->namespacedName)
+                        && $owner->namespacedName->toString() === $class;
+                }
+                if ($enclosing instanceof Node\Expr\Closure || $enclosing instanceof Node\Expr\ArrowFunction || $enclosing instanceof Node\Stmt\ClassLike || $enclosing instanceof Node\Stmt\Function_) {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private static function containsParentCall(mixed $node, string $method): bool
+    {
+        if (is_array($node)) {
+            return array_any($node, static fn (mixed $child): bool => self::containsParentCall($child, $method));
+        }
+        if (! $node instanceof Node || $node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction || $node instanceof Node\Stmt\Function_ || $node instanceof Node\Stmt\ClassLike) {
+            return false;
+        }
+        if ($node instanceof Node\Expr\StaticCall && self::isParentCall($node, $method)) {
+            return true;
+        }
+
+        return array_any($node->getSubNodeNames(), static fn (string $name): bool => self::containsParentCall($node->{$name}, $method));
+    }
+}
