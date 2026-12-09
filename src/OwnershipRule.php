@@ -296,6 +296,9 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Use an owned Laravel query/action instead.')->identifier('architecture.writeOwner')->build()];
         }
         if ($method === null) {
+            if ($inRuntime && $node->name instanceof Node\Expr && array_any($scope->getType($node->name)->getConstantStrings(), fn ($name): bool => $this->isConnectionRetargeting(strtolower($name->getValue()), $type))) {
+                return [RuleErrorBuilder::message('Dynamic method may retarget a live database connection or grammar. Configure resource identities at deployment.')->identifier('architecture.writeOwner')->build()];
+            }
             if ($inRuntime && ($dbReceiver || $storeReceiver || $schemaReceiver || $this->isA($type, [Grammar::class]))) {
                 return [RuleErrorBuilder::message('Unresolved dynamic method on a durable resource receiver. Use an explicit method so ownership can be verified.')->identifier('architecture.writeOwner')->build()];
             }
@@ -508,7 +511,7 @@ final class OwnershipRule implements Rule
             if (! $this->reflectionProvider->hasFunction($node->name, $scope)) {
                 return [];
             }
-            $functions = [strtolower($this->reflectionProvider->getFunction($node->name, $scope)->getName())];
+            $functions = [strtolower(ltrim($this->reflectionProvider->getFunction($node->name, $scope)->getName(), '\\'))];
         } else {
             $errors = $this->checkCallableTarget($node->name, $scope);
             if ($errors !== []) {
@@ -521,7 +524,7 @@ final class OwnershipRule implements Rule
             if ($position === null) {
                 continue;
             }
-            $argument = $this->targetArgumentFromArgs($node->args, 'callback', $position);
+            $argument = $this->targetArgumentFromArgs($node->args, 'callback', $position, true);
             if ($argument !== null) {
                 $errors = $this->checkCallableTarget($argument->value, $scope);
                 if ($errors !== []) {
@@ -545,22 +548,26 @@ final class OwnershipRule implements Rule
 
     private function isSensitiveCallableType(Type $type): bool
     {
+        if ($type instanceof UnionType) {
+            return array_any($type->getTypes(), $this->isSensitiveCallableType(...));
+        }
         $receiverKey = new ConstantIntegerType(0);
         $methodKey = new ConstantIntegerType(1);
         foreach ($type->getConstantArrays() as $array) {
             if (count($array->getKeyTypes()) !== 2 || $array->hasOffsetValueType($receiverKey)->no() || $array->hasOffsetValueType($methodKey)->no()) {
                 continue;
             }
-            $receiver = $this->callableReceiverType($array->getOffsetValueType($receiverKey));
             $method = $array->getOffsetValueType($methodKey);
             $names = $method->getConstantStrings();
-            foreach ($names as $name) {
-                if ($this->isSensitiveCallableTarget($receiver, strtolower($name->getValue()))) {
+            foreach ($this->callableReceiverTypes($array->getOffsetValueType($receiverKey)) as $receiver) {
+                foreach ($names as $name) {
+                    if ($this->isSensitiveCallableTarget($receiver, strtolower($name->getValue()))) {
+                        return true;
+                    }
+                }
+                if ($this->isDurableReceiver($receiver) && ($names === [] || ! TypeCombinator::union(...$names)->isSuperTypeOf($method)->yes())) {
                     return true;
                 }
-            }
-            if ($this->isDurableReceiver($receiver) && ($names === [] || ! TypeCombinator::union(...$names)->isSuperTypeOf($method)->yes())) {
-                return true;
             }
         }
         foreach ($type->getConstantStrings() as $constant) {
@@ -584,14 +591,18 @@ final class OwnershipRule implements Rule
             || ($this->isDurableReceiver($receiver) && $this->isSensitiveCallableMethod($method, $receiver));
     }
 
-    private function callableReceiverType(Type $type): Type
+    /** @return list<Type> */
+    private function callableReceiverTypes(Type $type): array
     {
-        $classes = $type->getConstantStrings();
-        if ($classes !== []) {
-            return TypeCombinator::union($type, ...array_map(static fn ($name): Type => new ObjectType(ltrim($name->getValue(), '\\')), $classes));
+        if ($type instanceof UnionType) {
+            return array_merge(...array_map($this->callableReceiverTypes(...), $type->getTypes()));
+        }
+        $class = $this->constantString($type);
+        if ($class !== null) {
+            return [new ObjectType(ltrim($class, '\\'))];
         }
 
-        return $type->isClassString()->yes() ? $type->getObjectTypeOrClassStringObjectType() : $type;
+        return [$type->isClassString()->yes() ? $type->getObjectTypeOrClassStringObjectType() : $type];
     }
 
     private function isConnectionRetargeting(string $method, Type $type): bool
@@ -1337,11 +1348,18 @@ final class OwnershipRule implements Rule
     }
 
     /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */
-    private function targetArgumentFromArgs(array $args, string $parameter, int $position = 0): ?Node\Arg
+    private function targetArgumentFromArgs(array $args, string $parameter, int $position = 0, bool $allowTrailingUnpack = false): ?Node\Arg
     {
         $target = null;
         foreach ($args as $index => $arg) {
-            if (! $arg instanceof Node\Arg || $arg->unpack) {
+            if (! $arg instanceof Node\Arg) {
+                return null;
+            }
+            if ($arg->unpack) {
+                if ($allowTrailingUnpack && $target !== null) {
+                    continue;
+                }
+
                 return null;
             }
             if ($arg->name?->toString() === $parameter || ($index === $position && $arg->name === null)) {

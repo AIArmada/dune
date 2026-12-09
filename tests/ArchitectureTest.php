@@ -780,7 +780,8 @@ final readonly class SafeCallbacks {
         tap('a', $callback);
         collect(['a'])->each($callback);
         array_map([$formatter, 'save'], ['a']);
-        array_map('strlen', ['a']);
+        $lengths = array_map('strlen', ['a']);
+        unset($lengths);
         collect(['a'])->each(static fn (string $value): int => strlen($value));
         call_user_func([$db, 'getTablePrefix']);
         $tuple = [$db, 'setTablePrefix'];
@@ -814,6 +815,10 @@ final readonly class Indirect {
         $invoke = 'call_user_func';
         $invoke($prefix, 'other_');
         array_map(callback: [$db, 'setTablePrefix'], array: ['other_']);
+        $args = [['other_']];
+        array_map($prefix, ...$args);
+        $static = DB::class.'::statement';
+        $static('DELETE FROM invoices');
     }
     public function branch(Connection $db, Formatter $formatter, bool $flag): void {
         $callback = $flag ? [$db, 'setTablePrefix'] : [$formatter, 'setTablePrefix'];
@@ -822,6 +827,10 @@ final readonly class Indirect {
     public function finiteMethod(Connection $db, bool $flag): void {
         $method = $flag ? 'setTablePrefix' : 'getTablePrefix';
         call_user_func([$db, $method], 'other_');
+    }
+    public function finiteMixed(mixed $db, bool $flag): void {
+        $method = $flag ? 'setTablePrefix' : 'getTablePrefix';
+        $db->$method('other_');
     }
     public function unresolved(mixed $db, string $method): void {
         $db->$method();
@@ -839,7 +848,7 @@ PHP,
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
             ->and($files[$project->root.'/app/Features/Billing/Queries/SafeCallbacks.php']['messages'] ?? [])->toBe([])
-            ->and($ownership)->toHaveCount(14)
+            ->and(array_column($ownership, 'line'))->toBe([11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 27, 29, 33, 37, 41])
             ->and(implode("\n", array_column($ownership, 'message')))->toContain('dynamic callables');
     });
 });
@@ -884,7 +893,7 @@ PHP,
         $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner'));
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
-            ->and($ownership)->toHaveCount(4);
+            ->and(array_column($ownership, 'line'))->toBe([8, 9, 10, 12]);
     });
 });
 
