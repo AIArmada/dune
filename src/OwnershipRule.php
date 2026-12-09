@@ -386,7 +386,7 @@ final class OwnershipRule implements Rule
                     return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
                 }
                 if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local) && ! $this->nativeLifecycleTransaction($node, $scope, $catalog, $local)) {
-                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions or an explicitly declared, same-model native lifecycle transaction.')->identifier('architecture.transactionOwner')->build()];
+                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions. Only an explicitly declared, same-model native lifecycle transaction also qualifies.')->identifier('architecture.transactionOwner')->build()];
                 }
 
                 return [];
@@ -801,7 +801,7 @@ final class OwnershipRule implements Rule
             return null;
         }
         $class = $scope->getClassReflection();
-        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class) {
+        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile()) {
             return null;
         }
         if ($scope->isInAnonymousFunction()) {
@@ -823,7 +823,7 @@ final class OwnershipRule implements Rule
         $class = $scope->getClassReflection();
         $function = $scope->getFunction();
         $feature = $catalog->feature($local);
-        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || $feature === null || ! str_starts_with($local, 'Features/'.$feature.'/Models/') || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
+        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || $class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || $feature === null || ! str_starts_with($local, 'Features/'.$feature.'/Models/') || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
             return false;
         }
         $tables = $this->modelTables($class->getName());

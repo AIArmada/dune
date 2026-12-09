@@ -117,11 +117,11 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 2. Complete sections 1–3 in order, then scaffold and wire runtime components as specified in section 4.
-3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or non-Action/Persistence writers, unknown top-level keys, and duplicate JSON keys.
+3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or invalid Action/Persistence/native lifecycle model writers, unknown top-level keys, and duplicate JSON keys.
 4. Migrate one capability at a time:
    - Extract immutable `Api/` DTOs and contracts for cross-feature callers.
    - Move external HTTP/OS/SDK/`Filesystem`/`Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts.
-   - Move DB/Store/Cache writes into `Actions/` or `Persistence/`, wrap multi-step transactions in `Actions/`, remove `Models/` overrides (`getTable` in app, `setTable`, `$touches`, `$this->table = ...`, `$guarded = []`).
+   - Move general DB/Store/Cache writes into `Actions/` or `Persistence/`, wrap domain transactions in `Actions/`; use declared final native model lifecycle only for required native save/delete invariants, remove `Models/` overrides (`getTable` in app, `setTable`, `$touches`, `$this->table = ...`, `$guarded = []`).
    - Wrap HTTP routes in explicit closure groups inside `Features/<Name>/Routes/*.php`; place Artisan commands/schedules in `Routes/console.php`.
    - Delete superseded legacy classes/files and obsolete generic guidelines immediately.
 5. Verify parity and clean no-dev runtime:
