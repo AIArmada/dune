@@ -262,7 +262,7 @@ it('reports only observed adapter telemetry and leaves absent measurements unava
     require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
 
     $report = summarizeComparisonTrials([
-        ['status' => 'pass', 'durationMs' => 100, 'telemetry' => ['toolCalls' => 0, 'inputTokens' => 100]],
+        ['status' => 'pass', 'durationMs' => 100, 'telemetry' => ['toolCalls' => 0, 'inputTokens' => 100], 'firstAttempt' => ['status' => 'fail']],
         ['status' => 'pass', 'durationMs' => 200, 'telemetry' => ['toolCalls' => 4, 'inputTokens' => 200, 'outputTokens' => 10]],
         ['status' => 'unrun'],
     ]);
@@ -270,5 +270,7 @@ it('reports only observed adapter telemetry and leaves absent measurements unava
         ->and($report['tokens']['input'])->toBe(['reportedTrials' => 2, 'total' => 300])
         ->and($report['tokens']['output'])->toBe(['reportedTrials' => 1, 'total' => 10])
         ->and($report['humanInterventions'])->toBeNull()
-        ->and($report['firstAttemptPassRate'])->toBeNull();
+        ->and($report['firstAttemptsObserved'])->toBe(1)
+        ->and($report['firstAttemptsPassed'])->toBe(0)
+        ->and($report['firstAttemptPassRate'])->toBe(0);
 });

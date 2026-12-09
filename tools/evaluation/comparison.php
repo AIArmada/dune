@@ -25,6 +25,8 @@ function summarizeComparisonTrials(array $trials): array
     $counts = ['pass' => 0, 'integrity' => 0, 'agent' => 0, 'gate' => 0, 'oracle' => 0, 'unrun' => 0];
     $durations = [];
     $metrics = [];
+    $firstAttempts = 0;
+    $firstPasses = 0;
     foreach ($trials as $trial) {
         $outcome = match (true) {
             $trial['status'] === 'unrun' => 'unrun',
@@ -37,6 +39,10 @@ function summarizeComparisonTrials(array $trials): array
         $counts[$outcome]++;
         if (is_int($trial['durationMs'] ?? null)) {
             $durations[] = $trial['durationMs'];
+        }
+        if (is_array($trial['firstAttempt'] ?? null)) {
+            $firstAttempts++;
+            $firstPasses += (int) ($trial['firstAttempt']['status'] === 'pass');
         }
         foreach ($trial['telemetry'] ?? [] as $metric => $value) {
             $metrics[$metric] ??= ['reportedTrials' => 0, 'total' => 0];
@@ -57,7 +63,9 @@ function summarizeComparisonTrials(array $trials): array
         'passRate' => $executed === 0 ? null : $counts['pass'] / $executed,
         'passRateWilson95' => wilsonInterval($counts['pass'], $executed),
         'medianDurationMs' => $median,
-        'firstAttemptPassRate' => null,
+        'firstAttemptsObserved' => $firstAttempts,
+        'firstAttemptsPassed' => $firstPasses,
+        'firstAttemptPassRate' => $firstAttempts === 0 ? null : $firstPasses / $firstAttempts,
         'tokens' => isset($metrics['inputTokens'], $metrics['outputTokens']) ? ['input' => $metrics['inputTokens'], 'output' => $metrics['outputTokens']] : null,
         'toolCalls' => $metrics['toolCalls'] ?? null,
         'humanInterventions' => $metrics['humanInterventions'] ?? null,
