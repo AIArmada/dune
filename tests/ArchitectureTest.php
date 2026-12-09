@@ -836,6 +836,8 @@ final readonly class Indirect {
         array_all(['other_'], $prefix);
         array_find(['other_'], $prefix);
         array_find_key(['other_'], $prefix);
+        forward_static_call([DB::class, 'statement'], 'DELETE FROM invoices');
+        forward_static_call_array([DB::class, 'statement'], ['DELETE FROM invoices']);
         collect(['other_'])->transform($prefix);
         collect(['other_'])->pipe($prefix);
     }
@@ -867,6 +869,9 @@ final readonly class Indirect {
     public function unresolved(mixed $db, string $method): void {
         $db->$method();
     }
+    public function nullableDomain(?Formatter $formatter): void {
+        call_user_func([$formatter, 'setTablePrefix'], 'other_');
+    }
 }
 PHP,
     ]), function (Project $project): void {
@@ -880,7 +885,7 @@ PHP,
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
             ->and($files[$project->root.'/app/Features/Billing/Queries/SafeCallbacks.php']['messages'] ?? [])->toBe([])
-            ->and(array_column($ownership, 'line'))->toBe([11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 27, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 45, 49, 53, 59, 66])
+            ->and(array_column($ownership, 'line'))->toBe([11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 27, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 47, 51, 55, 61, 68], $process->getOutput())
             ->and(implode("\n", array_column($ownership, 'message')))->toContain('dynamic callables');
     });
 });
@@ -901,7 +906,8 @@ PHP, $autoload]);
     $probe->mustRun();
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Capsule\\Manager; final readonly class Issue { public function run(): void { Manager::table("invoices")->insert(["id" => 1]); } }',
-        'database/migrations/2026_01_01_000000_capsule.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Capsule\\Manager; use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Database\\Schema\\Blueprint; return new class extends Migration { public function up(): void { Manager::setTablePrefix("other_"); Manager::schema()->create("invoices", static function (Blueprint $table): void { $table->id(); }); } };',
+        'database/migrations/2026_01_01_000000_capsule.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Capsule\\Manager; use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Database\\Schema\\Blueprint; return new class extends Migration { public function up(): void { Manager::connection()->setTablePrefix("other_"); Manager::schema()->create("invoices", static function (Blueprint $table): void { $table->id(); }); } };',
+        'database/migrations/2026_01_01_000001_capsule_forward.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Capsule\\Manager; use Illuminate\\Database\\Migrations\\Migration; return new class extends Migration { public function up(): void { Manager::setTablePrefix("other_"); } };',
         'app/Features/Billing/Queries/CapsuleCalls.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -920,7 +926,7 @@ final readonly class CapsuleCalls {
 PHP,
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database/migrations/2026_01_01_000000_capsule.php', 'app/Features/Billing/Queries/CapsuleCalls.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database/migrations/2026_01_01_000000_capsule.php', 'database/migrations/2026_01_01_000001_capsule_forward.php', 'app/Features/Billing/Queries/CapsuleCalls.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Queries/CapsuleCalls.php']['messages'] ?? [];
@@ -928,7 +934,9 @@ PHP,
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
             ->and(array_column($ownership, 'line'))->toBe([8, 9, 10, 12])
-            ->and(array_filter(array_keys($report['files'] ?? []), static fn (string $path): bool => str_contains($path, '/Actions/Issue.php') || str_contains($path, '/database/migrations/')))->toBe([]);
+            ->and($report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [])->toBe([], $process->getOutput())
+            ->and($report['files'][$project->root.'/database/migrations/2026_01_01_000000_capsule.php']['messages'] ?? [])->toBe([], $process->getOutput())
+            ->and(array_filter($report['files'][$project->root.'/database/migrations/2026_01_01_000001_capsule_forward.php']['messages'] ?? [], static fn (array $message): bool => str_starts_with($message['identifier'] ?? '', 'architecture.')))->toBe([], $process->getOutput());
     });
 });
 
