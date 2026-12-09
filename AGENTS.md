@@ -2,8 +2,8 @@
 
 # Dune
 
-Composer require alone does not publish agent context. Read bundled `references/bootstrap-and-conversion.md` in the Dune skill; classify, normalize, then `bin/dune install --dry-run && bin/dune install`. Load published `dune-development`; sync after optional Boost.
-
-Inspect `bin/dune rules`, inventory, doctor. Dev-only; no suppressions or legacy. Follow full adoption gate: `composer ci`, not just `composer test`.
+Agent-first: minimize architectural ambiguity. One canonical path per responsibility.
+Composer require alone does not publish agent context. Read `bootstrap-and-conversion.md`; classify, normalize, `bin/dune install --dry-run && bin/dune install`. Use `dune-development`; sync after Boost.
+Run `bin/dune rules`, inventory, doctor. Dev-only; fail closed; no suppressions or legacy. `composer ci`, not `composer test`.
 
 <!-- dune:guidelines:end -->

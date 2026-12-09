@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p app/Features/Greeting/{Api,Actions,EntryPoints/Http,Routes} database/migrations app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
+mkdir -p app/Features/Greeting/{Api,Actions,Models,EntryPoints/Http,Routes} database/migrations app/Platform bootstrap/cache routes tests storage/framework/{cache,sessions,views} storage/logs config verify/feature-map resources/views
 
 cat > composer.json <<'JSON'
 {
@@ -115,6 +115,11 @@ return new class extends Migration
             $table->id();
             $table->string('message');
         });
+        Schema::create('greeting_references', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('greeting_id')->index();
+            $table->string('message');
+        });
     }
 };
 PHP
@@ -138,11 +143,124 @@ final readonly class RecordGreeting
     }
 }
 PHP
+cat > app/Features/Greeting/Models/Greeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Models;
+use Illuminate\Database\Eloquent\Model;
+final class Greeting extends Model
+{
+    protected $table = 'greetings';
+    public $timestamps = false;
+    protected $fillable = ['message'];
+}
+PHP
+cat > app/Features/Greeting/Actions/RenameGreeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Models\Greeting;
+final readonly class RenameGreeting
+{
+    public function handle(Greeting $greeting, string $message): void
+    {
+        $greeting->setAttribute('message', $message);
+        if (! $greeting->saveOrFail()) {
+            throw new \RuntimeException('Greeting update was cancelled.');
+        }
+    }
+}
+PHP
+cat > app/Features/Greeting/Models/GreetingReference.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Models;
+use Illuminate\Database\Eloquent\Model;
+final class GreetingReference extends Model
+{
+    protected $table = 'greeting_references';
+    public $timestamps = false;
+    protected $fillable = ['greeting_id', 'message'];
+}
+PHP
+cat > app/Features/Greeting/Actions/AttachGreetingReference.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Models\Greeting;
+use App\Features\Greeting\Models\GreetingReference;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class AttachGreetingReference
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $id, string $message, bool $quiet = false): void
+    {
+        $this->db->transaction(function () use ($id, $message, $quiet): void {
+            $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+            $parent = Greeting::on($name)->whereKey($id)->sharedLock()->firstOrFail();
+            $reference = new GreetingReference(['greeting_id' => $id, 'message' => $message]);
+            $reference->setConnection($name);
+            if ($parent->getConnection() !== $this->db || $reference->getConnection() !== $this->db) {
+                throw new LogicException('Reference writes require the same resolved connection.');
+            }
+            if (! ($quiet ? $reference->saveQuietly() : $reference->save())) {
+                throw new RuntimeException('Reference creation was cancelled.');
+            }
+        });
+    }
+}
+PHP
+mkdir -p app/Features/Greeting/Api
+cat > app/Features/Greeting/Api/GreetingDeleted.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Api;
+final readonly class GreetingDeleted
+{
+    public function __construct(public int $id) {}
+}
+PHP
+cat > app/Features/Greeting/Actions/DeleteGreeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Api\GreetingDeleted;
+use App\Features\Greeting\Models\Greeting;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class DeleteGreeting
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $id, bool $quiet = false): void
+    {
+        $this->db->transaction(function () use ($id, $quiet): void {
+            $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+            $parent = Greeting::on($name)->whereKey($id)->lockForUpdate()->firstOrFail();
+            if ($parent->getConnection() !== $this->db) {
+                throw new LogicException('Deletion requires the same resolved connection.');
+            }
+            if (($quiet ? $parent->deleteQuietly() : $parent->delete()) !== true) {
+                throw new RuntimeException('Greeting deletion was cancelled.');
+            }
+            $this->db->table('greeting_references')->where('greeting_id', $id)->delete();
+            $this->db->afterCommit(static function () use ($id): void {
+                event(new GreetingDeleted($id));
+            });
+        });
+    }
+}
+PHP
 cat > tests/GreetingPersistenceTest.php <<'PHP'
 <?php
 declare(strict_types=1);
 use App\Features\Greeting\Actions\RecordGreeting;
+use App\Features\Greeting\Actions\RenameGreeting;
+use App\Features\Greeting\Models\Greeting;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 uses(Tests\TestCase::class);
 it('commits owned writes and rolls back failed action transactions on PostgreSQL 19', function (): void {
     expect(DB::connection()->getDriverName())->toBe('pgsql');
@@ -161,6 +279,146 @@ it('commits owned writes and rolls back failed action transactions on PostgreSQL
         DB::table('greetings')->whereIn('message', [$committed, $rolledBack])->delete();
     }
 });
+
+it('uses one literal owned table across migrations, query builders and Eloquent on a prefixed PostgreSQL connection', function (): void {
+    $name = 'dune_prefixed';
+    $prefix = 'dune_'.bin2hex(random_bytes(4)).'_';
+    $default = DB::getDefaultConnection();
+    $configuration = config('database.connections.'.$default);
+    expect($configuration)->toBeArray();
+    config(['database.connections.'.$name => array_replace($configuration, ['prefix' => $prefix])]);
+    $connection = DB::connection($name);
+    $physical = $prefix.'greetings';
+    try {
+        expect($connection->getDriverName())->toBe('pgsql')
+            ->and($connection->getTablePrefix())->toBe($prefix)
+            ->and((new Greeting)->getTable())->toBe('greetings');
+        $this->artisan('migrate', ['--database' => $name, '--force' => true])->assertSuccessful();
+        expect(Schema::connection($default)->hasTable($physical))->toBeTrue();
+        $prefixedName = $connection->getQueryGrammar()->wrapTable('greetings');
+        $unprefixedName = DB::connection($default)->getQueryGrammar()->wrapTable($physical);
+        expect($prefixedName)->toBe($unprefixedName);
+        $prefixedIdentity = $connection->scalar('select to_regclass(?)::oid', [$prefixedName]);
+        $unprefixedIdentity = DB::connection($default)->scalar('select to_regclass(?)::oid', [$unprefixedName]);
+        expect($prefixedIdentity)->not->toBeNull()
+            ->and($prefixedIdentity)->toBe($unprefixedIdentity);
+        (new RecordGreeting($connection))->handle('before');
+        $greeting = Greeting::on($name)->where('message', 'before')->sole();
+        (new RenameGreeting)->handle($greeting, 'after');
+        expect($connection->table('greetings')->pluck('message')->all())->toBe(['after'])
+            ->and(DB::connection($default)->table($physical)->pluck('message')->all())->toBe(['after']);
+        expect(fn () => (new RecordGreeting($connection))->handle('rollback', true))->toThrow(RuntimeException::class)
+            ->and($connection->table('greetings')->count())->toBe(1)
+            ->and(DB::getDefaultConnection())->toBe($default);
+    } finally {
+        Schema::connection($name)->dropIfExists('greeting_references');
+        Schema::connection($name)->dropIfExists('greetings');
+        Schema::connection($name)->dropIfExists('migrations');
+        DB::purge($name);
+    }
+});
+PHP
+cat > tests/GreetingLifecycleTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Features\Greeting\Actions\AttachGreetingReference;
+use App\Features\Greeting\Actions\DeleteGreeting;
+use App\Features\Greeting\Actions\RecordGreeting;
+use App\Features\Greeting\Api\GreetingDeleted;
+use App\Features\Greeting\Models\Greeting;
+use App\Features\Greeting\Models\GreetingReference;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Schema;
+uses(Tests\TestCase::class);
+it('preserves native event vetoes and quiet operations through declared owning actions', function (): void {
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $db = DB::connection();
+    $message = 'lifecycle-'.bin2hex(random_bytes(8));
+    (new RecordGreeting($db))->handle($message);
+    $id = (int) $db->table('greetings')->where('message', $message)->value('id');
+    $attach = new AttachGreetingReference($db);
+    $delete = new DeleteGreeting($db);
+    try {
+        expect(Schema::getForeignKeys('greeting_references'))->toBe([]);
+        GreetingReference::creating(static fn (): bool => false);
+        expect(fn () => $attach->handle($id, 'veto'))->toThrow(RuntimeException::class, 'Reference creation was cancelled.')
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        $attach->handle($id, 'quiet', true);
+        Greeting::deleting(static fn (): bool => false);
+        expect(fn () => $delete->handle($id))->toThrow(RuntimeException::class, 'Greeting deletion was cancelled.')
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('greetings')->where('id', $id)->exists())->toBeTrue()
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->count())->toBe(1);
+        $delete->handle($id, true);
+        expect($db->table('greetings')->where('id', $id)->exists())->toBeFalse()
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->exists())->toBeFalse();
+        expect(fn () => $attach->handle($id, 'orphan', true))->toThrow(ModelNotFoundException::class);
+    } finally {
+        $db->table('greeting_references')->where('greeting_id', $id)->delete();
+        $db->table('greetings')->where('id', $id)->delete();
+    }
+});
+it('serializes native quiet reference insertion and deletion across two PostgreSQL connections', function (bool $commit): void {
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $first = DB::connection();
+    $name = 'dune_competing';
+    config(['database.connections.'.$name => config('database.connections.'.DB::getDefaultConnection())]);
+    $second = DB::connection($name);
+    $second->statement("SET lock_timeout = '500ms'");
+    $message = 'locking-'.bin2hex(random_bytes(8));
+    (new RecordGreeting($first))->handle($message);
+    $id = (int) $first->table('greetings')->where('message', $message)->value('id');
+    $attachFirst = new AttachGreetingReference($first);
+    $attachSecond = new AttachGreetingReference($second);
+    $deleteFirst = new DeleteGreeting($first);
+    $deleteSecond = new DeleteGreeting($second);
+    $events = [];
+    Event::listen(GreetingDeleted::class, static function (GreetingDeleted $event) use (&$events): void {
+        $events[] = $event->id;
+    });
+    try {
+        $first->beginTransaction();
+        $attachFirst->handle($id, 'initial', true);
+        expect(fn () => $deleteSecond->handle($id, true))->toThrow(QueryException::class, '55P03')
+            ->and($second->transactionLevel())->toBe(0)
+            ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        $first->commit();
+        $first->beginTransaction();
+        $deleteFirst->handle($id, true);
+        expect($events)->toBe([]);
+        expect(fn () => $attachSecond->handle($id, 'competing', true))->toThrow(QueryException::class, '55P03')
+            ->and($second->transactionLevel())->toBe(0);
+        if ($commit) {
+            $first->commit();
+            expect($events)->toBe([$id]);
+            expect(fn () => $attachSecond->handle($id, 'orphan', true))->toThrow(ModelNotFoundException::class)
+                ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        } else {
+            $first->rollBack();
+            expect($events)->toBe([]);
+            $attachSecond->handle($id, 'after rollback', true);
+            expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(2);
+            $deleteSecond->handle($id, true);
+            expect($events)->toBe([$id]);
+            expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        }
+        expect($second->table('greetings')->where('id', $id)->exists())->toBeFalse();
+    } finally {
+        while ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        while ($second->transactionLevel() > 0) {
+            $second->rollBack();
+        }
+        $first->table('greeting_references')->where('greeting_id', $id)->delete();
+        $first->table('greetings')->where('id', $id)->delete();
+        DB::purge($name);
+    }
+})->with([true, false]);
 PHP
 cat > tests/TestCase.php <<'PHP'
 <?php
@@ -208,7 +466,7 @@ vendor/bin/dune scaffold:app
 test ! -f app/Platform/FeatureCatalog.php
 vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting"]}}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting"]}}' > app/Features/Greeting/feature.json
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
 mkdir -p app/Features/Greeting/Extensions
 cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'
@@ -237,6 +495,12 @@ it('resolves a manifest extension from the generated runtime platform', function
 PHP
 composer dump-autoload
 vendor/bin/dune install
+sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > native-context-before.txt
+vendor/bin/dune install
+vendor/bin/dune sync
+vendor/bin/dune doctor
+sha256sum -c native-context-before.txt
+# Verify the generated consumer workflow contract; actual service version is asserted by the live PostgreSQL tests.
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
@@ -414,6 +678,10 @@ cmp .agents/skills/dune-development/references/verification-and-ci.md vendor/aia
 APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
 vendor/bin/dune sync
 vendor/bin/dune doctor
+sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > boost-context-before.txt
+vendor/bin/dune sync
+vendor/bin/dune doctor
+sha256sum -c boost-context-before.txt
 test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
 
@@ -444,8 +712,47 @@ grep -F '.dune/phpstan.neon' drift.log
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
-php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("laravel/boost") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+test ! -e vendor/aiarmada/dune
+test ! -e vendor/laravel/boost
+php -r '$packages = require "bootstrap/cache/packages.php"; if (isset($packages["aiarmada/dune"]) || isset($packages["laravel/boost"])) { exit(1); }'
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:cache
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:clear
+
+cat > database/migrations/2026_01_02_000000_create_production_probe_table.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('dune_production_probe', static function (Blueprint $table): void {
+            $table->id();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('dune_production_probe');
+    }
+};
+PHP
+APP_ENV=production php artisan config:cache
+APP_ENV=production php artisan migrate --force
+APP_ENV=production php artisan migrate:status | grep -F 'create_production_probe_table'
+APP_ENV=production php artisan route:cache
+APP_ENV=production php artisan route:list --json | grep -F 'greeting'
+if APP_ENV=production php artisan migrate:rollback --step=1 --force > production-rollback.log 2>&1; then
+    echo 'Production rollback unexpectedly bypassed the destructive-command guard' >&2
+    exit 1
+fi
+grep -F 'This command is prohibited from running in this environment' production-rollback.log
+APP_ENV=production php artisan optimize:clear
+APP_ENV=testing php artisan migrate:rollback --step=1 --force
+APP_ENV=testing php artisan migrate:status | grep -E 'create_production_probe_table.*Pending'
+APP_ENV=testing php artisan optimize:clear

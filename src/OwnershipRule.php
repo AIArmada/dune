@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Grammar;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\Expression;
@@ -76,6 +77,8 @@ final class OwnershipRule implements Rule
         'savemany', 'savemanyquietly',
         'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
     ];
+
+    private const array CONNECTION_RETARGETING_METHODS = ['settableprefix', 'withouttableprefix', 'withtableprefix', 'setquerygrammar', 'setschemagrammar'];
 
     private const array STORE_METHODS = [
         'put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del',
@@ -249,7 +252,7 @@ final class OwnershipRule implements Rule
             }
         }
 
-        if ($method !== null && ! in_array($method, [...self::SQL_READS, 'fromquery', 'when', 'unless', 'tap', 'pipe'], true) && ! isset(self::SQL_FRAGMENTS[$method]) && ! in_array($method, self::DB_METHODS, true) && ! in_array($method, self::STORE_METHODS, true) && ! in_array($method, self::SCHEMA_METHODS, true) && ! in_array($method, [...self::NATIVE_PDO_METHODS, ...self::RETARGETING_METHODS], true)) {
+        if ($method !== null && ! in_array($method, [...self::SQL_READS, 'fromquery', 'when', 'unless', 'tap', 'pipe'], true) && ! isset(self::SQL_FRAGMENTS[$method]) && ! in_array($method, self::DB_METHODS, true) && ! in_array($method, self::STORE_METHODS, true) && ! in_array($method, self::SCHEMA_METHODS, true) && ! in_array($method, [...self::NATIVE_PDO_METHODS, ...self::RETARGETING_METHODS, ...self::CONNECTION_RETARGETING_METHODS], true)) {
             return [];
         }
 
@@ -263,7 +266,7 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Use an owned Laravel query/action instead.')->identifier('architecture.writeOwner')->build()];
         }
         if ($method === null) {
-            if ($inRuntime && ($dbReceiver || $storeReceiver || $schemaReceiver)) {
+            if ($inRuntime && ($dbReceiver || $storeReceiver || $schemaReceiver || $this->isA($type, [Grammar::class]))) {
                 return [RuleErrorBuilder::message('Unresolved dynamic method on a durable resource receiver. Use an explicit method so ownership can be verified.')->identifier('architecture.writeOwner')->build()];
             }
 
@@ -271,6 +274,13 @@ final class OwnershipRule implements Rule
         }
 
         $connection = $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]);
+        if ($inRuntime && $this->isConnectionRetargeting($method, $type)) {
+            $message = $node->isFirstClassCallable()
+                ? 'Do not capture live database connection or grammar retargeting methods as first-class callables. Configure table prefixes and grammars at deployment.'
+                : 'Changing a live database connection table prefix or grammar invalidates logical resource ownership. Configure the prefix and grammar at deployment and verify physical table identities.';
+
+            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
+        }
         if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || ($this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery') || ($connection && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true))))) || ($storeReceiver && in_array($method, self::STORE_METHODS, true)) || $schemaReceiver)) {
             return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
@@ -347,6 +357,7 @@ final class OwnershipRule implements Rule
         }
 
         $resources = $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope);
+        sort($resources, SORT_STRING);
 
         $class = $scope->getClassReflection()?->getName() ?? '';
         foreach ($this->catalogs->catalogs as $catalog) {
@@ -359,7 +370,7 @@ final class OwnershipRule implements Rule
             foreach ($resources as $resource) {
                 $owner = $this->catalogs->owners[$resource] ?? null;
                 if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners([$resource]))->identifier('architecture.writeOwner')->build()];
                 }
             }
             if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
@@ -371,7 +382,18 @@ final class OwnershipRule implements Rule
                 return [];
             }
 
-            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            $message = 'Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.';
+            if ($unowned !== []) {
+                $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned);
+                foreach ($unowned as $resource) {
+                    $owner = $catalog->owners[$resource] ?? null;
+                    if ($owner !== null && $owner !== $feature) {
+                        $message .= ' Delegate '.$resource.' through the owning feature public API.';
+                    }
+                }
+            }
+
+            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
         }
 
         if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
@@ -382,6 +404,24 @@ final class OwnershipRule implements Rule
         }
 
         return [];
+    }
+
+    /** @param list<string> $resources */
+    private function describeOwners(array $resources): string
+    {
+        sort($resources, SORT_STRING);
+        $descriptions = [];
+        foreach ($resources as $resource) {
+            $owner = $this->catalogs->resource($resource);
+            if ($owner === null) {
+                $descriptions[] = $resource.': no declared owner.';
+
+                continue;
+            }
+            $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $owner['writers']).'. Manifest: '.$owner['manifest'].'.';
+        }
+
+        return implode(' ', $descriptions);
     }
 
     private function isExemptMigration(string $relative, string $auxiliary, Scope $scope): bool
@@ -453,11 +493,8 @@ final class OwnershipRule implements Rule
             $first = $expr->items[0]->value;
             $second = $expr->items[1]->value;
             $receiverType = $this->callableReceiverType($first, $scope);
-            if (! $this->isDurableReceiver($receiverType)) {
-                return [];
-            }
             $method = $this->constantString($scope->getType($second));
-            if ($method === null || $this->isSensitiveCallableMethod(strtolower($method), $receiverType)) {
+            if (($method !== null && $this->isConnectionRetargeting(strtolower($method), $receiverType)) || ($this->isDurableReceiver($receiverType) && ($method === null || $this->isSensitiveCallableMethod(strtolower($method), $receiverType)))) {
                 return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
             }
 
@@ -470,7 +507,7 @@ final class OwnershipRule implements Rule
             $class = ltrim($class, '\\');
             if ($class !== '' && $method !== '') {
                 $receiverType = new ObjectType($class);
-                if ($this->isDurableReceiver($receiverType) && $this->isSensitiveCallableMethod(strtolower($method), $receiverType)) {
+                if ($this->isConnectionRetargeting(strtolower($method), $receiverType) || ($this->isDurableReceiver($receiverType) && $this->isSensitiveCallableMethod(strtolower($method), $receiverType))) {
                     return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
                 }
             }
@@ -489,11 +526,20 @@ final class OwnershipRule implements Rule
         return $scope->getType($expr);
     }
 
+    private function isConnectionRetargeting(string $method, Type $type): bool
+    {
+        return in_array($method, self::CONNECTION_RETARGETING_METHODS, true)
+            && ($type->getObjectClassNames() === [] || $this->isA($type, [
+                Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
+                ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class, Grammar::class,
+            ]));
+    }
+
     private function isDurableReceiver(Type $type): bool
     {
         return $this->isA($type, [
             Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
-            ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class,
+            ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class, Grammar::class,
             Repository::class, Store::class, Filesystem::class,
             RedisConnectionImplementation::class, RedisConnection::class,
             RedisManager::class, CacheManager::class,
@@ -504,7 +550,7 @@ final class OwnershipRule implements Rule
 
     private function isSensitiveCallableMethod(string $method, Type $type): bool
     {
-        if (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || in_array($method, self::STORE_METHODS, true) || in_array($method, self::SCHEMA_METHODS, true) || in_array($method, self::NATIVE_PDO_METHODS, true)) {
+        if (in_array($method, [...self::DB_METHODS, ...self::CONNECTION_RETARGETING_METHODS], true) || isset(self::SQL_FRAGMENTS[$method]) || in_array($method, self::STORE_METHODS, true) || in_array($method, self::SCHEMA_METHODS, true) || in_array($method, self::NATIVE_PDO_METHODS, true)) {
             return true;
         }
         if ($this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && ($method === 'fromquery' || in_array($method, [...self::RETARGETING_METHODS, 'when', 'unless', 'tap', 'pipe'], true))) {

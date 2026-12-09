@@ -23,3 +23,21 @@ it('maps every registered architecture rule to the source audit without claiming
         }
     }
 });
+
+it('keeps the published rule descriptions and agent remediation aligned with the executable registry', function (): void {
+    $root = dirname(__DIR__);
+    $expected = array_keys(Architecture::RULES);
+    sort($expected, SORT_STRING);
+    foreach (['docs/architectural-rules.md', 'resources/boost/skills/dune-development/references/rules-and-remediation.md'] as $path) {
+        $content = (string) file_get_contents($root.'/'.$path);
+        preg_match_all('/^\| \x60([A-Za-z0-9.:-]+)\x60 \|/m', $content, $matches);
+        $documented = $matches[1];
+        sort($documented, SORT_STRING);
+        expect($documented)->toBe($expected);
+    }
+    expect((string) file_get_contents($root.'/AGENTS.md'))->toBe(str_replace('vendor/bin/dune', 'bin/dune', (string) file_get_contents($root.'/resources/boost/guidelines/core.blade.php')));
+    $files = ['SKILL.md', 'references/bootstrap-and-conversion.md', 'references/rules-and-remediation.md', 'references/verification-and-ci.md'];
+    foreach ($files as $path) {
+        expect((string) file_get_contents($root.'/.agents/skills/dune-development/'.$path))->toBe(str_replace('vendor/bin/dune', 'bin/dune', (string) file_get_contents($root.'/resources/boost/skills/dune-development/'.$path)));
+    }
+});

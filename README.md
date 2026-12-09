@@ -1,11 +1,13 @@
 # Dune
 
-**Development-only architecture governance, PHPStan ownership enforcement, strict test execution, and native AI agent context (with optional Laravel Boost integration) for modular Laravel repositories.**
+**Agent-first, deterministic architecture governance for Laravel. Development-only enforcement, explicit ownership, strict testing and native AI agent context (with optional Laravel Boost integration).**
+
+Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety to accommodate arbitrary Laravel patterns or add indirection solely to satisfy a diagnostic.
 
 Dune verifies Laravel applications, standalone packages, modular packages, and Composer monorepos against strict architectural boundaries without adding any runtime dependency to production.
 
 - **Targets:** PHP `^8.6`, Laravel 13, Orchestra Testbench 11
-- **Bundled governance stack:** Pest `^5.3.7`, PHPStan `^2.3.5` (level 8), Larastan 3, Laravel Pint, Rector 2, PostgreSQL 19 (for generated CI)
+- **Bundled governance stack:** Pest, PHPStan (level 8), Larastan, Laravel Pint, Rector, PostgreSQL 19 (for generated CI). Exact dependency constraints are maintained in [composer.json](composer.json)
 - **Zero production footprint:** Generates self-contained `Platform/` templates inside your repository and publishes no auto-discovered runtime service providers.
 
 ---
@@ -66,6 +68,8 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 ---
 
 ## Commands
+
+For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and sorted writers; no source-tree search or Laravel boot is required.
 
 Run via `vendor/bin/dune <command>`:
 
