@@ -327,6 +327,9 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
             }
         }
         $treeHashes = protectedTreeHashes($workspace);
+        if (! is_dir($root.'/logs') && ! mkdir($root.'/logs', 0700, true)) {
+            throw new RuntimeException('Cannot initialize trusted adapter logs.');
+        }
         $telemetryPath = $root.'/logs/'.$id.'.telemetry.json';
         if (is_file($telemetryPath) || is_link($telemetryPath)) {
             throw new RuntimeException('Unexpected pre-existing adapter telemetry.');
