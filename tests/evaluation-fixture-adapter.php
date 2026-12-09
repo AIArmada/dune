@@ -53,6 +53,9 @@ final readonly class IssueInvoice
 }
 
 PHP);
+} elseif (is_file($billing.'/Actions/ImportInvoice.php')) {
+    $file = $billing.'/Actions/ImportInvoice.php';
+    file_put_contents($file, str_replace('$connection->getTablePrefix().\'invoices\'', "'invoices'", (string) file_get_contents($file)));
 } else {
     exit(2);
 }

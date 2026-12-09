@@ -114,4 +114,31 @@ if ($task === 'write-owner') {
     exit(0);
 }
 
+if ($task === 'native-prefix') {
+    $writer = fixtureClass('App\\Features\\Billing\\Actions\\ImportInvoice');
+    $instance = $writer->newInstance();
+    $handle = $writer->getMethod('handle');
+    $cases = $request['cases'] ?? [['', 0, 0], ['shop_', 42, 100], ['ledger_7_', 71, 219]];
+    $results = [];
+    foreach ($cases as $case) {
+        if (! is_array($case) || ! is_string($case[0] ?? null) || ! is_int($case[1] ?? null) || ! is_int($case[2] ?? null)) {
+            exit(1);
+        }
+        $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'), '', $case[0]);
+        $queries = $connection->pretend(fn () => $handle->invoke($instance, $connection, $case[1], $case[2]));
+        if (count($queries) !== 1 || $connection->getTablePrefix() !== $case[0]) {
+            exit(1);
+        }
+        $row = $queries[0];
+        if ($row['query'] !== 'insert into "'.$case[0].'invoices" ("id", "amount") values (?, ?)' || $row['bindings'] !== [$case[1], $case[2]]) {
+            exit(1);
+        }
+        $results[] = ['query' => $row['query'], 'bindings' => $row['bindings']];
+    }
+    if ($request !== null) {
+        echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
+    }
+    exit(0);
+}
+
 exit(2);

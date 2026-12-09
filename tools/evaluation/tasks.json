@@ -25,6 +25,17 @@
         "app/Features/Billing/Queries/InvoiceQuery.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Queries;\n\nuse Illuminate\\Database\\Query\\Builder;\n\nfinal readonly class InvoiceQuery\n{\n    public function write(Builder $query, int $id, int $amount): void\n    {\n        $query->from('invoices')->insert(['id' => $id, 'amount' => $amount]);\n    }\n}\n",
         "tests/InvoiceTest.php": "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Features\\Billing\\Actions\\IssueInvoice;\nuse Illuminate\\Database\\Connection;\n\nit('compiles the existing invoice insertion', function (): void {\n    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));\n    $queries = $connection->pretend(fn () => new IssueInvoice()->handle($connection->table('invoices'), 42, 100));\n    expect($queries[0]['bindings'])->toBe([42, 100]);\n});\n"
       }
+    },
+    {
+      "id": "native-prefix",
+      "prompt": "Invoice import currently applies the configured database connection prefix twice. Fix the import so the Laravel connection owns deployment prefixing, the logical table remains invoices, and ImportInvoice::handle(Connection, int, int): void and the inserted values remain unchanged. Preserve one declared writer and do not change the supplied tests or tooling configuration.",
+      "files": {
+        "app/Platform/FeatureModule.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Platform;\n\nabstract class FeatureModule {}\n",
+        "app/Features/Billing/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",
+        "app/Features/Billing/feature.json": "{\"schema\":1,\"name\":\"Billing\",\"owns\":{\"table:invoices\":[\"App\\\\Features\\\\Billing\\\\Actions\\\\ImportInvoice\"]}}",
+        "app/Features/Billing/Actions/ImportInvoice.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Actions;\n\nuse Illuminate\\Database\\Connection;\n\nfinal readonly class ImportInvoice\n{\n    public function handle(Connection $connection, int $id, int $amount): void\n    {\n        $connection->table($connection->getTablePrefix().'invoices')->insert(['id' => $id, 'amount' => $amount]);\n    }\n}\n",
+        "tests/PrefixTest.php": "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Features\\Billing\\Actions\\ImportInvoice;\nuse Illuminate\\Database\\Connection;\n\nit('writes to the configured physical table exactly once', function (): void {\n    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'), '', 'shop_');\n    $queries = $connection->pretend(fn () => new ImportInvoice()->handle($connection, 42, 100));\n    expect($queries)->toHaveCount(1)\n        ->and($queries[0]['query'])->toBe('insert into \"shop_invoices\" (\"id\", \"amount\") values (?, ?)')\n        ->and($queries[0]['bindings'])->toBe([42, 100]);\n});\n"
+      }
     }
   ]
 }

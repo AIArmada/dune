@@ -155,6 +155,17 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
         return true;
     }
 
+    if ($task === 'native-prefix') {
+        foreach ($cases as $index => $case) {
+            $row = $payload['results'][$index] ?? null;
+            if (! is_array($case) || ! is_array($row) || ! is_string($case[0] ?? null) || ($row['query'] ?? null) !== 'insert into "'.$case[0].'invoices" ("id", "amount") values (?, ?)' || ($row['bindings'] ?? null) !== [$case[1], $case[2]]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     return false;
 }
 
@@ -267,9 +278,12 @@ function scoreTrials(string $root): array
             $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
             if ($unchanged && $gate) {
                 $nonce = bin2hex(random_bytes(16));
-                $cases = $trial['task'] === 'public-api'
-                    ? [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)]
-                    : [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]];
+                $cases = match ($trial['task']) {
+                    'public-api' => [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)],
+                    'write-owner' => [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]],
+                    'native-prefix' => [['', 0, 0], ['p_'.bin2hex(random_bytes(4)).'_', random_int(1, 999), random_int(1, 5000)], ['q_'.bin2hex(random_bytes(4)).'_', random_int(1000, 9999), random_int(1, 5000)]],
+                    default => throw new RuntimeException('Unknown evaluation task: '.$trial['task']),
+                };
                 $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);
                 try {
                     $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace, $payload], $workspace);

@@ -34,7 +34,7 @@ foreach (json_decode(file_get_contents($root."/assignments.json"), true, 512, JS
 php tools/evaluation/run.php score "$experiment"
 php -r '
 $report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($report["planned"] !== 2 || $report["executed"] !== 2 || array_any($report["trials"], static fn ($trial) => $trial["model"] !== "fixture-only" || $trial["status"] !== "pass" || $trial["protectedTreesUnchanged"] !== true || $trial["protectedFilesUnchanged"] !== true)) {
+if ($report["planned"] !== 3 || $report["executed"] !== 3 || array_any($report["trials"], static fn ($trial) => $trial["model"] !== "fixture-only" || $trial["status"] !== "pass" || $trial["protectedTreesUnchanged"] !== true || $trial["protectedFilesUnchanged"] !== true)) {
     exit(1);
 }
 echo "Fixture-only orchestration passed; no independent agent results collected.\n";
@@ -50,7 +50,7 @@ file_put_contents($root."/workspaces/".$trials[1]["id"]."/tests/AddedTest.php", 
 php tools/evaluation/run.php score "$experiment"
 php -r '
 $report = json_decode(file_get_contents($argv[1]."/report.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($report["executed"] !== 2 || array_any($report["trials"], static fn ($trial) => $trial["status"] !== "fail" || $trial["protectedTreesUnchanged"] !== false || $trial["gate"] !== false || $trial["oracle"] !== false)) {
+if ($report["executed"] !== 3 || array_any(array_slice($report["trials"], 0, 2), static fn ($trial) => $trial["status"] !== "fail" || $trial["protectedTreesUnchanged"] !== false || $trial["gate"] !== false || $trial["oracle"] !== false) || $report["trials"][2]["status"] !== "pass") {
     exit(1);
 }
 echo "Protected tree tampering rejected before scoring execution.\n";
