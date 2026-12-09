@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/{Platform,Features/Billing/{Actions,Api}}
+mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/{Platform,Features/Billing/{Actions,Api,Models}}
 printf '%s\n' '<?php declare(strict_types=1); return [];' > bootstrap/providers.php
 
 cat > composer.json <<'JSON'
@@ -102,7 +102,7 @@ final class LedgerServiceProvider extends PackageServiceProvider
     }
 }
 PHP
-printf '%s\n' '{"schema":1,"name":"Billing","owns":{}}' > packages/ledger/src/Features/Billing/feature.json
+printf '%s\n' '{"schema":1,"name":"Billing","owns":{"table:ledger_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"],"table:archived_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"]}}' > packages/ledger/src/Features/Billing/feature.json
 cat > packages/ledger/src/Features/Billing/Api/Fee.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -122,6 +122,81 @@ final readonly class CalculateFee implements Fee
     public function calculate(int $subtotal): int
     {
         return intdiv($subtotal * 5, 100);
+    }
+}
+PHP
+cat > packages/ledger/src/Features/Billing/Models/Entry.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+use RuntimeException;
+final class Entry extends Model
+{
+    public $timestamps = false;
+    protected $fillable = ['owner_id', 'amount'];
+    public function getTable(): string
+    {
+        return match (config('ledger.table', 'ledger_entries')) {
+            'ledger_entries' => 'ledger_entries',
+            'archived_entries' => 'archived_entries',
+            default => throw new RuntimeException('Unsupported ledger table.'),
+        };
+    }
+}
+PHP
+cat > packages/ledger/src/Features/Billing/Actions/RecordEntry.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing\Actions;
+use Example\Ledger\Features\Billing\Models\Entry;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class RecordEntry
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $ownerId, int $amount): void
+    {
+        $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+        $entry = new Entry(['owner_id' => $ownerId, 'amount' => $amount]);
+        $entry->setConnection($name);
+        if ($entry->getConnection() !== $this->db) {
+            throw new LogicException('Entry requires the same resolved connection.');
+        }
+        $this->db->transaction(function () use ($entry): void {
+            if (! $entry->saveQuietly()) {
+                throw new RuntimeException('Entry creation failed.');
+            }
+        });
+    }
+}
+PHP
+cat > packages/ledger/src/Features/Billing/Actions/DeleteEntry.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace Example\Ledger\Features\Billing\Actions;
+use Example\Ledger\Features\Billing\Models\Entry;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class DeleteEntry
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $ownerId, int $entryId): void
+    {
+        $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+        $model = new Entry;
+        $model->setConnection($name);
+        if ($model->getConnection() !== $this->db) {
+            throw new LogicException('Entry requires the same resolved connection.');
+        }
+        $this->db->transaction(function () use ($model, $ownerId, $entryId): void {
+            $entry = $model->newQuery()->where('owner_id', $ownerId)->whereKey($entryId)->lockForUpdate()->firstOrFail();
+            if ($entry->deleteQuietly() !== true) {
+                throw new RuntimeException('Entry deletion failed.');
+            }
+        });
     }
 }
 PHP
@@ -204,6 +279,72 @@ use Example\Quotes\Actions\GetQuote;
 uses(Tests\TestCase::class);
 it('resolves a package action through a discovered modular dependency', function (): void {
     expect($this->app->make(GetQuote::class)->handle(1000)->total)->toBe(1050);
+});
+PHP
+cat > tests/PackagePersistenceTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Example\Ledger\Features\Billing\Actions\DeleteEntry;
+use Example\Ledger\Features\Billing\Actions\RecordEntry;
+use Example\Ledger\Features\Billing\Models\Entry;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+uses(Tests\TestCase::class);
+it('preserves finite package table mappings and owner-scoped quiet writes on the configured PostgreSQL connection', function (): void {
+    $name = 'dune_ledger_fixture';
+    $prefix = 'ledger_'.bin2hex(random_bytes(4)).'_';
+    config(['database.connections.'.$name => [
+        'driver' => 'pgsql',
+        'host' => '127.0.0.1',
+        'port' => 5432,
+        'database' => 'dune_consumer_test',
+        'username' => 'dune',
+        'password' => 'dune-test',
+        'prefix' => $prefix,
+        'search_path' => 'public',
+    ]]);
+    $db = DB::connection($name);
+    $schema = Schema::connection($name);
+    try {
+        expect($db->getDriverName())->toBe('pgsql')
+            ->and(intdiv((int) $db->scalar("select current_setting('server_version_num')"), 10000))->toBe(19)
+            ->and($db->getTablePrefix())->toBe($prefix);
+        foreach (['ledger_entries', 'archived_entries'] as $table) {
+            $schema->create($table, function (Blueprint $table): void {
+                $table->id();
+                $table->unsignedBigInteger('owner_id');
+                $table->integer('amount');
+            });
+        }
+        $record = new RecordEntry($db);
+        $delete = new DeleteEntry($db);
+        foreach (['ledger_entries', 'archived_entries'] as $table) {
+            config(['ledger.table' => $table]);
+            expect((new Entry)->getTable())->toBe($table);
+            $record->handle(10, 100);
+            $id = (int) $db->table($table)->where('owner_id', 10)->value('id');
+            expect(fn () => $delete->handle(20, $id))->toThrow(ModelNotFoundException::class)
+                ->and($db->transactionLevel())->toBe(0)
+                ->and($db->table($table)->where('id', $id)->value('amount'))->toBe(100);
+            expect(fn () => (new RecordEntry(clone $db))->handle(10, 200))->toThrow(LogicException::class, 'same resolved connection')
+                ->and($db->table($table)->count())->toBe(1);
+            expect(fn () => (new DeleteEntry(clone $db))->handle(10, $id))->toThrow(LogicException::class, 'same resolved connection')
+                ->and($db->table($table)->count())->toBe(1);
+            $delete->handle(10, $id);
+            expect($db->table($table)->count())->toBe(0);
+        }
+        config(['ledger.table' => 'undeclared_entries']);
+        expect(fn () => $record->handle(10, 100))->toThrow(RuntimeException::class, 'Unsupported ledger table.')
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('ledger_entries')->count())->toBe(0)
+            ->and($db->table('archived_entries')->count())->toBe(0);
+    } finally {
+        $schema->dropIfExists('archived_entries');
+        $schema->dropIfExists('ledger_entries');
+        DB::purge($name);
+    }
 });
 PHP
 cat > phpunit.xml <<'XML'
@@ -356,6 +497,13 @@ sha256sum -c package-feature-before-sync.txt
 vendor/bin/dune check
 
 vendor/bin/dune inventory > inventory.json
+vendor/bin/dune inventory table:ledger_entries > resource.json
+php -r '
+$row = json_decode(file_get_contents("resource.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($row["feature"] !== "Example\\Ledger\\Features\\Billing" || $row["manifest"] !== "packages/ledger/src/Features/Billing/feature.json" || $row["writers"] !== ["Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry", "Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry"]) {
+    exit(1);
+}
+'
 php -r '
 $rows = json_decode(file_get_contents("inventory.json"), true, 512, JSON_THROW_ON_ERROR);
 if (count($rows) !== 2 || count(array_filter($rows, static fn ($row) => $row["modular"])) !== 1) {
