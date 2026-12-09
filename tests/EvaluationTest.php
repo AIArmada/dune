@@ -10,13 +10,21 @@ it('prepares balanced neutral trials without claiming agent performance', functi
     duneFixture([], function (Project $project): void {
         $root = $project->root.'/experiment';
         $script = dirname(__DIR__).'/tools/evaluation/run.php';
-        $prepare = new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a']);
+        $prepare = new Process([PHP_BINARY, $script, 'prepare', $root, dirname(__DIR__), '1', 'model-a']);
         $prepare->mustRun();
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
+        $protocol = json_decode((string) file_get_contents($root.'/protocol.json'), true, 512, JSON_THROW_ON_ERROR);
+        expect($protocol['models'])->toBe(['model-a'])
+            ->and($protocol['repetitions'])->toBe(1)
+            ->and($protocol['harnessHashes']['tasks.json'])->toBe(hash_file('sha256', dirname(__DIR__).'/tools/evaluation/tasks.json'))
+            ->and($protocol['policyHashes']['src'])->toMatch('/^[a-f0-9]{64}$/');
         expect($assignments)->toHaveCount(20)
             ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 5, 'guideline' => 5, 'skill' => 5, 'both' => 5]);
         foreach ($assignments as $trial) {
             $workspace = $root.'/workspaces/'.$trial['id'];
+            $manifest = json_decode((string) file_get_contents($workspace.'/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+            expect($manifest['repositories'][0]['url'])->toBe('../../tooling')
+                ->and($manifest['repositories'][0]['options']['reference'])->toBe('config');
             expect($trial['id'])->toMatch('/^[a-f0-9]{24}$/')
                 ->and(is_file($workspace.'/AGENTS.md'))->toBe(in_array($trial['arm'], ['guideline', 'both'], true))
                 ->and(is_file($workspace.'/.agents/skills/dune-development/SKILL.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true))
@@ -150,7 +158,7 @@ PHP);
 
         $root = $project->root.'/experiment';
         $script = dirname(__DIR__).'/tools/evaluation/run.php';
-        new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a'])->mustRun();
+        new Process([PHP_BINARY, $script, 'prepare', $root, dirname(__DIR__), '1', 'model-a'])->mustRun();
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
         $trial = array_first(array_filter($assignments, static fn (array $row): bool => $row['task'] === $task['id'] && $row['arm'] === 'none'));
         file_put_contents($root.'/assignments.json', json_encode([$trial], JSON_THROW_ON_ERROR));

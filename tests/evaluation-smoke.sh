@@ -13,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-php tools/evaluation/run.php prepare "$experiment" 1 fixture-only
+php tools/evaluation/run.php prepare "$experiment" "$(pwd)" 1 fixture-only
 php -r '
 $file = $argv[1]."/assignments.json";
 $trials = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);

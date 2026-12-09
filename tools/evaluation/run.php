@@ -49,7 +49,7 @@ function copyDirectory(string $source, string $destination): void
 }
 
 /** @param list<string> $models */
-function prepare(string $destination, int $repetitions, array $models): void
+function prepare(string $destination, string $policySource, int $repetitions, array $models): void
 {
     if (file_exists($destination) || $repetitions < 1 || $repetitions > 100 || $models === [] || count(array_unique($models)) !== count($models)) {
         throw new RuntimeException('Prepare requires a new directory, 1–100 repetitions and unique model names.');
@@ -59,7 +59,18 @@ function prepare(string $destination, int $repetitions, array $models): void
     if ($root === false) {
         throw new RuntimeException('Cannot resolve experiment directory.');
     }
-    $package = dirname(__DIR__, 2);
+    $package = realpath($policySource) ?: throw new RuntimeException('Missing policy source checkout.');
+    if (! is_file($package.'/composer.json') || (jsonRead($package.'/composer.json')['name'] ?? null) !== 'aiarmada/dune') {
+        throw new RuntimeException('Expected a Dune policy source checkout.');
+    }
+    $policyHashes = [];
+    foreach (['src', 'bin', 'resources/scaffold', 'resources/boost', 'resources/rule-coverage.json', 'composer.json'] as $path) {
+        $snapshot = treeSnapshot($package.'/'.$path);
+        if ($snapshot['type'] === 'absent') {
+            throw new RuntimeException('Missing policy source: '.$path);
+        }
+        $policyHashes[$path] = hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
+    }
     foreach (['src', 'bin'] as $directory) {
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
@@ -92,7 +103,7 @@ function prepare(string $destination, int $repetitions, array $models): void
                         'name' => 'example/workspace',
                         'require' => ['php' => '^8.6'],
                         'require-dev' => ['aiarmada/dune' => 'dev-main'],
-                        'repositories' => [['type' => 'path', 'url' => $root.'/tooling', 'options' => ['symlink' => false, 'versions' => ['aiarmada/dune' => 'dev-main']]]],
+                        'repositories' => [['type' => 'path', 'url' => '../../tooling', 'options' => ['symlink' => false, 'reference' => 'config', 'versions' => ['aiarmada/dune' => 'dev-main']]]],
                         'autoload' => ['psr-4' => ['App\\' => 'app/']],
                         'config' => ['allow-plugins' => ['pestphp/pest-plugin' => true]],
                         'scripts' => ['test' => 'pest'],
@@ -117,6 +128,22 @@ function prepare(string $destination, int $repetitions, array $models): void
         }
     }
     shuffle($assignments);
+    jsonWrite($root.'/protocol.json', [
+        'policyHashes' => $policyHashes,
+        'toolingHash' => hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR)),
+        'harnessHashes' => [
+            'run.php' => hash_file('sha256', __FILE__),
+            'oracle.php' => hash_file('sha256', __DIR__.'/oracle.php'),
+            'integrity.php' => hash_file('sha256', __DIR__.'/integrity.php'),
+            'tasks.json' => hash_file('sha256', __DIR__.'/tasks.json'),
+            'AgentResources.php.stub' => hash_file('sha256', __DIR__.'/AgentResources.php.stub'),
+        ],
+        'models' => $models,
+        'repetitions' => $repetitions,
+        'tasks' => array_column($tasks, 'id'),
+        'arms' => array_keys($arms),
+        'timeoutSeconds' => 900,
+    ]);
     jsonWrite($root.'/assignments.json', $assignments);
     echo count($assignments)." blind workspaces prepared; no agents have run.\n";
 }
@@ -205,6 +232,10 @@ function runTrials(string $root, string $adapter): void
 {
     if (! is_file($adapter) || ! is_executable($adapter)) {
         throw new RuntimeException('Use an absolute executable adapter path.');
+    }
+    $protocol = jsonRead($root.'/protocol.json');
+    if (($protocol['toolingHash'] ?? null) !== hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR))) {
+        throw new RuntimeException('Prepared policy tooling changed before execution.');
     }
     foreach (jsonRead($root.'/assignments.json') as $trial) {
         $id = $trial['id'];
@@ -354,8 +385,8 @@ try {
     }
     $mode = $argv[1] ?? '';
     $directory = $argv[2] ?? '';
-    if ($mode === 'prepare' && count($argv) >= 5) {
-        prepare($directory, (int) $argv[3], array_slice($argv, 4));
+    if ($mode === 'prepare' && count($argv) >= 6) {
+        prepare($directory, $argv[3], (int) $argv[4], array_slice($argv, 5));
     } elseif ($mode === 'run' && count($argv) === 4) {
         $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
         $adapter = realpath($argv[3]) ?: throw new RuntimeException('Missing adapter.');
@@ -366,7 +397,7 @@ try {
         jsonWrite($root.'/report.json', $report);
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
     } else {
-        throw new RuntimeException('Usage: run.php prepare <new-dir> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir>');
+        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir>');
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);
