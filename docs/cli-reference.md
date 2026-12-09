@@ -20,7 +20,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `tests` | — | Runs Pest with strict flags (`--no-tia`, `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, `--fail-on-empty-test-suite`) and JUnit identity reconciliation. |
 | `ci` | — | Executes `composer test` (with root `COMPOSER` pinned and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` when an application directory exists. |
 | `ci:prepare` | — | Runs the optional project-defined `dune:prepare` Composer script before CI gates. |
-| `inventory` | — | Prints discovered PSR-4 source roots, modularity status, features, owned resources, and declared writers as JSON. |
+| `inventory` | Optional exact resource, e.g. `table:invoices` | Prints discovered source roots, features, resources and writers as JSON; with a resource, returns its owning feature, source path, manifest path and sorted authorized writers. Unknown resource exits 2. |
 | `rules` | — | Prints active architectural and static rule IDs alongside remediation summaries. |
 | `coverage` | — | Prints the machine-readable [rule coverage registry](../resources/rule-coverage.json). |
 | `verify:map` | — | Validates H2 section structure, `Preconditions:`, code fences, HTML comments, and regular-file constraints under `verify/feature-map/*.md`. |

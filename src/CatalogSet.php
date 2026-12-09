@@ -31,4 +31,36 @@ final readonly class CatalogSet
         $this->catalogs = $catalogs;
         $this->owners = $owners;
     }
+
+    /**
+     * @return array{resource: string, path: string, feature: string, manifest: string, writers: list<string>}|null
+     */
+    public function resource(string $resource): ?array
+    {
+        $owner = $this->owners[$resource] ?? null;
+        if ($owner === null) {
+            return null;
+        }
+        foreach ($this->catalogs as $catalog) {
+            if ($catalog->source['path'] !== $owner['path']) {
+                continue;
+            }
+            $writers = [];
+            foreach ($catalog->writers as $writer => $owned) {
+                if (in_array($resource, $owned, true)) {
+                    $writers[] = $writer;
+                }
+            }
+            sort($writers, SORT_STRING);
+
+            return [
+                'resource' => $resource,
+                ...$owner,
+                'manifest' => $owner['path'].'/Features/'.$catalog->owners[$resource].'/feature.json',
+                'writers' => $writers,
+            ];
+        }
+
+        throw new RuntimeException('Missing catalog for declared resource: '.$resource);
+    }
 }

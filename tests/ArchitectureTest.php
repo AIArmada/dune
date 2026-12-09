@@ -55,6 +55,36 @@ it('accepts valid feature boundaries and ownership', function (): void {
     });
 });
 
+it('looks up a declared resource deterministically using the canonical project catalog', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Second","App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Second"]}}',
+        'app/Features/Billing/Actions/Second.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final readonly class Second {}',
+    ]), function (Project $project): void {
+        $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune', 'inventory'];
+        $all = new Process($command, $project->root);
+        $all->mustRun();
+        $inventory = json_decode($all->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($inventory[0]['owners']['table:invoices'])->toBe('Billing');
+        $lookup = new Process([...$command, 'table:invoices'], $project->root);
+        $lookup->mustRun();
+        expect(json_decode($lookup->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([
+            'resource' => 'table:invoices',
+            'path' => 'app',
+            'feature' => 'App\Features\Billing',
+            'manifest' => 'app/Features/Billing/feature.json',
+            'writers' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Actions\Second'],
+        ]);
+        $store = new Process([...$command, 'store:billing'], $project->root);
+        $store->mustRun();
+        expect(json_decode($store->getOutput(), true, 512, JSON_THROW_ON_ERROR)['writers'])->toBe(['App\Features\Billing\Actions\Second']);
+        $unknown = new Process([...$command, 'table:unknown'], $project->root);
+        $unknown->run();
+        expect($unknown->getExitCode())->toBe(2)
+            ->and($unknown->getOutput())->toBe('')
+            ->and($unknown->getErrorOutput())->toContain('No declared owner for resource: table:unknown');
+    });
+});
+
 it('rejects private cross-feature dependencies, mutable contracts and undeclared tables', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
@@ -144,9 +174,9 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
         expect($invalid->isSuccessful())->toBeFalse()
             ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
         $report = json_decode($invalid->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        $file = array_values($report['files'])[0];
+        $file = array_first($report['files']);
         $message = $file['messages'][0]['message'];
-        expect($message)->toContain('Caller: App\\Features\\Billing\\Queries\\Bad', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue');
+        expect($message)->toContain('Caller: App\\Features\\Billing\\Queries\\Bad', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue', 'Manifest: app/Features/Billing/feature.json');
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from($table)->insert(["id" => 1]); } }');
         $unresolved = $run('app/Features/Billing/Actions/Issue.php');
         expect($unresolved->isSuccessful())->toBeFalse()

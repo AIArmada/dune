@@ -395,24 +395,13 @@ final class OwnershipRule implements Rule
         sort($resources, SORT_STRING);
         $descriptions = [];
         foreach ($resources as $resource) {
-            $owner = $this->catalogs->owners[$resource] ?? null;
+            $owner = $this->catalogs->resource($resource);
             if ($owner === null) {
                 $descriptions[] = $resource.': no declared owner.';
+
                 continue;
             }
-            $writers = [];
-            foreach ($this->catalogs->catalogs as $catalog) {
-                if ($catalog->source['path'] !== $owner['path']) {
-                    continue;
-                }
-                foreach ($catalog->writers as $writer => $owned) {
-                    if (in_array($resource, $owned, true)) {
-                        $writers[] = $writer;
-                    }
-                }
-            }
-            sort($writers, SORT_STRING);
-            $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $writers).'.';
+            $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $owner['writers']).'. Manifest: '.$owner['manifest'].'.';
         }
 
         return implode(' ', $descriptions);

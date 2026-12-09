@@ -69,6 +69,8 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 
 ## Commands
 
+For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and sorted writers; no source-tree search or Laravel boot is required.
+
 Run via `vendor/bin/dune <command>`:
 
 | Command | Purpose |
