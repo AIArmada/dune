@@ -763,6 +763,183 @@ it('rejects durable method callable captures and resolves dynamic class-string r
     });
 });
 
+it('resolves variable-held durable callables and recognized generic invokers without rejecting ordinary callbacks', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/Formatter.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; final readonly class Formatter { public function setTablePrefix(string $value): string { return $value; } public function save(string $value): string { return $value; } }',
+        'app/Features/Billing/Queries/SafeCallbacks.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\DB;
+final readonly class SafeCallbacks {
+    public function run(Connection $db, Formatter $formatter, Invoice $invoice): void {
+        $callback = [$formatter, 'setTablePrefix'];
+        $callback('a');
+        call_user_func($callback, 'b');
+        array_map($callback, ['a']);
+        tap('a', $callback);
+        collect(['a'])->each($callback);
+        array_map([$formatter, 'save'], ['a']);
+        $lengths = array_map('strlen', ['a']);
+        unset($lengths);
+        collect(['a'])->each(static fn (string $value): int => strlen($value));
+        call_user_func([$db, 'getTablePrefix']);
+        $models = array_map([$invoice, 'append'], ['foo']);
+        $builders = array_map([DB::class, 'table'], ['invoices']);
+        $query = call_user_func([Invoice::class, 'query']);
+        $tables = call_user_func([$db, 'table'], 'invoices');
+        unset($models, $builders, $query, $tables);
+        $tuple = [$db, 'setTablePrefix'];
+        unset($tuple);
+    }
+}
+PHP,
+        'app/Features/Billing/Queries/Indirect.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use Closure;
+use Illuminate\Contracts\Cache\Store;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\DB;
+final readonly class Indirect {
+    public function run(Connection $db, Store $store): void {
+        $prefix = [$db, 'setTablePrefix'];
+        call_user_func($prefix, 'other_');
+        call_user_func_array($prefix, ['other_']);
+        $prefix('other_');
+        Closure::fromCallable($prefix);
+        array_map($prefix, ['other_']);
+        tap('other_', $prefix);
+        collect(['other_'])->each($prefix);
+        collect(['other_'])->map($prefix);
+        $raw = [DB::class, 'statement'];
+        call_user_func($raw, 'DELETE FROM invoices');
+        $flush = [$store, 'flush'];
+        $flush();
+        $invoke = 'call_user_func';
+        $invoke($prefix, 'other_');
+        array_map(callback: [$db, 'setTablePrefix'], array: ['other_']);
+        $args = [['other_']];
+        array_map($prefix, ...$args);
+        $static = DB::class.'::statement';
+        $static('DELETE FROM invoices');
+        $empty = [];
+        Closure::fromCallable($prefix, ...$empty);
+        collect(['other_'])->each($prefix, ...$empty);
+        collect(['other_'])->reduce($prefix, ...$empty);
+        tap(...['other_'], callback: $prefix);
+        array_filter(...[['other_']], callback: $prefix);
+        array_any(['other_'], $prefix);
+        array_all(['other_'], $prefix);
+        array_find(['other_'], $prefix);
+        array_find_key(['other_'], $prefix);
+        forward_static_call([DB::class, 'statement'], 'DELETE FROM invoices');
+        forward_static_call_array([DB::class, 'statement'], ['DELETE FROM invoices']);
+        collect(['other_'])->transform($prefix);
+        collect(['other_'])->pipe($prefix);
+    }
+    public function branch(Connection $db, Formatter $formatter, bool $flag): void {
+        $callback = $flag ? [$db, 'setTablePrefix'] : [$formatter, 'setTablePrefix'];
+        $callback('other_');
+    }
+    public function finiteMethod(Connection $db, bool $flag): void {
+        $method = $flag ? 'setTablePrefix' : 'getTablePrefix';
+        call_user_func([$db, $method], 'other_');
+    }
+    public function finiteMixed(mixed $db, bool $flag): void {
+        $method = $flag ? 'setTablePrefix' : 'getTablePrefix';
+        $db->$method('other_');
+    }
+    /**
+     * @param array{0: Connection, 1: 'setTablePrefix', 2?: string} $callback
+     */
+    public function optional(array $callback): void {
+        call_user_func($callback, 'other_');
+    }
+    public function optionalBranch(Connection $db, bool $flag): void {
+        $callback = [$db, 'setTablePrefix'];
+        if ($flag) {
+            $callback[] = 'extra';
+        }
+        call_user_func($callback, 'other_');
+    }
+    public function unresolved(mixed $db, string $method): void {
+        $db->$method();
+    }
+    public function nullableDomain(?Formatter $formatter): void {
+        call_user_func([$formatter, 'setTablePrefix'], 'other_');
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php', 'app/Features/Billing/Queries/Formatter.php', 'app/Features/Billing/Queries/SafeCallbacks.php', 'app/Features/Billing/Queries/Indirect.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $files = $report['files'] ?? [];
+        $messages = $files[$project->root.'/app/Features/Billing/Queries/Indirect.php']['messages'] ?? [];
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($report['errors'])->toBe([])
+            ->and($files[$project->root.'/app/Features/Billing/Queries/SafeCallbacks.php']['messages'] ?? [])->toBe([])
+            ->and(array_column($ownership, 'line'))->toBe([11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 25, 27, 29, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 47, 51, 55, 61, 68], $process->getOutput())
+            ->and(implode("\n", array_column($ownership, 'message')))->toContain('dynamic callables');
+    });
+});
+
+it('recognizes Capsule forwarding and the supported native Laravel prefix API', function (): void {
+    $autoload = dirname(__DIR__).'/vendor/autoload.php';
+    $probe = new Process([PHP_BINARY, '-r', <<<'PHP'
+require $argv[1];
+$capsule = new \Illuminate\Database\Capsule\Manager();
+$capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => 'initial_']);
+$capsule->setAsGlobal();
+\Illuminate\Database\Capsule\Manager::setTablePrefix('changed_');
+$connection = \Illuminate\Database\Capsule\Manager::connection();
+if ($connection->getTablePrefix() !== 'changed_' || ! method_exists($connection, 'withoutTablePrefix') || method_exists($connection, 'withTablePrefix') || method_exists($connection->getQueryGrammar(), 'withTablePrefix')) {
+    exit(1);
+}
+PHP, $autoload]);
+    $probe->mustRun();
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Capsule\\Manager; final readonly class Issue { public function run(): void { Manager::table("invoices")->insert(["id" => 1]); } }',
+        'database/migrations/2026_01_01_000000_capsule.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Capsule\\Manager; use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Database\\Schema\\Blueprint; return new class extends Migration { public function up(): void { Manager::connection()->setTablePrefix("other_"); Manager::schema()->create("invoices", static function (Blueprint $table): void { $table->id(); }); } };',
+        'database/migrations/2026_01_01_000001_capsule_forward.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Capsule\\Manager; use Illuminate\\Database\\Migrations\\Migration; return new class extends Migration { public function up(): void { Manager::setTablePrefix("other_"); } };',
+        'app/Features/Billing/Queries/CapsuleCalls.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Queries;
+use Closure;
+use Illuminate\Database\Capsule\Manager;
+final readonly class CapsuleCalls {
+    public function run(): void {
+        Manager::setTablePrefix('other_');
+        Manager::statement('DELETE FROM invoices');
+        call_user_func([Manager::class, 'setTablePrefix'], 'other_');
+        $callback = [Manager::class, 'statement'];
+        Closure::fromCallable($callback);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database/migrations/2026_01_01_000000_capsule.php', 'database/migrations/2026_01_01_000001_capsule_forward.php', 'app/Features/Billing/Queries/CapsuleCalls.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Queries/CapsuleCalls.php']['messages'] ?? [];
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($report['errors'])->toBe([])
+            ->and(array_column($ownership, 'line'))->toBe([8, 9, 10, 12])
+            ->and($report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [])->toBe([], $process->getOutput())
+            ->and($report['files'][$project->root.'/database/migrations/2026_01_01_000000_capsule.php']['messages'] ?? [])->toBe([], $process->getOutput())
+            ->and(array_filter($report['files'][$project->root.'/database/migrations/2026_01_01_000001_capsule_forward.php']['messages'] ?? [], static fn (array $message): bool => str_starts_with($message['identifier'] ?? '', 'architecture.')))->toBe([], $process->getOutput());
+    });
+});
+
 it('rejects overlapping source roots and duplicate namespaces across directories', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","App\\\\Features\\\\Billing\\\\":"app/Features/Billing/"}}}',
