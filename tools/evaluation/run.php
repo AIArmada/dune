@@ -9,6 +9,7 @@ use Symfony\Component\Process\Process;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 require __DIR__.'/integrity.php';
+require __DIR__.'/comparison.php';
 
 /** @return array<array-key, mixed> */
 function jsonRead(string $file): array
@@ -137,6 +138,7 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
             'integrity.php' => hash_file('sha256', __DIR__.'/integrity.php'),
             'tasks.json' => hash_file('sha256', __DIR__.'/tasks.json'),
             'AgentResources.php.stub' => hash_file('sha256', __DIR__.'/AgentResources.php.stub'),
+            'comparison.php' => hash_file('sha256', __DIR__.'/comparison.php'),
         ],
         'models' => $models,
         'repetitions' => $repetitions,
@@ -308,7 +310,7 @@ function scoreTrials(string $root): array
         $id = $trial['id'];
         $receiptFile = $root.'/receipts/'.$id.'.json';
         if (! is_file($receiptFile)) {
-            $results[] = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => 'unrun'];
+            $results[] = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'status' => 'unrun'];
 
             continue;
         }
@@ -366,7 +368,7 @@ function scoreTrials(string $root): array
             }
         }
         $pass = $unchanged && $gate && $oracle;
-        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
+        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
         $results[] = $result;
         $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
         $groups[$key] ??= ['attempts' => 0, 'passed' => 0, 'durationMs' => 0, 'contextBytes' => $trial['contextBytes']];
@@ -396,8 +398,12 @@ try {
         $report = scoreTrials($root);
         jsonWrite($root.'/report.json', $report);
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
+    } elseif ($mode === 'compare' && count($argv) === 4) {
+        $baseline = realpath($directory) ?: throw new RuntimeException('Missing baseline experiment.');
+        $revised = realpath($argv[3]) ?: throw new RuntimeException('Missing revised experiment.');
+        echo json_encode(compareExperiments($baseline, $revised), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
     } else {
-        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir>');
+        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir> | compare <baseline-dir> <revised-dir>');
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);

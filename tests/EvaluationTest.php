@@ -193,3 +193,38 @@ PHP);
             ->and($report['trials'][0]['status'])->toBe('fail');
     });
 });
+
+it('compares complete paired trial matrices without counting unrun trials as failures', function (): void {
+    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
+
+    $protocol = ['models' => ['model-a'], 'tasks' => ['task-a'], 'arms' => ['both'], 'repetitions' => 3];
+    $trial = static fn (int $repeat, string $status): array => [
+        'model' => 'model-a',
+        'task' => 'task-a',
+        'arm' => 'both',
+        'repeat' => $repeat,
+        'status' => $status,
+        'protectedFilesUnchanged' => true,
+        'agentExit' => 0,
+        'gate' => true,
+        'oracle' => $status === 'pass',
+        'durationMs' => $status === 'unrun' ? null : $repeat * 100,
+    ];
+    $baseline = [$trial(1, 'fail'), $trial(2, 'pass'), $trial(3, 'unrun')];
+    $revised = [$trial(3, 'pass'), $trial(1, 'pass'), $trial(2, 'pass')];
+    $report = compareTrialOutcomes($protocol, $baseline, $revised);
+    $group = $report['groups']['["model-a","task-a","both"]'];
+    expect($group['baseline']['planned'])->toBe(3)
+        ->and($group['baseline']['executed'])->toBe(2)
+        ->and($group['baseline']['outcomes']['oracle'])->toBe(1)
+        ->and($group['baseline']['passRate'])->toBe(0.5)
+        ->and($group['baseline']['medianDurationMs'])->toBe(150)
+        ->and($group['baseline']['tokens'])->toBeNull()
+        ->and($group['pairedExecuted'])->toBe(2)
+        ->and($group['pairedGains'])->toBe(1)
+        ->and($group['pairedLosses'])->toBe(0)
+        ->and($group['pairedPassRateDifference'])->toBe(0.5)
+        ->and($group['revised']['passRateWilson95']['lower'])->toBeGreaterThan(0.0);
+    expect(fn () => compareTrialOutcomes($protocol, array_slice($baseline, 0, 2), $revised))->toThrow(RuntimeException::class, 'matrix is incomplete')
+        ->and(fn () => compareTrialOutcomes($protocol, [$baseline[0], $baseline[0], $baseline[2]], $revised))->toThrow(RuntimeException::class, 'duplicate comparison trial');
+});

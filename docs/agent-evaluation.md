@@ -19,6 +19,14 @@ Use a trusted operator to provision a common Composer lock before executing both
 
 Randomized assignment order is generated separately per cohort. To avoid time/provider drift, alternate cohort batches in randomized order using the same pre-registered model and task allocation; do not select assignments based on outcomes. If the existing whole-cohort runner is used sequentially, label this a cohort-order limitation and repeat in reverse order. Protect assignment manifests and receipts from agents. Missing receipts and provider errors must be reported as missing/failed rather than discarded. Independent agent trials require an external, appropriately isolated adapter and authorized model access.
 
+Run the shared scorer against both frozen cohorts:
+
+```sh
+php tools/evaluation/run.php compare /tmp/dune-exp-baseline /tmp/dune-exp-revised > /tmp/dune-comparison.json
+```
+
+The comparison checks matching protocol and harness fingerprints, distinct policy snapshots, equal dependency lock hashes, unchanged tooling snapshots and complete, unique assignment matrices. It rescans both cohorts with their own gates and the same oracle. Per-group output distinguishes unrun, integrity, agent, gate and oracle failures, reports Wilson intervals and elapsed-time medians, and pairs outcomes by model/task/arm/repetition. Missing telemetry remains null. Paired gains/losses and differences are descriptive; paired confidence intervals and provider provenance remain independent reporting obligations.
+
 ## Pre-registered decision criteria
 
 For each model, task and context arm report planned and executed trials, pass rate with numerator and denominator, exact failure category, protected-tree violations, gate/oracle failures, median completion time, and available token/tool-call measurements. Report 95% Wilson intervals for pass rates; report uncertainty on paired policy differences using the pre-registered repeated-trial design. The current runner records final independent correctness and elapsed time, not first-attempt correctness or intervention counts. Until the adapter records those measures, report them as unavailable, not zero. For first-attempt correctness require an independently captured first proposed patch and the same frozen gate/oracle; never infer it from final success.
@@ -29,4 +37,4 @@ Run the full Dune and real Laravel/PostgreSQL consumer gates independently from 
 
 ## Status
 
-Protocol and policy-source preparation are implemented. Comparative report automation, first-attempt telemetry, transaction-error and ambiguous-remediation task coverage, and independent real agent runs remain open. No empirical result is claimed.
+Protocol and policy-source preparation are implemented. Comparative report generation is implemented; paired uncertainty reporting, first-attempt telemetry, transaction-error and ambiguous-remediation task coverage, and independent real agent runs remain open. No empirical result is claimed.
