@@ -5,15 +5,15 @@ description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership
 
 ## 1. Post-require bootstrap (`bin/dune`)
 
-Read [canonical adoption protocol](references/bootstrap-and-conversion.md) in full. Composer require alone does not publish context.
+Read [adoption protocol](references/bootstrap-and-conversion.md) in full. Composer require alone does not publish context.
 1. Classify app, focused/modular package or monorepo; normalize Composer/test/CI config; snapshot existing Laravel routes before conversion.
-2. Run `install --dry-run` then `install`. Read published skill/references; run `rules`, `inventory`, `doctor`. Sync and doctor after optional Boost.
+2. Run `install --dry-run` then `install`. Read skill/references; run `rules`, `inventory`, `doctor`. Sync and doctor after optional Boost.
 3. Preview/apply `scaffold:app`, `scaffold:focused <src> <Name>` or `scaffold:package <src>` as applicable; wire providers and manifests per reference.
-4. Migrate by hard cutover; delete superseded code; fix violations and add tests. On upgrades, sync resources and platform templates.
+4. Migrate by hard cutover; delete superseded code; fix violations and add tests. On upgrades, sync resources/templates.
 
 ## 2. Agent-first decision rule
 
-Minimize architectural ambiguity, not maximize rigidity. Use one canonical implementation path per responsibility, explicit ownership and fail-closed proof. Laravel supplies the runtime; Dune supplies deterministic architecture. Prefer native Laravel mechanisms within the active rules. Do not introduce opaque callbacks, duplicate implementations, artificial wrappers, or weaken business invariants just to satisfy a diagnostic. If the active rules conflict with a required behavior, record the concrete reproduction, rule ID and safety invariant; retain enforcement and seek a canonical design decision rather than bypass it.
+One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md` when rules conflict.
 
 ## 3. Hard invariants
 
@@ -24,4 +24,4 @@ Minimize architectural ambiguity, not maximize rigidity. Use one canonical imple
 
 ## 4. Gate & references
 
-Run `bin/dune format && bin/dune refactor && bin/dune format && bin/dune sync && bin/dune doctor && composer ci`. Complete applicable route comparison, verification maps/journeys and clean no-dev runtime proof. Report unverified gates. See `references/`: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
+Run `bin/dune format && bin/dune refactor && bin/dune format && bin/dune sync && bin/dune doctor && composer ci`. Complete route comparison, maps/journeys and no-dev proof as applicable. Report unverified gates. References: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
