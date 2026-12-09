@@ -1,6 +1,6 @@
 # Resource Ownership
 
-Every durable resource—whether a database table (`table:<name>`) or a cache/filesystem store (`store:<name>`)—belongs to **one feature** declared in `feature.json`. Only concrete classes listed under that resource in `Actions\` or `Persistence\` may mutate it.
+Every durable resource—whether a database table (`table:<name>`) or a cache/filesystem store (`store:<name>`)—belongs to **one feature** declared in `feature.json`. Only concrete classes explicitly listed under that resource may mutate it: `Actions\` and `Persistence\` are the general write boundaries; a final native `Models\` class may be declared only for its own bounded Eloquent lifecycle.
 
 ---
 
@@ -25,7 +25,7 @@ Every durable resource—whether a database table (`table:<name>`) or a cache/fi
 
 Manifest validation enforces strict rules (`manifest`):
 - Only top-level keys `schema` (`1`), `name` (matching the feature folder name), `owns`, and optional `extensions` are accepted; duplicate JSON keys and symlinks fail immediately.
-- Every listed writer must be a concrete PHP class matching its PSR-4 path under that feature's `Actions\` or `Persistence\` directory.
+- Every listed writer must be a concrete PHP class matching its PSR-4 path under that feature's `Actions\` or `Persistence\` directory, or an explicitly declared native lifecycle model in `Models\` as described below.
 - Across an entire project or monorepo, no two features can claim the same `table:*` or `store:*` resource.
 
 ---
@@ -80,11 +80,19 @@ For deployment-wide naming, use the native Laravel connection prefix and literal
 
 ### Native lifecycle
 
-For parent/dependent integrity without foreign keys, put the complete mutation in owning Actions, use the same resolved connection for every step, lock the parent before dependent insertion/deletion, and keep cleanup in the transaction. Ordinary and quiet Eloquent calls belong in the declared writer; do not implement mandatory invariants solely in model events, which quiet methods bypass. Handle vetoes, rollback, nested transactions and after-commit side effects with integration tests. Models remain final, and abstract model writers remain invalid. The application fixture demonstrates this pattern; replacing existing public direct-model write contracts requires a consumer design decision, not a mechanical refactor. Dune does not prove all runtime callers or domain invariants.
+For parent/dependent integrity without foreign keys, prefer owning Actions for domain orchestration, use the same resolved connection for every step, lock the parent before dependent insertion/deletion, and keep cleanup in the transaction. Ordinary and quiet Eloquent calls from application code still belong in declared Actions or Persistence writers. Do not implement mandatory invariants solely in model events, which quiet methods bypass.
+
+When a model's existing public native save/delete contract itself must enforce an invariant, declare that **final** model directly in the owning manifest for all and only its statically known table resources. The model must extend Laravel's native `Illuminate\Database\Eloquent\Model` directly and directly declare at least one non-static supported override containing a matching native parent call. A method that merely returns success, a static method or a trait-supplied lifecycle is not a declaration. This is not a general model-write permission: only explicit matching `parent::save()`, `parent::delete()` and `parent::performDeleteOnModel()` calls in the class's own non-static overrides qualify. Trait-injected calls never receive the privilege. Direct `performInsert()` and `performUpdate()` calls are recognized as durable mutations but are deliberately outside the supported lifecycle privilege. Model-to-model, query-builder, store and other recognized durable mutations still belong in owning Actions or Persistence; abstract model writers remain invalid. Finite configured table models must declare every possible target. Opaque or dynamically registered external macros remain outside static proof.
+
+Prefer an Action transaction for business orchestration. A native `save()` or `delete()` override may own its narrow local invariant using the exact inline non-static callback form `$this->getConnection()->transaction(fn () => parent::save($options))` (a block closure is also supported). The callback must visibly call the matching parent method exactly once at the top level of the callback body; both effective `getConnection()` and `resolveConnection()` methods must be Laravel's native methods. A class or trait override of either method invalidates transaction confinement. The receiver and inline callback are checked, not a dynamically rebound closure or a closure handed to arbitrary code. Do not transfer general domain transactions into models, capture or return native mutation callbacks, or add raw persistence escape hatches. Manual transaction control remains Action-only. The same model method is used for ordinary and quiet Eloquent operations.
+
+The development-time AST catalog is authoritative for the complete set of finite configured table names and for the presence of matching native parent calls. The generated production catalog is intentionally parser-free: it checks final/direct model shape, non-static locally sourced lifecycle methods, native `setTable()`, literal reflected table defaults and rejects app `getTable()` overrides. For a package's own configured getter it validates structural eligibility and table resource kind, not the getter's possible return values or parent-call body. It never instantiates a model or evaluates configuration to infer ownership at boot. Run the static gate before building or deploying; do not treat runtime catalog loading as an alternative proof.
+
+Test event vetoes, rollback, connection identity, concurrency, nested transactions and after-commit behavior. A model writer declaration proves only the logical native mutation target, not arbitrary callback behavior, authorization, runtime resolver substitutions or business invariants; the consumer's physical deployment and behavioral proof obligations still apply.
 
 ## Shared schemas and atomicity
 
 - **Shared schema extensions vs. write ownership:** An integration package migration may conditionally add columns to another package's table when consumer policy permits, **without granting duplicate ownership**. Cross-package callers must invoke narrow owner APIs that enforce authorization and invariants at runtime.
-- **Transactions & migrations:** Database transaction methods (`transaction`, `beginTransaction`, `commit`, `rollback`) belong exclusively in `Actions/` (`architecture.transactionOwner`). Schema DDL (`Schema::*`, raw `CREATE`/`ALTER`/`DROP`) belongs exclusively inside canonical `Migration` subclass files under `database/migrations/` or `Database/Migrations/` (`architecture.schemaMutation`). Root and package seeders and factories must delegate direct durable mutations to owning Actions or Persistence classes.
+- **Transactions & migrations:** Database transaction methods belong in `Actions/` (`architecture.transactionOwner`), except the exact declared native model lifecycle `transaction()` form above; manual `beginTransaction`, `commit` and `rollback` remain Action-only. Schema DDL (`Schema::*`, raw `CREATE`/`ALTER`/`DROP`) belongs exclusively inside canonical `Migration` subclass files under `database/migrations/` or `Database/Migrations/` (`architecture.schemaMutation`). Root and package seeders and factories must delegate direct durable mutations to owning Actions or Persistence classes.
 
 Next: [Architectural rules](architectural-rules.md) · [Runtime components](runtime-components.md)

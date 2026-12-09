@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
+use Illuminate\Database\Eloquent\Model;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
@@ -23,6 +24,9 @@ final readonly class Catalog
     /** @var list<string> */
     public array $features;
 
+    /** @var array<string, list<string>> */
+    public array $nativeLifecycleWriters;
+
     /** @param array{namespace: string, path: string, application: bool} $source */
     public function __construct(Project $project, public array $source)
     {
@@ -30,6 +34,7 @@ final readonly class Catalog
         $writers = [];
         $features = [];
         $validated = [];
+        $lifecycleTables = [];
         $parser = (new ParserFactory)->createForNewestSupportedVersion();
         $featuresRoot = $project->root.'/'.$source['path'].'/Features';
         if ($project->hasSymlink($source['path'].'/Features')) {
@@ -80,7 +85,7 @@ final readonly class Catalog
                 $owners[$resource] = $name;
                 $seen = [];
                 foreach ($classes as $class) {
-                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
+                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence|Models)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
                         throw new RuntimeException('Invalid declared writer in '.$manifest.' for '.$resource);
                     }
                     $classRelative = str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
@@ -92,9 +97,12 @@ final readonly class Catalog
                     if ($writerFile === false || ! str_starts_with(str_replace('\\', '/', $writerFile), $realFolder.'/')) {
                         throw new RuntimeException('Writer escapes the owning feature: '.$class);
                     }
-                    if (! isset($validated[$class])) {
-                        self::assertClass($parser, $writerFile, $class);
-                        $validated[$class] = true;
+                    $validated[$class] ??= self::assertClass($parser, $writerFile, $class);
+                    if (str_starts_with(substr($class, strlen($prefix)), 'Models\\')) {
+                        $tables = $lifecycleTables[$class] ??= self::nativeLifecycleTables($validated[$class], $source['application']);
+                        if (! in_array($resource, $tables, true)) {
+                            throw new RuntimeException('Invalid native model lifecycle writer in '.$manifest.' for '.$resource.': '.$class);
+                        }
                     }
                     $seen[$class] = true;
                     $writers[$class][] = $resource;
@@ -122,27 +130,53 @@ final readonly class Catalog
                     if ($extensionFile === false || ! str_starts_with(str_replace('\\', '/', $extensionFile), $realFolder.'/')) {
                         throw new RuntimeException('Extension escapes the owning feature: '.$class);
                     }
-                    if (! isset($validated[$class])) {
-                        self::assertClass($parser, $extensionFile, $class);
-                        $validated[$class] = true;
-                    }
+                    $validated[$class] ??= self::assertClass($parser, $extensionFile, $class);
                     $seen[$class] = true;
                 }
+            }
+        }
+        foreach ($lifecycleTables as $class => $tables) {
+            if (array_diff($tables, $writers[$class]) !== []) {
+                throw new RuntimeException('Native model lifecycle writer must declare all possible model tables: '.$class);
             }
         }
         $this->owners = $owners;
         $this->writers = $writers;
         $this->features = $features;
+        $this->nativeLifecycleWriters = $lifecycleTables;
     }
 
-    private static function assertClass(Parser $parser, string $file, string $expected): void
+    private static function assertClass(Parser $parser, string $file, string $expected): Node\Stmt\Class_
     {
         $ast = $parser->parse((string) file_get_contents($file)) ?? [];
         $ast = new NodeTraverser(new NameResolver)->traverse($ast);
-        $classes = new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class);
-        if (! array_any($classes, static fn (Node\Stmt\Class_ $class): bool => $class->name !== null && isset($class->namespacedName) && $class->namespacedName->toString() === $expected && ! $class->isAbstract())) {
-            throw new RuntimeException('Manifest class is missing or abstract: '.$expected.' in '.$file);
+        foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
+            if ($class->name !== null && isset($class->namespacedName) && $class->namespacedName->toString() === $expected && ! $class->isAbstract()) {
+                return $class;
+            }
         }
+        throw new RuntimeException('Manifest class is missing or abstract: '.$expected.' in '.$file);
+    }
+
+    /** @return list<string> */
+    private static function nativeLifecycleTables(Node\Stmt\Class_ $class, bool $application): array
+    {
+        if (! $class->isFinal() || $class->extends?->toString() !== Model::class || $class->getMethod('setTable') !== null || ! NativeLifecycle::declaresLifecycle($class)) {
+            return [];
+        }
+        $getter = $class->getMethod('getTable');
+        if ($getter !== null) {
+            return $application ? [] : ConfiguredTable::resources($getter);
+        }
+        foreach ($class->getProperties() as $property) {
+            foreach ($property->props as $prop) {
+                if ($property->isProtected() && $prop->name->toString() === 'table' && $prop->default instanceof Node\Scalar\String_) {
+                    return ['table:'.$prop->default->value];
+                }
+            }
+        }
+
+        return [];
     }
 
     public function feature(string $relative): ?string

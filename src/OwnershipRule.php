@@ -45,6 +45,7 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ClassReflection;
+use PHPStan\Reflection\MethodReflection;
 use PHPStan\Reflection\ParametersAcceptor;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
@@ -71,7 +72,7 @@ final class OwnershipRule implements Rule
     private const array CONNECTION_RECEIVERS = [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class];
 
     private const array DB_METHODS = [
-        'save', 'savequietly', 'saveorfail', 'saveorignore',
+        'save', 'savequietly', 'saveorfail', 'saveorignore', 'performinsert', 'performupdate', 'performdeleteonmodel',
         'push', 'pushquietly',
         'create', 'createquietly', 'forcecreate', 'forcecreatequietly',
         'createone', 'createonequietly', 'createmany', 'createmanyquietly', 'forcecreatemany', 'forcecreatemanyquietly',
@@ -302,7 +303,8 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $type = $this->receiverType($node, $scope);
+        $nativeLifecycle = $this->nativeLifecycleReceiver($node, $scope, $method);
+        $type = $nativeLifecycle ?? $this->receiverType($node, $scope);
         $dbReceiver = $this->isA($type, self::DB_RECEIVERS);
         $storeReceiver = $this->isA($type, self::STORE_RECEIVERS);
         $schemaReceiver = $this->isA($type, self::SCHEMA_RECEIVERS);
@@ -383,8 +385,8 @@ final class OwnershipRule implements Rule
                 if ($schema) {
                     return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
                 }
-                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local)) {
-                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions.')->identifier('architecture.transactionOwner')->build()];
+                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local) && ! $this->nativeLifecycleTransaction($node, $scope, $catalog)) {
+                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions. Only an explicitly declared, same-model native lifecycle transaction also qualifies.')->identifier('architecture.transactionOwner')->build()];
                 }
 
                 return [];
@@ -405,7 +407,9 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $resources = $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope);
+        $resources = $nativeLifecycle === null
+            ? $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope)
+            : $this->inferModelResources($nativeLifecycle);
         sort($resources, SORT_STRING);
 
         $class = $scope->getClassReflection()?->getName() ?? '';
@@ -426,6 +430,9 @@ final class OwnershipRule implements Rule
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
+            if (isset($catalog->nativeLifecycleWriters[$class]) && $nativeLifecycle === null) {
+                return [RuleErrorBuilder::message('Declared model lifecycle writers may only invoke matching native parent save/delete lifecycle methods. Delegate other durable writes to owning Actions or Persistence classes.')->identifier('architecture.writeOwner')->build()];
+            }
             $unowned = array_values(array_diff($resources, $declared));
             if ($resources !== [] && $unowned === []) {
                 return [];
@@ -786,6 +793,58 @@ final class OwnershipRule implements Rule
         }
 
         return array_values(array_unique($models));
+    }
+
+    private function nativeLifecycleClass(Scope $scope): ?ClassReflection
+    {
+        $class = $scope->getClassReflection();
+        if ($scope->isInTrait() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || ! array_any($this->catalogs->catalogs, static fn (Catalog $catalog): bool => isset($catalog->nativeLifecycleWriters[$class->getName()]))) {
+            return null;
+        }
+        $file = $class->getFileName();
+        $source = realpath($scope->getFile());
+
+        return $file !== null && $source !== false && realpath($file) === $source ? $class : null;
+    }
+
+    private function usesNativeConnection(ClassReflection $class): bool
+    {
+        return array_all(['getConnection', 'resolveConnection'], static fn (string $method): bool => $class->hasNativeMethod($method) && $class->getNativeMethod($method)->getDeclaringClass()->getName() === Model::class);
+    }
+
+    private function nativeLifecycleReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, ?string $method): ?ObjectType
+    {
+        if (! $node instanceof Node\Expr\StaticCall || $method === null || ! in_array($method, NativeLifecycle::METHODS, true) || ! NativeLifecycle::isParentCall($node, $method)) {
+            return null;
+        }
+        $class = $this->nativeLifecycleClass($scope);
+        if ($class === null) {
+            return null;
+        }
+        if ($scope->isInAnonymousFunction()) {
+            if (! $this->usesNativeConnection($class) || ! NativeLifecycle::inTransactionCallback($this->parser, $scope->getFile(), $node, $method, $class->getName())) {
+                return null;
+            }
+        } else {
+            $function = $scope->getFunction();
+            if (! $function instanceof MethodReflection || $function->isStatic() || strtolower($function->getName()) !== $method) {
+                return null;
+            }
+        }
+
+        return new ObjectType($class->getName());
+    }
+
+    private function nativeLifecycleTransaction(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, Catalog $catalog): bool
+    {
+        $class = $this->nativeLifecycleClass($scope);
+        $function = $scope->getFunction();
+        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! isset($catalog->nativeLifecycleWriters[$class->getName()]) || ! $this->usesNativeConnection($class) || ! $function instanceof MethodReflection || $function->isStatic() || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
+            return false;
+        }
+        $tables = $this->modelTables($class->getName());
+
+        return $tables !== [] && array_diff($tables, $catalog->writers[$class->getName()] ?? []) === [];
     }
 
     private function receiverType(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): Type

@@ -481,6 +481,335 @@ it('rejects quiet native writes outside an owning action and abstract model pers
     });
 });
 
+it('accepts explicit concrete native model lifecycle writers without granting other writes', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+    }
+    public function delete(): ?bool
+    {
+        return parent::delete();
+    }
+    protected function performDeleteOnModel(): void
+    {
+        parent::performDeleteOnModel();
+    }
+}
+PHP;
+    $action = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+final readonly class Issue
+{
+    public function run(Invoice $invoice): void
+    {
+        $invoice->saveQuietly();
+        $invoice->deleteQuietly();
+    }
+}
+PHP;
+    $manifest = json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\\Features\\Billing\\Actions\\Issue', 'App\\Features\\Billing\\Models\\Invoice']]], JSON_THROW_ON_ERROR);
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => $manifest,
+        'app/Features/Billing/Models/Invoice.php' => $model,
+        'app/Features/Billing/Actions/Issue.php' => $action,
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput());
+    });
+});
+
+it('rejects native lifecycle declarations for nonfinal classes and unrelated resources', function (): void {
+    $model = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function delete(): ?bool { return parent::delete(); } }';
+    $name = 'App\Features\Billing\Models\Invoice';
+    foreach ([
+        [str_replace('final class', 'class', $model), 'table:invoices'],
+        [str_replace('protected $table = "invoices";', 'protected $table = "other";', $model), 'table:invoices'],
+        [$model, 'table:other'],
+        [$model, 'store:invoices'],
+        [str_replace('public function delete()', 'public static function delete()', $model), 'table:invoices'],
+        [str_replace('return parent::delete();', 'return true;', $model), 'table:invoices'],
+        [str_replace('return parent::delete();', '$escape = fn () => parent::delete(); return $escape();', $model), 'table:invoices'],
+    ] as [$source, $resource]) {
+        duneFixture(duneApp([
+            'app/Features/Billing/Models/Invoice.php' => $source,
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource => [$name]]], JSON_THROW_ON_ERROR),
+        ]), function (Project $project): void {
+            expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer');
+        });
+    }
+});
+
+it('requires every finite configured table to declare its native model lifecycle writer', function (): void {
+    $writer = 'Example\Library\Features\Ledger\Models\Entry';
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries' => [$writer], 'table:custom_entries' => [$writer]]], JSON_THROW_ON_ERROR),
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule { public function register(\Illuminate\Contracts\Foundation\Application $app): void {} public function boot(\Illuminate\Contracts\Foundation\Application $app): void {} }',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } /** @param array<string, mixed> $options */ public function save(array $options = []): bool { return $this->getConnection()->transaction(fn (): bool => parent::save($options)); } public function delete(): ?bool { return parent::delete(); } }',
+    ], function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Models/Entry.php'], $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput());
+        $scaffolder = new Scaffolder($project);
+        $scaffolder->plan($scaffolder->platform('src/', false), true);
+        $probe = <<<'PHP'
+require $argv[1];
+$root = $argv[2];
+spl_autoload_register(static function (string $class) use ($root): void {
+    $prefix = 'Example\\Library\\';
+    if (str_starts_with($class, $prefix)) {
+        $file = $root.'/src/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
+        if (is_file($file)) {
+            require $file;
+        }
+    }
+});
+$catalog = \Example\Library\Platform\CatalogScanner::scan($root.'/src', 'Example\\Library', 'FeatureModule');
+echo json_encode($catalog['writes'], JSON_THROW_ON_ERROR);
+PHP;
+        $runtime = new Process([PHP_BINARY, '-r', $probe, dirname(__DIR__).'/vendor/autoload.php', $project->root], $project->root);
+        $runtime->mustRun();
+        $writer = 'Example\Library\Features\Ledger\Models\Entry';
+        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries', 'table:custom_entries']]);
+        $path = 'src/Features/Ledger/feature.json';
+        $manifest = $project->manifest($path);
+        unset($manifest['owns']['table:custom_entries']);
+        file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'must declare all possible model tables');
+        $runtime->mustRun();
+        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries']]);
+    });
+});
+
+it('rejects non-lifecycle writes and model transactions even from declared lifecycle models', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        $escaped = fn (): bool => parent::save($options);
+        return $escaped();
+    }
+    public function delete(): ?bool { return parent::delete(); }
+    public function bypass(): void { DB::table('invoices')->delete(); }
+    public function wrongHook(): ?bool { return parent::delete(); }
+    public function wrongTransaction(): void { $this->getConnection()->transaction(fn (): bool => true); }
+}
+PHP;
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => $model,
+        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner', 'architecture.transactionOwner']);
+    });
+});
+
+it('denies unsupported low-level model persistence methods in lifecycle writers', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    public function delete(): ?bool { return parent::delete(); }
+    protected function performInsert(Builder $query): bool { return parent::performInsert($query); }
+    protected function performUpdate(Builder $query): bool { return parent::performUpdate($query); }
+}
+PHP;
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => $model,
+        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_values(array_filter(array_column($messages, 'identifier'), static fn (string $id): bool => $id === 'architecture.writeOwner')))->toBe(['architecture.writeOwner', 'architecture.writeOwner']);
+    });
+});
+
+it('denies native lifecycle transactions when either connection accessor is overridden', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\ConnectionInterface;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        return $this->getConnection()->transaction(fn (): bool => parent::save($options));
+    }
+    public function delete(): ?bool { return parent::delete(); }
+    /** @param string|null $connection */
+    public static function resolveConnection($connection = null): ConnectionInterface
+    {
+        return parent::resolveConnection($connection);
+    }
+}
+PHP;
+    $override = <<<'PHP'
+    public function getConnection(): ConnectionInterface
+    {
+        return parent::getConnection();
+    }
+PHP;
+    $alternative = str_replace(<<<'PHP'
+    /** @param string|null $connection */
+    public static function resolveConnection($connection = null): ConnectionInterface
+    {
+        return parent::resolveConnection($connection);
+    }
+PHP, $override, $model);
+    foreach ([$model, $alternative] as $source) {
+        duneFixture(duneApp([
+            'app/Features/Billing/Models/Invoice.php' => $source,
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+        ]), function (Project $project): void {
+            expect(new Architecture($project)->check())->toBe([]);
+            new Installer($project)->install();
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+            $process->run();
+            $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+            expect($process->isSuccessful())->toBeFalse()
+                ->and(array_column($messages, 'identifier'))->toContain('architecture.transactionOwner', 'architecture.writeOwner');
+        });
+    }
+});
+
+it('rejects native parent mutations and transactions injected by traits even when a model declares another valid lifecycle', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+final class Invoice extends Model
+{
+    use ImportedSave;
+    protected $table = 'invoices';
+    public function delete(): ?bool { return parent::delete(); }
+}
+PHP;
+    foreach (['return parent::save($options);', 'return $this->getConnection()->transaction(fn (): bool => parent::save($options));'] as $body) {
+        $trait = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; trait ImportedSave { /** @param array<string, mixed> $options */ public function save(array $options = []): bool { '.$body.' } }';
+        duneFixture(duneApp([
+            'app/Features/Billing/Models/Invoice.php' => $model,
+            'app/Features/Billing/Models/ImportedSave.php' => $trait,
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+        ]), function (Project $project) use ($body): void {
+            expect(new Architecture($project)->check())->toBe([]);
+            new Installer($project)->install();
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php', 'app/Features/Billing/Models/ImportedSave.php'], $project->root);
+            $process->run();
+            $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+            expect($process->isSuccessful())->toBeFalse()
+                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner');
+            if (str_contains($body, 'transaction')) {
+                expect(array_column($messages, 'identifier'))->toContain('architecture.transactionOwner');
+            }
+        });
+    }
+});
+
+it('keeps generated runtime catalog literal lifecycle table checks aligned with static declarations', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Model;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    public function delete(): ?bool { return parent::delete(); }
+}
+PHP;
+    $probe = <<<'PHP'
+require $argv[1];
+$root = $argv[2];
+spl_autoload_register(static function (string $class) use ($root): void {
+    if (str_starts_with($class, 'App\\')) {
+        $file = $root.'/app/'.str_replace('\\', '/', substr($class, 4)).'.php';
+        if (is_file($file)) {
+            require $file;
+        }
+    }
+});
+try {
+    $catalog = \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider');
+    echo json_encode($catalog['writes'], JSON_THROW_ON_ERROR);
+} catch (\RuntimeException $exception) {
+    fwrite(STDERR, $exception->getMessage());
+    exit(1);
+}
+PHP;
+    foreach ([
+        [$model, 'table:invoices', true, false],
+        [$model, 'table:foreign', false, false],
+        [$model, 'store:invoices', false, false],
+        [str_replace('public function delete()', 'public function setTable($table) { return $this; } public function delete()', $model), 'table:invoices', false, false],
+        [str_replace('public function delete()', 'public function getTable(): string { return "invoices"; } public function delete()', $model), 'table:invoices', false, false],
+        [str_replace('public function delete(): ?bool { return parent::delete(); }', 'use ImportedDelete;', $model), 'table:invoices', false, true],
+    ] as [$source, $resource, $valid, $trait]) {
+        $writer = 'App\Features\Billing\Models\Invoice';
+        $files = duneApp([
+            'app/Features/Billing/Models/Invoice.php' => $source,
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource => [$writer]]], JSON_THROW_ON_ERROR),
+        ]);
+        if ($trait) {
+            $files['app/Features/Billing/Models/ImportedDelete.php'] = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; trait ImportedDelete { public function delete(): ?bool { return parent::delete(); } }';
+        }
+        duneFixture($files, function (Project $project) use ($probe, $valid, $writer, $resource): void {
+            $scaffolder = new Scaffolder($project);
+            $scaffolder->plan($scaffolder->platform('app/', true), true);
+            $process = new Process([PHP_BINARY, '-r', $probe, dirname(__DIR__).'/vendor/autoload.php', $project->root], $project->root);
+            $process->run();
+            if ($valid) {
+                expect(new Architecture($project)->check())->toBe([])
+                    ->and($process->isSuccessful())->toBeTrue($process->getErrorOutput())
+                    ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => [$resource]]);
+            } else {
+                expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer')
+                    ->and($process->isSuccessful())->toBeFalse()
+                    ->and($process->getErrorOutput())->toContain('Invalid native model lifecycle');
+            }
+        });
+    }
+});
+
 it('rejects manual feature registration in application bootstrap and package providers', function (): void {
     duneFixture(duneApp([
         'bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\FeatureServiceProvider::class];',

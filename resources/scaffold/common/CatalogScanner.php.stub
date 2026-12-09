@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace __PACKAGE_NAMESPACE__\Platform;
 
+use Illuminate\Database\Eloquent\Model;
 use ReflectionClass;
+use ReflectionMethod;
 use RuntimeException;
 use stdClass;
 
@@ -66,10 +68,16 @@ final class CatalogScanner
                 $owners[$resource] = $name;
                 $seen = [];
                 foreach ($classes as $class) {
-                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
+                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence|Models)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
                         throw new RuntimeException('Invalid declared writer: '.$manifest);
                     }
                     $writer = self::localClass($folder, $prefix, $class);
+                    if (str_starts_with(substr($writer, strlen($prefix)), 'Models\\')) {
+                        $literal = self::nativeLifecycleTable($writer, $module === 'FeatureServiceProvider');
+                        if (! str_starts_with($resource, 'table:') || ($literal !== null && $resource !== $literal)) {
+                            throw new RuntimeException('Invalid native model lifecycle writer: '.$manifest);
+                        }
+                    }
                     $seen[$writer] = true;
                     $writes[$writer][] = $resource;
                 }
@@ -137,6 +145,56 @@ final class CatalogScanner
         }
 
         return $decoded;
+    }
+
+    /** @param class-string $writer */
+    private static function nativeLifecycleTable(string $writer, bool $application): ?string
+    {
+        $reflection = new ReflectionClass($writer);
+        $parent = $reflection->getParentClass();
+        if (! $reflection->isFinal() || $parent === false || $parent->getName() !== Model::class || $reflection->getMethod('setTable')->getDeclaringClass()->getName() !== Model::class || ! array_any(['save', 'delete', 'performDeleteOnModel'], static fn (string $method): bool => self::declaresMethod($reflection, $reflection->getMethod($method)))) {
+            throw new RuntimeException('Invalid native model lifecycle writer: '.$writer);
+        }
+        $getter = $reflection->getMethod('getTable');
+        if ($getter->getDeclaringClass()->getName() !== Model::class) {
+            if ($application || ! self::declaresMethod($reflection, $getter)) {
+                throw new RuntimeException('Invalid native model lifecycle table getter: '.$writer);
+            }
+
+            return null;
+        }
+        $property = $reflection->getProperty('table');
+        $table = $reflection->getDefaultProperties()['table'] ?? null;
+        if (! $property->isProtected() || $property->getDeclaringClass()->getName() !== $writer || ! is_string($table) || preg_match('/^[A-Za-z0-9_.:-]+$/D', $table) !== 1) {
+            throw new RuntimeException('Invalid native model lifecycle table: '.$writer);
+        }
+
+        return 'table:'.$table;
+    }
+
+    /** @param ReflectionClass<object> $class */
+    private static function declaresMethod(ReflectionClass $class, ReflectionMethod $method): bool
+    {
+        $file = $class->getFileName();
+        $methodFile = $method->getFileName();
+        $start = $method->getStartLine();
+        $end = $method->getEndLine();
+        $classStart = $class->getStartLine();
+        $classEnd = $class->getEndLine();
+
+        if ($method->isStatic() || $method->getDeclaringClass()->getName() !== $class->getName() || $file === false || $methodFile === false || realpath($file) !== realpath($methodFile) || $start === false || $end === false || $classStart === false || $classEnd === false || $start < $classStart || $end > $classEnd) {
+            return false;
+        }
+        foreach ($class->getTraits() as $trait) {
+            foreach ($trait->getMethods() as $imported) {
+                $importedFile = $imported->getFileName();
+                if ($importedFile !== false && realpath($importedFile) === realpath($methodFile) && $imported->getStartLine() === $start && $imported->getEndLine() === $end) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** @return class-string */

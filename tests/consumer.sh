@@ -176,18 +176,40 @@ cat > app/Features/Greeting/Models/GreetingReference.php <<'PHP'
 declare(strict_types=1);
 namespace App\Features\Greeting\Models;
 use Illuminate\Database\Eloquent\Model;
+use InvalidArgumentException;
+use LogicException;
 final class GreetingReference extends Model
 {
     protected $table = 'greeting_references';
     public $timestamps = false;
     protected $fillable = ['greeting_id', 'message'];
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        $id = $this->getAttribute('greeting_id');
+        if (! is_int($id) || $id < 1 || ($this->exists && $this->isDirty('greeting_id'))) {
+            throw new InvalidArgumentException('Reference identity is invalid or changed.');
+        }
+        if ($this->exists) {
+            return parent::save($options);
+        }
+
+        return $this->getConnection()->transaction(function () use ($id, $options): bool {
+            $name = $this->getConnection()->getName() ?? throw new LogicException('A named connection is required.');
+            $parent = Greeting::on($name)->whereKey($id)->sharedLock()->firstOrFail();
+            if ($parent->getConnection() !== $this->getConnection()) {
+                throw new LogicException('Reference writes require the same resolved connection.');
+            }
+
+            return parent::save($options);
+        });
+    }
 }
 PHP
 cat > app/Features/Greeting/Actions/AttachGreetingReference.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Greeting\Actions;
-use App\Features\Greeting\Models\Greeting;
 use App\Features\Greeting\Models\GreetingReference;
 use Illuminate\Database\Connection;
 use LogicException;
@@ -199,10 +221,9 @@ final readonly class AttachGreetingReference
     {
         $this->db->transaction(function () use ($id, $message, $quiet): void {
             $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
-            $parent = Greeting::on($name)->whereKey($id)->sharedLock()->firstOrFail();
             $reference = new GreetingReference(['greeting_id' => $id, 'message' => $message]);
             $reference->setConnection($name);
-            if ($parent->getConnection() !== $this->db || $reference->getConnection() !== $this->db) {
+            if ($reference->getConnection() !== $this->db) {
                 throw new LogicException('Reference writes require the same resolved connection.');
             }
             if (! ($quiet ? $reference->saveQuietly() : $reference->save())) {
@@ -362,6 +383,32 @@ it('preserves native event vetoes and quiet operations through declared owning a
         $db->table('greetings')->where('id', $id)->delete();
     }
 });
+it('guards ordinary and quiet native model saves without relying on events', function (): void {
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $db = DB::connection();
+    $message = 'native-model-'.bin2hex(random_bytes(8));
+    (new RecordGreeting($db))->handle($message);
+    $id = (int) $db->table('greetings')->where('message', $message)->value('id');
+
+    try {
+        GreetingReference::creating(static fn (): bool => false);
+        $reference = new GreetingReference(['greeting_id' => $id, 'message' => 'native']);
+        expect($reference->save())->toBeFalse()
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->exists())->toBeFalse()
+            ->and($reference->saveQuietly())->toBeTrue()
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->count())->toBe(1);
+        $reference->setAttribute('greeting_id', $id + 1);
+        expect(fn () => $reference->saveQuietly())->toThrow(InvalidArgumentException::class);
+        (new DeleteGreeting($db))->handle($id, true);
+        expect(fn () => (new GreetingReference(['greeting_id' => $id, 'message' => 'orphan']))->saveQuietly())
+            ->toThrow(ModelNotFoundException::class)
+            ->and($db->transactionLevel())->toBe(0);
+    } finally {
+        $db->table('greeting_references')->where('greeting_id', $id)->delete();
+        $db->table('greetings')->where('id', $id)->delete();
+    }
+});
 it('serializes native quiet reference insertion and deletion across two PostgreSQL connections', function (bool $commit): void {
     $this->artisan('migrate', ['--force' => true])->assertSuccessful();
     $first = DB::connection();
@@ -372,7 +419,6 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     $message = 'locking-'.bin2hex(random_bytes(8));
     (new RecordGreeting($first))->handle($message);
     $id = (int) $first->table('greetings')->where('message', $message)->value('id');
-    $attachFirst = new AttachGreetingReference($first);
     $attachSecond = new AttachGreetingReference($second);
     $deleteFirst = new DeleteGreeting($first);
     $deleteSecond = new DeleteGreeting($second);
@@ -382,7 +428,9 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     });
     try {
         $first->beginTransaction();
-        $attachFirst->handle($id, 'initial', true);
+        $native = new GreetingReference(['greeting_id' => $id, 'message' => 'initial']);
+        $native->setConnection($first->getName());
+        expect($native->saveQuietly())->toBeTrue();
         expect(fn () => $deleteSecond->handle($id, true))->toThrow(QueryException::class, '55P03')
             ->and($second->transactionLevel())->toBe(0)
             ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
@@ -466,7 +514,7 @@ vendor/bin/dune scaffold:app
 test ! -f app/Platform/FeatureCatalog.php
 vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting"]}}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting","App\\Features\\Greeting\\Models\\GreetingReference"]}}' > app/Features/Greeting/feature.json
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
 mkdir -p app/Features/Greeting/Extensions
 cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'

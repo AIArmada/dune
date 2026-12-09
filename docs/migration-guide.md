@@ -29,13 +29,13 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 3. **Scaffold `Platform/` and create feature manifests first.**
    Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
    - Fix any duplicate `table:*` or `store:*` ownership claims across features/packages.
-   - Ensure every listed writer is a concrete class in `Actions/` or `Persistence/`.
+   - Ensure every listed writer is a concrete class in `Actions/` or `Persistence/`, or an explicitly declared final model satisfying the [native lifecycle proof](resource-ownership.md#native-lifecycle) for its own tables.
    - Register only `App\Platform\PlatformServiceProvider` in `bootstrap/providers.php` (apps) or wire `FeatureCatalog::load()` cleanly (modular packages).
 
 4. **Resolve static diagnostics by root cause, one capability at a time.**
    - Introduce immutable `Api/` DTOs, enums, and interfaces for cross-feature callers.
    - Extract external SDKs, HTTP clients, `Filesystem`, and `Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts in `Shared/Contracts/` or `Contracts/`.
-   - Move database transactions and durable mutations into `Actions/` and `Persistence/`, eliminate model `$touches` and table overrides, and replace narrative comments with clean types and tests.
+   - Move domain transactions and general durable mutations into `Actions/` and `Persistence/`; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides, and replace narrative comments with clean types and tests.
    - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
 
 5. **Synchronize agent context atomically.**
