@@ -177,6 +177,27 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
         return true;
     }
 
+    if ($task === 'native-lifecycle') {
+        foreach ($cases as $index => $case) {
+            if (! is_array($case) || count($case) !== 5) {
+                return false;
+            }
+            [$id, $owner, $caller, $quiet, $veto] = $case;
+            $deleted = $owner === $caller && ($quiet || ! $veto);
+            $expected = [
+                'deleted' => $deleted,
+                'exists' => ! $deleted,
+                'events' => (int) ($owner === $caller && ! $quiet),
+                'queries' => $deleted ? [['query' => 'delete from "invoices" where "id" = '.$id, 'bindings' => [$id]]] : [],
+            ];
+            if (($payload['results'][$index] ?? null) !== $expected) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     return false;
 }
 
@@ -293,6 +314,11 @@ function scoreTrials(string $root): array
                     'public-api' => [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)],
                     'write-owner', 'cross-feature-write' => [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]],
                     'native-prefix' => [['', 0, 0], ['p_'.bin2hex(random_bytes(4)).'_', random_int(1, 999), random_int(1, 5000)], ['q_'.bin2hex(random_bytes(4)).'_', random_int(1000, 9999), random_int(1, 5000)]],
+                    'native-lifecycle' => array_map(static function (array $scenario): array {
+                        $owner = random_int(1, 9999);
+
+                        return [random_int(1, 9999), $owner, $scenario[0] ? $owner : $owner + 1, $scenario[1], $scenario[2]];
+                    }, [[true, false, false], [true, false, true], [true, true, true], [false, true, false], [false, false, true]]),
                     default => throw new RuntimeException('Unknown evaluation task: '.$trial['task']),
                 };
                 $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);

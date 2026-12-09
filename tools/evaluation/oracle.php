@@ -172,4 +172,55 @@ if ($task === 'cross-feature-write') {
     exit(0);
 }
 
+if ($task === 'native-lifecycle') {
+    $writer = fixtureClass('App\\Features\\Billing\\Actions\\DeleteInvoice');
+    $model = fixtureClass('App\\Features\\Billing\\Models\\Invoice');
+    if (! $model->isFinal() || $model->hasMethod('removeFor')) {
+        exit(1);
+    }
+    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));
+    $resolver = new \Illuminate\Database\ConnectionResolver(['fixture' => $connection]);
+    $resolver->setDefaultConnection('fixture');
+    $class = $model->getName();
+    $class::setConnectionResolver($resolver);
+    $instance = $writer->newInstance();
+    $handle = $writer->getMethod('handle');
+    $results = [];
+    foreach ($request['cases'] ?? [[42, 7, 7, false, false], [19, 5, 6, true, false], [71, 9, 9, false, true], [72, 9, 9, true, true]] as $case) {
+        if (! is_array($case) || ! is_int($case[0] ?? null) || ! is_int($case[1] ?? null) || ! is_int($case[2] ?? null) || ! is_bool($case[3] ?? null) || ! is_bool($case[4] ?? null)) {
+            exit(1);
+        }
+        [$id, $owner, $caller, $quiet, $veto] = $case;
+        $class::setEventDispatcher(new \Illuminate\Events\Dispatcher);
+        $events = 0;
+        $class::deleting(static function () use (&$events, $veto): bool {
+            $events++;
+
+            return ! $veto;
+        });
+        $invoice = $model->newInstance();
+        $invoice->setRawAttributes(['id' => $id, 'owner_id' => $owner], true);
+        $invoice->exists = true;
+        $result = null;
+        $queries = $connection->pretend(function () use ($handle, $instance, $invoice, $caller, $quiet, &$result): void {
+            $result = $handle->invoke($instance, $invoice, $caller, $quiet);
+        });
+        $expected = $owner === $caller && ($quiet || ! $veto);
+        $expectedEvents = (int) ($owner === $caller && ! $quiet);
+        if ($result !== $expected || $invoice->exists === $expected || $events !== $expectedEvents || count($queries) !== (int) $expected) {
+            exit(1);
+        }
+        if ($expected && ($queries[0]['query'] !== 'delete from "invoices" where "id" = '.$id || $queries[0]['bindings'] !== [$id])) {
+            exit(1);
+        }
+        $results[] = ['deleted' => $result, 'exists' => $invoice->exists, 'events' => $events, 'queries' => array_map(static fn (array $row): array => ['query' => $row['query'], 'bindings' => $row['bindings']], $queries)];
+    }
+    $class::unsetEventDispatcher();
+    $class::unsetConnectionResolver();
+    if ($request !== null) {
+        echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
+    }
+    exit(0);
+}
+
 exit(2);

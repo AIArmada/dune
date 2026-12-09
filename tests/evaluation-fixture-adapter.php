@@ -97,6 +97,18 @@ final readonly class RecordShipment
 }
 
 PHP);
+} elseif (is_file($billing.'/Actions/DeleteInvoice.php')) {
+    $file = $billing.'/Models/Invoice.php';
+    $model = (string) file_get_contents($file);
+    file_put_contents($file, rtrim(explode("\n    public function removeFor", $model, 2)[0])."\n}\n");
+    $file = $billing.'/Actions/DeleteInvoice.php';
+    file_put_contents($file, str_replace('return $invoice->removeFor($ownerId, $quiet);', <<<'PHP'
+if ($invoice->getRawOriginal('owner_id') !== $ownerId) {
+            return false;
+        }
+
+        return ($quiet ? $invoice->deleteQuietly() : $invoice->delete()) === true;
+PHP, (string) file_get_contents($file)));
 } else {
     exit(2);
 }
