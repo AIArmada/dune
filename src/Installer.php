@@ -86,7 +86,8 @@ final readonly class Installer
         }
 
         $binary = $this->binary();
-        $workflow = "name: Dune\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2\n        with:\n          php-version: '8.6'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
+        $events = $binary === 'bin/dune' ? "on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:" : 'on: [push, pull_request]';
+        $workflow = "name: Dune\n".$events."\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2\n        with:\n          php-version: '8.6'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
 
         if ($laravel) {
             $service = <<<'YAML'

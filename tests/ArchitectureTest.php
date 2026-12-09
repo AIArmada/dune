@@ -1668,6 +1668,39 @@ it('accepts contract annotations and manifest-backed feature configuration witho
     });
 });
 
+it('deduplicates repository CI triggers without changing consumer branch coverage', function (): void {
+    $events = <<<'YAML'
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+YAML;
+    duneFixture(duneApp(), function (Project $project) use ($events): void {
+        $installer = new Installer($project);
+        $consumer = $installer->managedFiles()['.github/workflows/dune.yml'];
+        expect($consumer)->toStartWith("name: Dune\non: [push, pull_request]\npermissions:\n")
+            ->not->toContain('workflow_dispatch:', 'macos:', 'cancel-in-progress:');
+
+        $manifest = $project->manifest();
+        $manifest['name'] = 'aiarmada/dune';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        $repository = $installer->managedFiles()['.github/workflows/dune.yml'];
+        expect($repository)->toStartWith("name: Dune\n".$events."\npermissions:\n")
+            ->toContain("  macos:\n    runs-on: macos-latest", 'tests/PlatformPathSafetyTest.php', 'run: composer ci')
+            ->not->toContain('cancel-in-progress:', 'max-parallel:');
+    });
+
+    $root = dirname(__DIR__);
+    $generated = new Installer(new Project($root))->managedFiles()['.github/workflows/dune.yml'];
+    expect(file_get_contents($root.'/.github/workflows/dune.yml'))->toBe($generated);
+    foreach (['dune.yml', 'consumer.yml', 'evaluation-smoke.yml'] as $workflow) {
+        $contents = (string) file_get_contents($root.'/.github/workflows/'.$workflow);
+        expect($contents)->toContain("\n".$events."\npermissions:\n")
+            ->not->toContain('cancel-in-progress:', 'max-parallel:');
+    }
+});
+
 it('generates shallow event checkout with credentials disabled', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $workflow = new Installer($project)->managedFiles()['.github/workflows/dune.yml'];
