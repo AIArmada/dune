@@ -154,7 +154,9 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
         }
     }
     shuffle($assignments);
+    jsonWrite($root.'/assignments.json', $assignments);
     jsonWrite($root.'/protocol.json', [
+        'assignmentHash' => hash_file('sha256', $root.'/assignments.json'),
         'policyHashes' => $policyHashes,
         'toolingHash' => hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR)),
         'harnessHashes' => [
@@ -171,7 +173,6 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
         'arms' => array_keys($arms),
         'timeoutSeconds' => 900,
     ]);
-    jsonWrite($root.'/assignments.json', $assignments);
     echo count($assignments)." blind workspaces prepared; no agents have run.\n";
 }
 
@@ -273,6 +274,47 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
     return false;
 }
 
+/** @return list<array<string, mixed>> */
+function frozenAssignments(string $root): array
+{
+    $protocol = jsonRead($root.'/protocol.json');
+    $file = $root.'/assignments.json';
+    if (! is_file($file) || is_link($file) || ($protocol['assignmentHash'] ?? null) !== hash_file('sha256', $file)) {
+        throw new RuntimeException('Frozen trial assignments changed.');
+    }
+    $rows = jsonRows($file);
+    $seen = [];
+    foreach ($rows as $row) {
+        $id = $row['id'] ?? null;
+        if (! is_string($id) || ! preg_match('/^[a-f0-9]{24}$/D', $id) || isset($seen[$id])) {
+            throw new RuntimeException('Invalid or duplicate trial identity.');
+        }
+        $seen[$id] = true;
+    }
+
+    return $rows;
+}
+
+function freezeAdapter(string $root, string $adapter): void
+{
+    $hash = hash_file('sha256', $adapter);
+    if ($hash === false) {
+        throw new RuntimeException('Cannot fingerprint adapter.');
+    }
+    $file = $root.'/adapter.json';
+    if (is_file($file)) {
+        if (is_link($file) || (jsonRead($file)['sha256'] ?? null) !== $hash) {
+            throw new RuntimeException('Frozen adapter changed.');
+        }
+
+        return;
+    }
+    if (is_link($file) || is_dir($file)) {
+        throw new RuntimeException('Invalid adapter record.');
+    }
+    jsonWrite($file, ['sha256' => $hash]);
+}
+
 function runTrials(string $root, string $adapter, ?string $onlyTrial = null): void
 {
     if (! is_file($adapter) || ! is_executable($adapter)) {
@@ -282,7 +324,9 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
     if (($protocol['toolingHash'] ?? null) !== hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR))) {
         throw new RuntimeException('Prepared policy tooling changed before execution.');
     }
-    foreach (jsonRead($root.'/assignments.json') as $trial) {
+    $assignments = frozenAssignments($root);
+    freezeAdapter($root, $adapter);
+    foreach ($assignments as $trial) {
         $id = $trial['id'];
         if ($onlyTrial !== null && $id !== $onlyTrial) {
             continue;
@@ -372,12 +416,14 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
 function runPairedTrials(string $baseline, string $revised, string $adapter): void
 {
     $validated = validateComparison($baseline, $revised);
-    $expected = pairedTrialSchedule($validated['baseline'], jsonRows($baseline.'/assignments.json'), jsonRows($revised.'/assignments.json'));
+    $expected = pairedTrialSchedule($validated['baseline'], frozenAssignments($baseline), frozenAssignments($revised));
     $file = $revised.'/pair-schedule.json';
     if (! is_file($file)) {
         jsonWrite($file, $expected);
     }
     $schedule = jsonRows($file);
+    freezeAdapter($baseline, $adapter);
+    freezeAdapter($revised, $adapter);
     validatePairSchedule($expected, $schedule);
     $roots = ['baseline' => $baseline, 'revised' => $revised];
     foreach ($schedule as $pair) {
@@ -456,7 +502,7 @@ function scoreTrials(string $root): array
 {
     $results = [];
     $groups = [];
-    foreach (jsonRead($root.'/assignments.json') as $trial) {
+    foreach (frozenAssignments($root) as $trial) {
         $id = $trial['id'];
         $receiptFile = $root.'/receipts/'.$id.'.json';
         if (! is_file($receiptFile)) {

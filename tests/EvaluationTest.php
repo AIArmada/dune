@@ -41,6 +41,12 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         expect($report['planned'])->toBe(28)
             ->and($report['executed'])->toBe(0)
             ->and($report['groups'])->toBe([]);
+        $assignments[0]['prompt'] .= ' Unauthorized prompt alteration.';
+        file_put_contents($root.'/assignments.json', json_encode($assignments, JSON_THROW_ON_ERROR));
+        $tampered = new Process([PHP_BINARY, $script, 'score', $root]);
+        $tampered->run();
+        expect($tampered->isSuccessful())->toBeFalse()
+            ->and($tampered->getErrorOutput())->toContain('Frozen trial assignments changed.');
     });
 });
 
@@ -162,6 +168,10 @@ PHP);
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
         $trial = array_first(array_filter($assignments, static fn (array $row): bool => $row['task'] === $task['id'] && $row['arm'] === 'none'));
         file_put_contents($root.'/assignments.json', json_encode([$trial], JSON_THROW_ON_ERROR));
+        $protocolFile = $root.'/protocol.json';
+        $protocol = json_decode((string) file_get_contents($protocolFile), true, 512, JSON_THROW_ON_ERROR);
+        $protocol['assignmentHash'] = hash_file('sha256', $root.'/assignments.json');
+        file_put_contents($protocolFile, json_encode($protocol, JSON_THROW_ON_ERROR));
         $trialDir = $root.'/workspaces/'.$trial['id'];
         mkdir($trialDir.'/vendor/bin', 0775, true);
         file_put_contents($trialDir.'/vendor/autoload.php', "<?php\nrequire ".var_export(dirname(__DIR__).'/vendor/autoload.php', true).";\n");

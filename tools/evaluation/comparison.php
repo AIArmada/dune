@@ -183,7 +183,7 @@ function validateComparison(string $baseline, string $revised): array
         if (($protocol['toolingHash'] ?? null) !== hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR))) {
             throw new RuntimeException('Prepared policy tooling changed.');
         }
-        foreach (jsonRead($root.'/assignments.json') as $trial) {
+        foreach (frozenAssignments($root) as $trial) {
             $receipt = $root.'/receipts/'.$trial['id'].'.json';
             if (is_file($receipt) && (! is_file($root.'/workspaces/'.$trial['id'].'/composer.lock') || hash_file('sha256', $root.'/workspaces/'.$trial['id'].'/composer.lock') !== $lock)) {
                 throw new RuntimeException('Trial dependency lock differs from the frozen cohort lock: '.$trial['id']);
@@ -203,10 +203,20 @@ function validateComparison(string $baseline, string $revised): array
 function compareExperiments(string $baseline, string $revised): array
 {
     $validated = validateComparison($baseline, $revised);
+    $adapterHashes = [];
+    foreach ([$baseline, $revised] as $root) {
+        $file = $root.'/adapter.json';
+        if (is_file($file) && ! is_link($file)) {
+            $adapterHashes[] = jsonRead($file)['sha256'] ?? null;
+        }
+    }
+    if ($adapterHashes !== [] && (count($adapterHashes) !== 2 || $adapterHashes[0] !== $adapterHashes[1] || ! is_string($adapterHashes[0]) || ! preg_match('/^[a-f0-9]{64}$/D', $adapterHashes[0]))) {
+        throw new RuntimeException('Comparative trials require the same frozen adapter.');
+    }
     $before = scoreTrials($baseline);
     $after = scoreTrials($revised);
 
-    return ['baselinePolicyHashes' => $validated['baseline']['policyHashes'], 'revisedPolicyHashes' => $validated['revised']['policyHashes'], 'dependencyLockHash' => $validated['lock'], ...compareTrialOutcomes($validated['baseline'], $before['trials'], $after['trials'])];
+    return ['baselinePolicyHashes' => $validated['baseline']['policyHashes'], 'revisedPolicyHashes' => $validated['revised']['policyHashes'], 'dependencyLockHash' => $validated['lock'], 'adapterHash' => $adapterHashes[0] ?? null, ...compareTrialOutcomes($validated['baseline'], $before['trials'], $after['trials'])];
 }
 
 /**

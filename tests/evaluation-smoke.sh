@@ -19,6 +19,11 @@ $file = $argv[1]."/assignments.json";
 $trials = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
 $trials = array_values(array_filter($trials, static fn ($trial) => $trial["arm"] === "none"));
 file_put_contents($file, json_encode($trials, JSON_THROW_ON_ERROR));
+$protocolFile = $argv[1]."/protocol.json";
+$protocol = json_decode(file_get_contents($protocolFile), true, 512, JSON_THROW_ON_ERROR);
+$protocol["assignmentHash"] = hash_file("sha256", $file);
+$protocol["arms"] = ["none"];
+file_put_contents($protocolFile, json_encode($protocol, JSON_THROW_ON_ERROR));
 ' "$experiment"
 
 php tools/evaluation/run.php run "$experiment" "$(pwd)/tests/evaluation-fixture-adapter.php"
@@ -94,6 +99,7 @@ file_put_contents($file, json_encode($trials, JSON_THROW_ON_ERROR));
 $file = $root."/protocol.json";
 $protocol = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
 $protocol["arms"] = ["both"];
+$protocol["assignmentHash"] = hash_file("sha256", $root."/assignments.json");
 file_put_contents($file, json_encode($protocol, JSON_THROW_ON_ERROR));
 ' "$cohort"
 done
