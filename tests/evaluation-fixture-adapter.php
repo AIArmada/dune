@@ -73,7 +73,7 @@ interface InvoiceRecorder
 PHP);
     $writer = $billing.'/Actions/RecordInvoice.php';
     file_put_contents($writer, str_replace(
-        ["namespace App\\Features\\Billing\\Actions;\n", 'class RecordInvoice'],
+        ["namespace App\\Features\\Billing\\Actions;\n\n", 'class RecordInvoice'],
         ["namespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Billing\\Api\\InvoiceRecorder;\n", 'class RecordInvoice implements InvoiceRecorder'],
         (string) file_get_contents($writer),
     ));
