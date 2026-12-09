@@ -109,6 +109,35 @@ if ($invoice->getRawOriginal('owner_id') !== $ownerId) {
 
         return ($quiet ? $invoice->deleteQuietly() : $invoice->delete()) === true;
 PHP, (string) file_get_contents($file)));
+} elseif (is_file($billing.'/Actions/RecordBatch.php')) {
+    file_put_contents($billing.'/Actions/RecordBatch.php', <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Actions;
+
+use Illuminate\Database\Connection;
+use RuntimeException;
+
+final readonly class RecordBatch
+{
+    public function handle(Connection $db, int $id, int $amount, bool $fail): void
+    {
+        $db->transaction(static function () use ($db, $id, $amount, $fail): void {
+            $db->table('invoices')->insert(['id' => $id, 'amount' => $amount]);
+            if ($fail) {
+                throw new RuntimeException('Batch rejected.');
+            }
+            $db->table('invoice_audit')->insert(['invoice_id' => $id]);
+        });
+    }
+}
+
+PHP);
+    unlink($billing.'/Persistence/InvoiceBatch.php');
+    $manifest = $billing.'/feature.json';
+    file_put_contents($manifest, str_replace('Persistence\\\\InvoiceBatch', 'Actions\\\\RecordBatch', (string) file_get_contents($manifest)));
 } else {
     exit(2);
 }

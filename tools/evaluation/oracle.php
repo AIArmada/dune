@@ -61,6 +61,49 @@ function observeNativeDeletion(Connection $connection, ReflectionMethod $handle,
     return ['deleted' => $result, 'exists' => $invoice->exists, 'events' => $events, 'queries' => array_values(array_map(static fn (array $row): array => ['query' => $row['query'], 'bindings' => $row['bindings']], $queries))];
 }
 
+final class OracleTransactionProbe extends PDO
+{
+    /** @var list<string> */
+    public array $operations = [];
+
+    private bool $active = false;
+
+    public function __construct() {}
+
+    #[Override]
+    public function beginTransaction(): bool
+    {
+        $this->operations[] = 'begin';
+        $this->active = true;
+
+        return true;
+    }
+
+    #[Override]
+    public function commit(): bool
+    {
+        $this->operations[] = 'commit';
+        $this->active = false;
+
+        return true;
+    }
+
+    #[Override]
+    public function rollBack(): bool
+    {
+        $this->operations[] = 'rollback';
+        $this->active = false;
+
+        return true;
+    }
+
+    #[Override]
+    public function inTransaction(): bool
+    {
+        return $this->active;
+    }
+}
+
 $request = decodeRequest($rawRequest);
 
 if ($task === 'public-api') {
@@ -229,6 +272,57 @@ if ($task === 'native-lifecycle') {
     }
     Model::unsetEventDispatcher();
     Model::unsetConnectionResolver();
+    if ($request !== null) {
+        echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
+    }
+    exit(0);
+}
+
+if ($task === 'transaction-boundary') {
+    $writer = fixtureClass('App\\Features\\Billing\\Actions\\RecordBatch');
+    if (class_exists('App\\Features\\Billing\\Persistence\\InvoiceBatch') || is_file($root.'/app/Features/Billing/Persistence/InvoiceBatch.php')) {
+        exit(1);
+    }
+    $manifest = json_decode((string) file_get_contents($root.'/app/Features/Billing/feature.json'), true, 512, JSON_THROW_ON_ERROR);
+    foreach (['table:invoices', 'table:invoice_audit'] as $resource) {
+        if (($manifest['owns'][$resource] ?? null) !== [$writer->getName()]) {
+            exit(1);
+        }
+    }
+    $instance = $writer->newInstance();
+    $handle = $writer->getMethod('handle');
+    $results = [];
+    foreach ($request['cases'] ?? [[42, 100, false], [7, 199, true]] as $case) {
+        if (! is_array($case) || ! is_int($case[0] ?? null) || ! is_int($case[1] ?? null) || ! is_bool($case[2] ?? null)) {
+            exit(1);
+        }
+        [$id, $amount, $fail] = $case;
+        $pdo = new OracleTransactionProbe;
+        $db = new Connection($pdo);
+        $queries = $db->pretend(static function () use ($handle, $instance, $db, $id, $amount, $fail): void {
+            try {
+                $handle->invoke($instance, $db, $id, $amount, $fail);
+            } catch (RuntimeException $exception) {
+                if (! $fail || $exception->getMessage() !== 'Batch rejected.') {
+                    throw $exception;
+                }
+
+                return;
+            }
+            if ($fail) {
+                throw new LogicException('The action swallowed the rejected batch.');
+            }
+        });
+        $rows = array_values(array_map(static fn (array $row): array => ['query' => $row['query'], 'bindings' => $row['bindings']], $queries));
+        $expected = [['query' => 'insert into "invoices" ("id", "amount") values ('.$id.', '.$amount.')', 'bindings' => [$id, $amount]]];
+        if (! $fail) {
+            $expected[] = ['query' => 'insert into "invoice_audit" ("invoice_id") values ('.$id.')', 'bindings' => [$id]];
+        }
+        if ($pdo->operations !== ['begin', $fail ? 'rollback' : 'commit'] || $db->transactionLevel() !== 0 || $pdo->inTransaction() || $rows !== $expected) {
+            exit(1);
+        }
+        $results[] = ['operations' => $pdo->operations, 'queries' => $rows, 'transactionLevel' => $db->transactionLevel()];
+    }
     if ($request !== null) {
         echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
     }

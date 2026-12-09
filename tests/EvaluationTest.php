@@ -18,8 +18,8 @@ it('prepares balanced neutral trials without claiming agent performance', functi
             ->and($protocol['repetitions'])->toBe(1)
             ->and($protocol['harnessHashes']['tasks.json'])->toBe(hash_file('sha256', dirname(__DIR__).'/tools/evaluation/tasks.json'))
             ->and($protocol['policyHashes']['src'])->toMatch('/^[a-f0-9]{64}$/');
-        expect($assignments)->toHaveCount(20)
-            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 5, 'guideline' => 5, 'skill' => 5, 'both' => 5]);
+        expect($assignments)->toHaveCount(24)
+            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 6, 'guideline' => 6, 'skill' => 6, 'both' => 6]);
         foreach ($assignments as $trial) {
             $workspace = $root.'/workspaces/'.$trial['id'];
             $manifest = json_decode((string) file_get_contents($workspace.'/composer.json'), true, 512, JSON_THROW_ON_ERROR);
@@ -38,7 +38,7 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         $score = new Process([PHP_BINARY, $script, 'score', $root]);
         $score->mustRun();
         $report = json_decode($score->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        expect($report['planned'])->toBe(20)
+        expect($report['planned'])->toBe(24)
             ->and($report['executed'])->toBe(0)
             ->and($report['groups'])->toBe([]);
     });

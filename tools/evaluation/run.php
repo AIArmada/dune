@@ -227,6 +227,24 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
         return true;
     }
 
+    if ($task === 'transaction-boundary') {
+        foreach ($cases as $index => $case) {
+            if (! is_array($case) || count($case) !== 3) {
+                return false;
+            }
+            [$id, $amount, $fail] = $case;
+            $queries = [['query' => 'insert into "invoices" ("id", "amount") values ('.$id.', '.$amount.')', 'bindings' => [$id, $amount]]];
+            if (! $fail) {
+                $queries[] = ['query' => 'insert into "invoice_audit" ("invoice_id") values ('.$id.')', 'bindings' => [$id]];
+            }
+            if (($payload['results'][$index] ?? null) !== ['operations' => ['begin', $fail ? 'rollback' : 'commit'], 'queries' => $queries, 'transactionLevel' => 0]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     return false;
 }
 
@@ -352,6 +370,7 @@ function scoreTrials(string $root): array
 
                         return [random_int(1, 9999), $owner, $scenario[0] ? $owner : $owner + 1, $scenario[1], $scenario[2]];
                     }, [[true, false, false], [true, false, true], [true, true, true], [false, true, false], [false, false, true]]),
+                    'transaction-boundary' => [[random_int(1, 999), random_int(1, 5000), false], [random_int(1000, 9999), random_int(1, 5000), true], [0, 0, false]],
                     default => throw new RuntimeException('Unknown evaluation task: '.$trial['task']),
                 };
                 $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);
