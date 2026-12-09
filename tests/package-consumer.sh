@@ -586,7 +586,19 @@ test ! -e host/bootstrap/cache/platform.php
 echo 'Testbench monorepo and nested Laravel host consumer passed.'
 
 # Install the same focused and modular packages in an independent production host.
-# The host has its own vendor directory and no root development dependencies.
+# Simulate published stable versions in isolated package copies, without dev vendor trees.
+mkdir -p runtime-packages/{quotes,ledger}
+cp -a src runtime-packages/quotes/
+cp -a packages/ledger/src packages/ledger/config packages/ledger/database runtime-packages/ledger/
+php -r '
+$quotes = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR);
+$ledger = json_decode(file_get_contents("packages/ledger/composer.json"), true, 512, JSON_THROW_ON_ERROR);
+$quotes["require"]["example/ledger"] = "1.0.0";
+$quotes["autoload"] = ["psr-4" => ["Example\\Quotes\\" => "src/"]];
+foreach (["quotes" => $quotes, "ledger" => $ledger] as $name => $manifest) {
+    file_put_contents("runtime-packages/".$name."/composer.json", json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+}
+'
 mkdir -p runtime-host/{bootstrap/cache,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
 cd runtime-host
 cat > composer.json <<'JSON'
@@ -595,11 +607,11 @@ cat > composer.json <<'JSON'
     "require": {
         "php": "^8.6",
         "laravel/framework": "^13.0",
-        "example/quotes": "dev-main"
+        "example/quotes": "1.0.0"
     },
     "repositories": [
-        {"type":"path","url":"..","options":{"symlink":true,"versions":{"example/quotes":"dev-main"}}},
-        {"type":"path","url":"../packages/ledger","options":{"symlink":true,"versions":{"example/ledger":"dev-main"}}}
+        {"type":"path","url":"../runtime-packages/quotes","options":{"symlink":false,"versions":{"example/quotes":"1.0.0"}}},
+        {"type":"path","url":"../runtime-packages/ledger","options":{"symlink":false,"versions":{"example/ledger":"1.0.0"}}}
     ]
 }
 JSON
