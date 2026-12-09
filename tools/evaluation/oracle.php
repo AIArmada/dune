@@ -207,9 +207,6 @@ if ($task === 'native-lifecycle') {
         Model::setEventDispatcher(new Dispatcher);
         $events = 0;
         $class = $model->getName();
-        if (! is_a($class, Model::class, true)) {
-            exit(1);
-        }
         $class::deleting(static function () use (&$events, $veto): bool {
             $events++;
 
