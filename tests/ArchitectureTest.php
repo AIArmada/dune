@@ -557,7 +557,7 @@ it('requires every finite configured table to declare its native model lifecycle
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries' => [$writer], 'table:custom_entries' => [$writer]]], JSON_THROW_ON_ERROR),
-        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule { public function register(\Illuminate\Contracts\Foundation\Application $app): void {} public function boot(\Illuminate\Contracts\Foundation\Application $app): void {} }',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } /** @param array<string, mixed> $options */ public function save(array $options = []): bool { return $this->getConnection()->transaction(fn (): bool => parent::save($options)); } public function delete(): ?bool { return parent::delete(); } }',
     ], function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
@@ -565,11 +565,34 @@ it('requires every finite configured table to declare its native model lifecycle
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Models/Entry.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput());
+        $scaffolder = new Scaffolder($project);
+        $scaffolder->plan($scaffolder->platform('src/', false), true);
+        $probe = <<<'PHP'
+require $argv[1];
+$root = $argv[2];
+spl_autoload_register(static function (string $class) use ($root): void {
+    $prefix = 'Example\\Library\\';
+    if (str_starts_with($class, $prefix)) {
+        $file = $root.'/src/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
+        if (is_file($file)) {
+            require $file;
+        }
+    }
+});
+$catalog = \Example\Library\Platform\CatalogScanner::scan($root.'/src', 'Example\\Library', 'FeatureModule');
+echo json_encode($catalog['writes'], JSON_THROW_ON_ERROR);
+PHP;
+        $runtime = new Process([PHP_BINARY, '-r', $probe, dirname(__DIR__).'/vendor/autoload.php', $project->root], $project->root);
+        $runtime->mustRun();
+        $writer = 'Example\Library\Features\Ledger\Models\Entry';
+        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries', 'table:custom_entries']]);
         $path = 'src/Features/Ledger/feature.json';
         $manifest = $project->manifest($path);
         unset($manifest['owns']['table:custom_entries']);
         file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'must declare all possible model tables');
+        $runtime->mustRun();
+        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries']]);
     });
 });
 
@@ -605,6 +628,35 @@ PHP;
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
             ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner', 'architecture.transactionOwner']);
+    });
+});
+
+it('denies unsupported low-level model persistence methods in lifecycle writers', function (): void {
+    $model = <<<'PHP'
+<?php declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+final class Invoice extends Model
+{
+    protected $table = 'invoices';
+    public function delete(): ?bool { return parent::delete(); }
+    protected function performInsert(Builder $query): bool { return parent::performInsert($query); }
+    protected function performUpdate(Builder $query): bool { return parent::performUpdate($query); }
+}
+PHP;
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => $model,
+        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_values(array_filter(array_column($messages, 'identifier'), static fn (string $id): bool => $id === 'architecture.writeOwner')))->toBe(['architecture.writeOwner', 'architecture.writeOwner']);
     });
 });
 

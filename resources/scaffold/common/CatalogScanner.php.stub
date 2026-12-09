@@ -182,10 +182,19 @@ final class CatalogScanner
         $classStart = $class->getStartLine();
         $classEnd = $class->getEndLine();
 
-        return ! $method->isStatic() && $method->getDeclaringClass()->getName() === $class->getName()
-            && $file !== false && $methodFile !== false && realpath($file) === realpath($methodFile)
-            && $start !== false && $end !== false && $classStart !== false && $classEnd !== false
-            && $start >= $classStart && $end <= $classEnd;
+        if ($method->isStatic() || $method->getDeclaringClass()->getName() !== $class->getName() || $file === false || $methodFile === false || realpath($file) !== realpath($methodFile) || $start === false || $end === false || $classStart === false || $classEnd === false || $start < $classStart || $end > $classEnd) {
+            return false;
+        }
+        foreach ($class->getTraits() as $trait) {
+            foreach ($trait->getMethods() as $imported) {
+                $importedFile = $imported->getFileName();
+                if ($importedFile !== false && realpath($importedFile) === realpath($methodFile) && $imported->getStartLine() === $start && $imported->getEndLine() === $end) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** @return class-string */
