@@ -128,3 +128,54 @@ foreach ($report["groups"] as $group) {
 }
 echo "Exact baseline and revised policies passed all seven paired fixture repairs, with independent first-attempt failure scoring; no real agent evidence.\n";
 ' "$root/paired-report.json"
+
+# A separate scratch copy isolates the one deliberate change in executable enforcement.
+for cohort in baseline revised; do
+    case "$cohort" in
+        baseline) source="$baseline" ;;
+        revised) source="$revised" ;;
+    esac
+    workspace="$(php -r '
+$root = $argv[1];
+$trials = json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR);
+foreach ($trials as $trial) {
+    if ($trial["task"] === "public-api") {
+        echo $root."/workspaces/".$trial["id"];
+        exit(0);
+    }
+}
+exit(1);
+' "$source")"
+    probe="$source/probe"
+    cp -a "$workspace" "$probe"
+    cat > "$probe/app/Features/Billing/Actions/RetargetConnection.php" <<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Actions;
+
+use Illuminate\Database\Connection;
+
+final readonly class RetargetConnection
+{
+    public function handle(Connection $connection): void
+    {
+        $connection->setTablePrefix('other_');
+    }
+}
+PHP
+    status=0
+    (cd "$probe" && php vendor/bin/phpstan analyse --configuration=.dune/phpstan.neon --error-format=json --no-progress app/Features/Billing/Actions/RetargetConnection.php) > "$root/$cohort-prefix.json" || status=$?
+    php -r '
+$report = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+$messages = array_merge(...array_column(array_values($report["files"] ?: []), "messages"));
+if ($report["errors"] !== []) { exit(1); }
+if ($argv[2] === "baseline") {
+    if ((int) $argv[3] !== 0 || $messages !== []) { exit(1); }
+} elseif ((int) $argv[3] !== 1 || array_column($messages, "identifier") !== ["architecture.writeOwner"] || ! str_contains($messages[0]["message"], "Changing a live database connection table prefix")) {
+    exit(1);
+}
+' "$root/$cohort-prefix.json" "$cohort" "$status" || { cat "$root/$cohort-prefix.json"; exit 1; }
+done
+echo "Historical prefix retargeting gap reproduced; revised rule rejects the exact unsafe call."
