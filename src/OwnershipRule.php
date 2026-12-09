@@ -359,7 +359,7 @@ final class OwnershipRule implements Rule
             foreach ($resources as $resource) {
                 $owner = $this->catalogs->owners[$resource] ?? null;
                 if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API.')->identifier('architecture.writeOwner')->build()];
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. '.$this->describeOwners([$resource]))->identifier('architecture.writeOwner')->build()];
                 }
             }
             if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
@@ -371,7 +371,12 @@ final class OwnershipRule implements Rule
                 return [];
             }
 
-            return [RuleErrorBuilder::message('Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            $message = 'Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.';
+            if ($unowned !== []) {
+                $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned);
+            }
+
+            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
         }
 
         if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
@@ -382,6 +387,35 @@ final class OwnershipRule implements Rule
         }
 
         return [];
+    }
+
+    /** @param list<string> $resources */
+    private function describeOwners(array $resources): string
+    {
+        sort($resources, SORT_STRING);
+        $descriptions = [];
+        foreach ($resources as $resource) {
+            $owner = $this->catalogs->owners[$resource] ?? null;
+            if ($owner === null) {
+                $descriptions[] = $resource.': no declared owner.';
+                continue;
+            }
+            $writers = [];
+            foreach ($this->catalogs->catalogs as $catalog) {
+                if ($catalog->source['path'] !== $owner['path']) {
+                    continue;
+                }
+                foreach ($catalog->writers as $writer => $owned) {
+                    if (in_array($resource, $owned, true)) {
+                        $writers[] = $writer;
+                    }
+                }
+            }
+            sort($writers, SORT_STRING);
+            $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $writers).'.';
+        }
+
+        return implode(' ', $descriptions);
     }
 
     private function isExemptMigration(string $relative, string $auxiliary, Scope $scope): bool

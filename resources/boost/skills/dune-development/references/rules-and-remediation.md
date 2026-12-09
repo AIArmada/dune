@@ -6,6 +6,10 @@ Run `vendor/bin/dune rules` for active rule descriptions and `vendor/bin/dune co
 
 Resolve a diagnostic by locating the owning feature, declared writers and public contract first. Choose the canonical correction that preserves domain behavior and reduces architectural ambiguity. Never introduce an opaque callback, extra abstraction, artificial class shape or duplicated write path solely to make a checker pass. A Laravel-native mechanism is acceptable only if the active Dune rules can establish its ownership and boundaries. If no canonical repair preserves the required behavior, record the smallest reproduction, exact rule ID, existing contract and failed proof; do not suppress the diagnostic or invent an exception. Proposed policy changes are not active until implemented, documented and tested.
 
+## Native persistence decision
+
+Use one literal logical table across the manifest, model, migrations and owning Actions. Prefer Laravel connection prefixes for deployment-wide naming; do not concatenate arbitrary configuration in model getters. Validate physical identity and collision freedom in consumer tests; static logical ownership alone does not prove deployment topology. For guarded dependent writes, own the transaction in an Action, use the same resolved connection, lock the parent before mutation, and keep cleanup atomic. Native save/delete and quiet variants must run in declared writers. Test veto, rollback, concurrency and after-commit behavior; never rely solely on model events for mandatory invariants. Do not silently retire a consumer's direct-model write contract.
+
 ## Rule lookup and exact remediation
 
 | Rule ID | Trigger condition | Required fix |

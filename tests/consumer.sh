@@ -212,10 +212,21 @@ final readonly class AttachGreetingReference
     }
 }
 PHP
+mkdir -p app/Features/Greeting/Api
+cat > app/Features/Greeting/Api/GreetingDeleted.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Api;
+final readonly class GreetingDeleted
+{
+    public function __construct(public int $id) {}
+}
+PHP
 cat > app/Features/Greeting/Actions/DeleteGreeting.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Api\GreetingDeleted;
 use App\Features\Greeting\Models\Greeting;
 use Illuminate\Database\Connection;
 use LogicException;
@@ -235,6 +246,9 @@ final readonly class DeleteGreeting
                 throw new RuntimeException('Greeting deletion was cancelled.');
             }
             $this->db->table('greeting_references')->where('greeting_id', $id)->delete();
+            $this->db->afterCommit(static function () use ($id): void {
+                event(new GreetingDeleted($id));
+            });
         });
     }
 }
@@ -303,11 +317,13 @@ declare(strict_types=1);
 use App\Features\Greeting\Actions\AttachGreetingReference;
 use App\Features\Greeting\Actions\DeleteGreeting;
 use App\Features\Greeting\Actions\RecordGreeting;
+use App\Features\Greeting\Api\GreetingDeleted;
 use App\Features\Greeting\Models\Greeting;
 use App\Features\Greeting\Models\GreetingReference;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
 uses(Tests\TestCase::class);
 it('preserves native event vetoes and quiet operations through declared owning actions', function (): void {
@@ -353,6 +369,10 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     $attachSecond = new AttachGreetingReference($second);
     $deleteFirst = new DeleteGreeting($first);
     $deleteSecond = new DeleteGreeting($second);
+    $events = [];
+    Event::listen(GreetingDeleted::class, static function (GreetingDeleted $event) use (&$events): void {
+        $events[] = $event->id;
+    });
     try {
         $first->beginTransaction();
         $attachFirst->handle($id, 'initial', true);
@@ -362,17 +382,21 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
         $first->commit();
         $first->beginTransaction();
         $deleteFirst->handle($id, true);
+        expect($events)->toBe([]);
         expect(fn () => $attachSecond->handle($id, 'competing', true))->toThrow(QueryException::class, '55P03')
             ->and($second->transactionLevel())->toBe(0);
         if ($commit) {
             $first->commit();
+            expect($events)->toBe([$id]);
             expect(fn () => $attachSecond->handle($id, 'orphan', true))->toThrow(ModelNotFoundException::class)
                 ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
         } else {
             $first->rollBack();
+            expect($events)->toBe([]);
             $attachSecond->handle($id, 'after rollback', true);
             expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(2);
             $deleteSecond->handle($id, true);
+            expect($events)->toBe([$id]);
             expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
         }
         expect($second->table('greetings')->where('id', $id)->exists())->toBeFalse();

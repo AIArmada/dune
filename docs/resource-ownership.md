@@ -66,6 +66,12 @@ Dune's PHPStan rule (`architecture.writeOwner`) requires a statically provable r
 
 ---
 
+## Canonical native persistence and deployment identity
+
+Use a literal logical table in final Eloquent models, manifests, migrations and explicit owning Actions. For deployment-wide prefixes use Laravel's database connection configuration, not model getters that concatenate arbitrary config. The PostgreSQL application consumer demonstrates that migrations, Eloquent and query builders agree on a prefixed connection. A connection prefix does not prove distinct physical resources across independently configured connections, schemas or packages; validate deployment topology and collision freedom in consumer integration tests. Dune's current static proof is logical, not a proof of every physical database identity. Do not mutate prefixes at runtime or treat prefixing as authorization.
+
+For parent/dependent integrity without foreign keys, put the complete mutation in owning Actions, use the same resolved connection for every step, lock the parent before dependent insertion/deletion, and keep cleanup in the transaction. Ordinary and quiet Eloquent calls belong in the declared writer; do not implement mandatory invariants solely in model events, which quiet methods bypass. Handle vetoes, rollback, nested transactions and after-commit side effects with integration tests. Models remain final, and abstract model writers remain invalid. The application fixture demonstrates this pattern; replacing existing public direct-model write contracts requires a consumer design decision, not a mechanical refactor. Dune does not prove all runtime callers or domain invariants.
+
 ## Shared schemas and atomicity
 
 - **Shared schema extensions vs. write ownership:** An integration package migration may conditionally add columns to another package's table when consumer policy permits, **without granting duplicate ownership**. Cross-package callers must invoke narrow owner APIs that enforce authorization and invariants at runtime.

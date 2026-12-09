@@ -143,6 +143,10 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
         $invalid = $run('app/Features/Billing/Queries/Bad.php');
         expect($invalid->isSuccessful())->toBeFalse()
             ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
+        $report = json_decode($invalid->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $file = array_values($report['files'])[0];
+        $message = $file['messages'][0]['message'];
+        expect($message)->toContain('Caller: App\\Features\\Billing\\Queries\\Bad', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue');
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from($table)->insert(["id" => 1]); } }');
         $unresolved = $run('app/Features/Billing/Actions/Issue.php');
         expect($unresolved->isSuccessful())->toBeFalse()
@@ -328,6 +332,27 @@ it('requires concrete declared manifest classes rather than placeholder files', 
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1);',
     ]), function (Project $project): void {
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+    });
+});
+
+it('rejects quiet native writes outside an owning action and abstract model persistence declarations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; use App\Features\Billing\Models\Invoice; final readonly class Bad { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
+        'app/Features/Billing/Persistence/GuardedInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Persistence; abstract class GuardedInvoice extends \Illuminate\Database\Eloquent\Model { public function save(array $options = []): bool { return parent::save($options); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner'])
+            ->and($process->getOutput())->toContain('table:invoices');
+        $manifest = $project->manifest('app/Features/Billing/feature.json');
+        $manifest['owns']['table:invoices'][] = 'App\\Features\\Billing\\Persistence\\GuardedInvoice';
+        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
     });
 });
