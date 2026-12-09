@@ -117,6 +117,22 @@ php tools/evaluation/run.php run-paired "$baseline" "$revised" "$root/paired-fix
 sha256sum "$revised/pair-schedule.json" > "$root/pair-schedule.sha256"
 php tools/evaluation/run.php run-paired "$baseline" "$revised" "$root/paired-fixture.sh"
 sha256sum -c "$root/pair-schedule.sha256"
+cp "$revised/pair-schedule.json" "$root/original-schedule.json"
+php -r '
+$file = $argv[1];
+$schedule = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR);
+[$schedule[0], $schedule[2]] = [$schedule[2], $schedule[0]];
+file_put_contents($file, json_encode($schedule, JSON_THROW_ON_ERROR));
+' "$revised/pair-schedule.json"
+if php tools/evaluation/run.php run-paired "$baseline" "$revised" "$root/paired-fixture.sh" > "$root/schedule-resume.log" 2>&1; then
+    exit 1
+fi
+grep -F 'Frozen pair schedule changed or is missing.' "$root/schedule-resume.log"
+if php tools/evaluation/run.php compare "$baseline" "$revised" > "$root/schedule-compare.log" 2>&1; then
+    exit 1
+fi
+grep -F 'Frozen pair schedule changed or is missing.' "$root/schedule-compare.log"
+cp "$root/original-schedule.json" "$revised/pair-schedule.json"
 php tools/evaluation/run.php compare "$baseline" "$revised" > "$root/paired-report.json"
 php -r '
 $report = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);

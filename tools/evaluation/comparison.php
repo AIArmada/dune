@@ -213,6 +213,8 @@ function compareExperiments(string $baseline, string $revised): array
     if ($adapterHashes !== [] && (count($adapterHashes) !== 2 || $adapterHashes[0] !== $adapterHashes[1] || ! is_string($adapterHashes[0]) || ! preg_match('/^[a-f0-9]{64}$/D', $adapterHashes[0]))) {
         throw new RuntimeException('Comparative trials require the same frozen adapter.');
     }
+    $expected = pairedTrialSchedule($validated['baseline'], frozenAssignments($baseline), frozenAssignments($revised));
+    frozenPairSchedule($baseline, $revised, $expected, false);
     $before = scoreTrials($baseline);
     $after = scoreTrials($revised);
 
@@ -273,6 +275,35 @@ function validatePairSchedule(array $expected, array $actual): void
         }
         $previous = $row['first'];
     }
+}
+
+/**
+ * @param  list<array<string, mixed>>  $expected
+ * @return list<array<string, mixed>>
+ */
+function frozenPairSchedule(string $baseline, string $revised, array $expected, bool $initialize): array
+{
+    $file = $revised.'/pair-schedule.json';
+    $seal = $revised.'/pair-schedule-seal.json';
+    if (is_link($file) || is_link($seal)) {
+        throw new RuntimeException('Invalid frozen pair schedule.');
+    }
+    if (! file_exists($file) && ! file_exists($seal) && $initialize) {
+        foreach ([$baseline, $revised] as $root) {
+            if (is_dir($root.'/receipts')) {
+                throw new RuntimeException('Cannot initialize a pair schedule after trial execution.');
+            }
+        }
+        jsonWrite($file, $expected);
+        jsonWrite($seal, ['sha256' => hash_file('sha256', $file)]);
+    }
+    if (! is_file($file) || ! is_file($seal) || (jsonRead($seal)['sha256'] ?? null) !== hash_file('sha256', $file)) {
+        throw new RuntimeException('Frozen pair schedule changed or is missing.');
+    }
+    $schedule = jsonRows($file);
+    validatePairSchedule($expected, $schedule);
+
+    return $schedule;
 }
 
 /** @return array<string, int> */

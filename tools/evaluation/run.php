@@ -417,14 +417,9 @@ function runPairedTrials(string $baseline, string $revised, string $adapter): vo
 {
     $validated = validateComparison($baseline, $revised);
     $expected = pairedTrialSchedule($validated['baseline'], frozenAssignments($baseline), frozenAssignments($revised));
-    $file = $revised.'/pair-schedule.json';
-    if (! is_file($file)) {
-        jsonWrite($file, $expected);
-    }
-    $schedule = jsonRows($file);
+    $schedule = frozenPairSchedule($baseline, $revised, $expected, true);
     freezeAdapter($baseline, $adapter);
     freezeAdapter($revised, $adapter);
-    validatePairSchedule($expected, $schedule);
     $roots = ['baseline' => $baseline, 'revised' => $revised];
     foreach ($schedule as $pair) {
         $first = $pair['first'];
