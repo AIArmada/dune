@@ -45,6 +45,7 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ClassReflection;
+use PHPStan\Reflection\MethodReflection;
 use PHPStan\Reflection\ParametersAcceptor;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
@@ -71,7 +72,7 @@ final class OwnershipRule implements Rule
     private const array CONNECTION_RECEIVERS = [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class];
 
     private const array DB_METHODS = [
-        'save', 'savequietly', 'saveorfail', 'saveorignore',
+        'save', 'savequietly', 'saveorfail', 'saveorignore', 'performinsert', 'performupdate', 'performdeleteonmodel',
         'push', 'pushquietly',
         'create', 'createquietly', 'forcecreate', 'forcecreatequietly',
         'createone', 'createonequietly', 'createmany', 'createmanyquietly', 'forcecreatemany', 'forcecreatemanyquietly',
@@ -302,7 +303,8 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $type = $this->receiverType($node, $scope);
+        $nativeLifecycle = $this->nativeLifecycleReceiver($node, $scope, $method);
+        $type = $nativeLifecycle ?? $this->receiverType($node, $scope);
         $dbReceiver = $this->isA($type, self::DB_RECEIVERS);
         $storeReceiver = $this->isA($type, self::STORE_RECEIVERS);
         $schemaReceiver = $this->isA($type, self::SCHEMA_RECEIVERS);
@@ -405,7 +407,9 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $resources = $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope);
+        $resources = $nativeLifecycle === null
+            ? $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope)
+            : $this->inferModelResources($nativeLifecycle);
         sort($resources, SORT_STRING);
 
         $class = $scope->getClassReflection()?->getName() ?? '';
@@ -426,6 +430,9 @@ final class OwnershipRule implements Rule
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
+            if ($declared !== [] && $feature !== null && str_starts_with($local, 'Features/'.$feature.'/Models/') && $nativeLifecycle === null) {
+                return [RuleErrorBuilder::message('Declared model lifecycle writers may only invoke matching native parent save/delete lifecycle methods. Delegate other durable writes to owning Actions or Persistence classes.')->identifier('architecture.writeOwner')->build()];
+            }
             $unowned = array_values(array_diff($resources, $declared));
             if ($resources !== [] && $unowned === []) {
                 return [];
@@ -786,6 +793,20 @@ final class OwnershipRule implements Rule
         }
 
         return array_values(array_unique($models));
+    }
+
+    private function nativeLifecycleReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, ?string $method): ?ObjectType
+    {
+        if (! $node instanceof Node\Expr\StaticCall || ! $node->class instanceof Node\Name || $node->class->toLowerString() !== 'parent' || ! $node->name instanceof Node\Identifier || $node->isFirstClassCallable() || ! in_array($method, ['save', 'delete', 'performdeleteonmodel'], true)) {
+            return null;
+        }
+        $class = $scope->getClassReflection();
+        $function = $scope->getFunction();
+        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || strtolower($function->getName()) !== $method) {
+            return null;
+        }
+
+        return new ObjectType($class->getName());
     }
 
     private function receiverType(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): Type
