@@ -17,7 +17,13 @@ Each experiment contains the same seven tasks, four context arms and ten repetit
 
 Use a trusted operator to provision a common Composer lock before executing both cohorts. With identical policy composer manifests, generate the lock in one prepared workspace using Composer install and copy it to both experiment roots as `dependency.lock`; the relative path repository points each workspace to its own cohort's tooling. Verify lock compatibility, compare exact package versions/references and fail the comparison if any unrelated dependency differs. Do not use a lock that points to an absolute checkout in another cohort. Do not allow agents to resolve dependencies or alter the lock. Keep the policy snapshots and oracle read-only outside the sandbox. The prepared tooling digest is checked before execution.
 
-Randomized assignment order is generated separately per cohort. To avoid time/provider drift, alternate cohort batches in randomized order using the same pre-registered model and task allocation; do not select assignments based on outcomes. If the existing whole-cohort runner is used sequentially, label this a cohort-order limitation and repeat in reverse order. Protect assignment manifests and receipts from agents. Missing receipts and provider errors must be reported as missing/failed rather than discarded. Independent agent trials require an external, appropriately isolated adapter and authorized model access.
+For comparative trials use the paired runner after provisioning the shared dependency lock:
+
+```sh
+php tools/evaluation/run.php run-paired /tmp/dune-exp-baseline /tmp/dune-exp-revised /absolute/path/to/isolated-agent-adapter
+```
+
+The runner randomizes matched model/task/arm/repetition pairs, alternates which policy runs first, and persists the schedule before execution. Resume the same schedule; never edit assignments or receipts to select favorable outcomes. Single-cohort `run` remains the orchestration smoke command and is not sufficient for a counterbalanced comparative claim. Protect assignment manifests and receipts from agents. Missing receipts and provider errors must be reported as missing/failed rather than discarded. Independent agent trials require an external, appropriately isolated adapter and authorized model access.
 
 Run the shared scorer against both frozen cohorts:
 
@@ -29,7 +35,7 @@ The comparison checks matching protocol and harness fingerprints, distinct polic
 
 ## Pre-registered decision criteria
 
-For each model, task and context arm report planned and executed trials, pass rate with numerator and denominator, exact failure category, protected-tree violations, gate/oracle failures, median completion time, and available token/tool-call measurements. Report 95% Wilson intervals for pass rates; report uncertainty on paired policy differences using the pre-registered repeated-trial design. The current runner records final independent correctness and elapsed time, not first-attempt correctness or intervention counts. Until the adapter records those measures, report them as unavailable, not zero. For first-attempt correctness require an independently captured first proposed patch and the same frozen gate/oracle; never infer it from final success.
+For each model, task and context arm report planned and executed trials, pass rate with numerator and denominator, exact failure category, protected-tree violations, gate/oracle failures, median completion time, and available token/tool-call measurements. Report 95% Wilson intervals for pass rates; report uncertainty on paired policy differences using the pre-registered repeated-trial design. The adapter receives the model, task prompt and a trusted telemetry output path outside the workspace. The adapter may write a JSON object containing nonnegative integer counters `steps`, `toolCalls`, `inputTokens`, `outputTokens`, `humanInterventions`, `invalidEdits`; do not expose the path to the agent. Only a trusted external adapter may report these counters. The report includes totals and coverage counts, and absent measurements remain unavailable rather than zero. The runner records final independent correctness and elapsed time, not independently verified first-attempt correctness. For first-attempt correctness require an independently captured first proposed patch and the same frozen gate/oracle; never infer it from final success.
 
 The primary comparison is the both-context arm, revised versus baseline, evaluated across the frozen tasks. Secondary comparisons are the three other context arms, per task/model, and resource usage. The proposed adoption criterion is no new accepted unsafe negative control, no protected-tree integrity regression, no loss of successful canonical repairs, and at least equivalent final correctness on each task/model; any material reduction in correctness requires investigation and prevents a superiority claim. The ten repetitions are an initial controlled sample, not sufficient by themselves to prove statistical equivalence. Report intervals and actual sample sizes; do not stop early for favorable outcomes. If data are insufficient, conclude inconclusive, not improved.
 
@@ -37,4 +43,4 @@ Run the full Dune and real Laravel/PostgreSQL consumer gates independently from 
 
 ## Status
 
-Protocol and policy-source preparation are implemented. Comparative report generation and approximate paired uncertainty are implemented; first-attempt telemetry and independent real agent runs remain open. No empirical result is claimed.
+Protocol and policy-source preparation are implemented. Comparative report generation and approximate paired uncertainty are implemented; counterbalanced execution and optional trusted adapter telemetry are implemented; independently verified first-attempt measurements and real agent runs remain open. No empirical result is claimed.

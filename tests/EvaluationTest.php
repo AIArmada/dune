@@ -235,3 +235,40 @@ it('compares complete paired trial matrices without counting unrun trials as fai
     expect(fn () => compareTrialOutcomes($protocol, array_slice($baseline, 0, 2), $revised))->toThrow(RuntimeException::class, 'matrix is incomplete')
         ->and(fn () => compareTrialOutcomes($protocol, [$baseline[0], $baseline[0], $baseline[2]], $revised))->toThrow(RuntimeException::class, 'duplicate comparison trial');
 });
+
+it('counterbalances matched policy trials and rejects altered pair schedules', function (): void {
+    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
+
+    $protocol = ['models' => ['model-a'], 'tasks' => ['task-a'], 'arms' => ['both'], 'repetitions' => 4];
+    $trials = static fn (string $prefix): array => array_map(static fn (int $repeat): array => ['id' => $prefix.$repeat, 'model' => 'model-a', 'task' => 'task-a', 'arm' => 'both', 'repeat' => $repeat], range(1, 4));
+    $baseline = $trials('b');
+    $revised = array_reverse($trials('r'));
+    $schedule = pairedTrialSchedule($protocol, $baseline, $revised);
+    expect($schedule)->toHaveCount(4)
+        ->and(array_count_values(array_column($schedule, 'first')))->toMatchArray(['baseline' => 2, 'revised' => 2]);
+    foreach ($schedule as $pair) {
+        expect(substr($pair['baseline'], 1))->toBe(substr($pair['revised'], 1));
+    }
+    validatePairSchedule(pairedTrialSchedule($protocol, $baseline, $revised), $schedule);
+    $bad = $schedule;
+    $bad[0]['revised'] = 'unmatched';
+    expect(fn () => validatePairSchedule($schedule, $bad))->toThrow(RuntimeException::class, 'does not match');
+    $bad = $schedule;
+    $bad[1]['first'] = $bad[0]['first'];
+    expect(fn () => validatePairSchedule($schedule, $bad))->toThrow(RuntimeException::class, 'must alternate');
+});
+
+it('reports only observed adapter telemetry and leaves absent measurements unavailable', function (): void {
+    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
+
+    $report = summarizeComparisonTrials([
+        ['status' => 'pass', 'durationMs' => 100, 'telemetry' => ['toolCalls' => 0, 'inputTokens' => 100]],
+        ['status' => 'pass', 'durationMs' => 200, 'telemetry' => ['toolCalls' => 4, 'inputTokens' => 200, 'outputTokens' => 10]],
+        ['status' => 'unrun'],
+    ]);
+    expect($report['toolCalls'])->toBe(['reportedTrials' => 2, 'total' => 4])
+        ->and($report['tokens']['input'])->toBe(['reportedTrials' => 2, 'total' => 300])
+        ->and($report['tokens']['output'])->toBe(['reportedTrials' => 1, 'total' => 10])
+        ->and($report['humanInterventions'])->toBeNull()
+        ->and($report['firstAttemptPassRate'])->toBeNull();
+});

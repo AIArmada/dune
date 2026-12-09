@@ -24,6 +24,7 @@ function summarizeComparisonTrials(array $trials): array
 {
     $counts = ['pass' => 0, 'integrity' => 0, 'agent' => 0, 'gate' => 0, 'oracle' => 0, 'unrun' => 0];
     $durations = [];
+    $metrics = [];
     foreach ($trials as $trial) {
         $outcome = match (true) {
             $trial['status'] === 'unrun' => 'unrun',
@@ -36,6 +37,11 @@ function summarizeComparisonTrials(array $trials): array
         $counts[$outcome]++;
         if (is_int($trial['durationMs'] ?? null)) {
             $durations[] = $trial['durationMs'];
+        }
+        foreach ($trial['telemetry'] ?? [] as $metric => $value) {
+            $metrics[$metric] ??= ['reportedTrials' => 0, 'total' => 0];
+            $metrics[$metric]['reportedTrials']++;
+            $metrics[$metric]['total'] += $value;
         }
     }
     sort($durations, SORT_NUMERIC);
@@ -52,9 +58,10 @@ function summarizeComparisonTrials(array $trials): array
         'passRateWilson95' => wilsonInterval($counts['pass'], $executed),
         'medianDurationMs' => $median,
         'firstAttemptPassRate' => null,
-        'tokens' => null,
-        'toolCalls' => null,
-        'humanInterventions' => null,
+        'tokens' => isset($metrics['inputTokens'], $metrics['outputTokens']) ? ['input' => $metrics['inputTokens'], 'output' => $metrics['outputTokens']] : null,
+        'toolCalls' => $metrics['toolCalls'] ?? null,
+        'humanInterventions' => $metrics['humanInterventions'] ?? null,
+        'adapterTelemetry' => $metrics,
     ];
 }
 
@@ -143,8 +150,8 @@ function compareTrialOutcomes(array $protocol, array $baseline, array $revised):
     return ['groups' => $results, 'interpretation' => 'Descriptive results only; independent review and adapter provenance required.'];
 }
 
-/** @return array<string, mixed> */
-function compareExperiments(string $baseline, string $revised): array
+/** @return array{baseline: array<array-key, mixed>, revised: array<array-key, mixed>, lock: string} */
+function validateComparison(string $baseline, string $revised): array
 {
     $left = jsonRead($baseline.'/protocol.json');
     $right = jsonRead($revised.'/protocol.json');
@@ -180,8 +187,92 @@ function compareExperiments(string $baseline, string $revised): array
             }
         }
     }
+    return ['baseline' => $left, 'revised' => $right, 'lock' => $lock];
+}
+
+/** @return array<string, mixed> */
+function compareExperiments(string $baseline, string $revised): array
+{
+    $validated = validateComparison($baseline, $revised);
     $before = scoreTrials($baseline);
     $after = scoreTrials($revised);
 
-    return ['baselinePolicyHashes' => $left['policyHashes'], 'revisedPolicyHashes' => $right['policyHashes'], 'dependencyLockHash' => $lock, ...compareTrialOutcomes($left, $before['trials'], $after['trials'])];
+    return ['baselinePolicyHashes' => $validated['baseline']['policyHashes'], 'revisedPolicyHashes' => $validated['revised']['policyHashes'], 'dependencyLockHash' => $validated['lock'], ...compareTrialOutcomes($validated['baseline'], $before['trials'], $after['trials'])];
 }
+
+/**
+ * @param  array<array-key, mixed>  $protocol
+ * @param  list<array<string, mixed>>  $baseline
+ * @param  list<array<string, mixed>>  $revised
+ * @return list<array{baseline: string, revised: string, first: string}>
+ */
+function pairedTrialSchedule(array $protocol, array $baseline, array $revised): array
+{
+    $left = indexComparisonTrials($protocol, $baseline);
+    $right = indexComparisonTrials($protocol, $revised);
+    $keys = array_keys($left);
+    shuffle($keys);
+    $baselineFirst = random_int(0, 1) === 1;
+    $schedule = [];
+    foreach ($keys as $key) {
+        $schedule[] = ['baseline' => $left[$key]['id'], 'revised' => $right[$key]['id'], 'first' => $baselineFirst ? 'baseline' : 'revised'];
+        $baselineFirst = ! $baselineFirst;
+    }
+
+    return $schedule;
+}
+
+/**
+ * @param  list<array<string, mixed>>  $expected
+ * @param  list<array<string, mixed>>  $actual
+ */
+function validatePairSchedule(array $expected, array $actual): void
+{
+    $pairs = static function (array $rows): array {
+        $result = [];
+        foreach ($rows as $row) {
+            if (! in_array($row['first'] ?? null, ['baseline', 'revised'], true)) {
+                throw new RuntimeException('Invalid cohort order.');
+            }
+            $key = json_encode([$row['baseline'], $row['revised']], JSON_THROW_ON_ERROR);
+            if (isset($result[$key])) {
+                throw new RuntimeException('Duplicate scheduled pair.');
+            }
+            $result[$key] = true;
+        }
+        ksort($result, SORT_STRING);
+
+        return $result;
+    };
+    if ($pairs($expected) !== $pairs($actual)) {
+        throw new RuntimeException('Pair schedule does not match the frozen trial matrix.');
+    }
+    $previous = null;
+    foreach ($actual as $row) {
+        if ($previous === $row['first']) {
+            throw new RuntimeException('Cohort order must alternate.');
+        }
+        $previous = $row['first'];
+    }
+}
+
+/** @return array<string, int> */
+function readAdapterTelemetry(string $path): array
+{
+    if (! file_exists($path) && ! is_link($path)) {
+        return [];
+    }
+    if (is_link($path) || ! is_file($path)) {
+        throw new RuntimeException('Invalid adapter telemetry file.');
+    }
+    $values = jsonRead($path);
+    $allowed = ['steps', 'toolCalls', 'inputTokens', 'outputTokens', 'humanInterventions', 'invalidEdits'];
+    foreach ($values as $name => $value) {
+        if (! in_array($name, $allowed, true) || ! is_int($value) || $value < 0) {
+            throw new RuntimeException('Invalid adapter telemetry metric.');
+        }
+    }
+
+    return $values;
+}
+

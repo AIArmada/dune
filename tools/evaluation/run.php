@@ -248,7 +248,7 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
     return false;
 }
 
-function runTrials(string $root, string $adapter): void
+function runTrials(string $root, string $adapter, ?string $onlyTrial = null): void
 {
     if (! is_file($adapter) || ! is_executable($adapter)) {
         throw new RuntimeException('Use an absolute executable adapter path.');
@@ -259,6 +259,9 @@ function runTrials(string $root, string $adapter): void
     }
     foreach (jsonRead($root.'/assignments.json') as $trial) {
         $id = $trial['id'];
+        if ($onlyTrial !== null && $id !== $onlyTrial) {
+            continue;
+        }
         $workspace = $root.'/workspaces/'.$id;
         $receipt = $root.'/receipts/'.$id.'.json';
         if (is_file($receipt)) {
@@ -299,8 +302,12 @@ function runTrials(string $root, string $adapter): void
             }
         }
         $treeHashes = protectedTreeHashes($workspace);
+        $telemetryPath = $root.'/logs/'.$id.'.telemetry.json';
+        if (is_file($telemetryPath) || is_link($telemetryPath)) {
+            throw new RuntimeException('Unexpected pre-existing adapter telemetry.');
+        }
         $started = hrtime(true);
-        $agent = new Process([$adapter, $trial['model'], $trial['prompt']], $workspace, null, null, 900);
+        $agent = new Process([$adapter, $trial['model'], $trial['prompt'], $telemetryPath], $workspace, null, null, 900);
         try {
             $agent->run();
             $exit = $agent->getExitCode();
@@ -309,13 +316,35 @@ function runTrials(string $root, string $adapter): void
             writeFile($root.'/logs/'.$id.'.error.log', $exception->getMessage());
         }
         writeFile($root.'/logs/'.$id.'.agent.log', $agent->getOutput().$agent->getErrorOutput());
+        $telemetry = readAdapterTelemetry($telemetryPath);
         jsonWrite($receipt, [
             'agentExit' => $exit,
+            'telemetry' => $telemetry,
             'durationMs' => (int) ((hrtime(true) - $started) / 1_000_000),
             'protectedHashes' => $hashes,
             'protectedTreeHashes' => $treeHashes,
         ]);
         echo 'Recorded trial '.$id.PHP_EOL;
+    }
+}
+
+function runPairedTrials(string $baseline, string $revised, string $adapter): void
+{
+    $validated = validateComparison($baseline, $revised);
+    $expected = pairedTrialSchedule($validated['baseline'], jsonRead($baseline.'/assignments.json'), jsonRead($revised.'/assignments.json'));
+    $file = $revised.'/pair-schedule.json';
+    if (! is_file($file)) {
+        jsonWrite($file, $expected);
+    }
+    $schedule = jsonRead($file);
+    validatePairSchedule($expected, $schedule);
+    $roots = ['baseline' => $baseline, 'revised' => $revised];
+    foreach ($schedule as $pair) {
+        $first = $pair['first'];
+        $second = $first === 'baseline' ? 'revised' : 'baseline';
+        foreach ([$first, $second] as $cohort) {
+            runTrials($roots[$cohort], $adapter, $pair[$cohort]);
+        }
     }
 }
 
@@ -387,7 +416,7 @@ function scoreTrials(string $root): array
             }
         }
         $pass = $unchanged && $gate && $oracle;
-        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
+        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'telemetry' => $receipt['telemetry'] ?? [], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
         $results[] = $result;
         $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
         $groups[$key] ??= ['attempts' => 0, 'passed' => 0, 'durationMs' => 0, 'contextBytes' => $trial['contextBytes']];
@@ -412,6 +441,11 @@ try {
         $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
         $adapter = realpath($argv[3]) ?: throw new RuntimeException('Missing adapter.');
         runTrials($root, $adapter);
+    } elseif ($mode === 'run-paired' && count($argv) === 5) {
+        $baseline = realpath($directory) ?: throw new RuntimeException('Missing baseline experiment.');
+        $revised = realpath($argv[3]) ?: throw new RuntimeException('Missing revised experiment.');
+        $adapter = realpath($argv[4]) ?: throw new RuntimeException('Missing adapter.');
+        runPairedTrials($baseline, $revised, $adapter);
     } elseif ($mode === 'score' && count($argv) === 3) {
         $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
         $report = scoreTrials($root);
@@ -422,7 +456,7 @@ try {
         $revised = realpath($argv[3]) ?: throw new RuntimeException('Missing revised experiment.');
         echo json_encode(compareExperiments($baseline, $revised), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
     } else {
-        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir> | compare <baseline-dir> <revised-dir>');
+        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | run-paired <baseline-dir> <revised-dir> <adapter> | score <dir> | compare <baseline-dir> <revised-dir>');
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);
