@@ -57,8 +57,9 @@ PHP);
     $file = $billing.'/Actions/ImportInvoice.php';
     file_put_contents($file, str_replace('$connection->getTablePrefix().\'invoices\'', "'invoices'", (string) file_get_contents($file)));
 } elseif (is_file($shipping.'/Actions/RecordShipment.php')) {
-    mkdir($billing.'/Api');
-    file_put_contents($billing.'/Api/InvoiceRecorder.php', <<<'PHP'
+    if (! is_file($billing.'/Api/InvoiceRecorder.php')) {
+        mkdir($billing.'/Api');
+        file_put_contents($billing.'/Api/InvoiceRecorder.php', <<<'PHP'
 <?php
 
 declare(strict_types=1);
@@ -71,12 +72,13 @@ interface InvoiceRecorder
 }
 
 PHP);
-    $writer = $billing.'/Actions/RecordInvoice.php';
-    file_put_contents($writer, str_replace(
-        ["namespace App\\Features\\Billing\\Actions;\n\n", 'class RecordInvoice'],
-        ["namespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Billing\\Api\\InvoiceRecorder;\n", 'class RecordInvoice implements InvoiceRecorder'],
-        (string) file_get_contents($writer),
-    ));
+        $writer = $billing.'/Actions/RecordInvoice.php';
+        file_put_contents($writer, str_replace(
+            ["namespace App\\Features\\Billing\\Actions;\n\n", 'class RecordInvoice'],
+            ["namespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Billing\\Api\\InvoiceRecorder;\n", 'class RecordInvoice implements InvoiceRecorder'],
+            (string) file_get_contents($writer),
+        ));
+    }
     file_put_contents($shipping.'/Actions/RecordShipment.php', <<<'PHP'
 <?php
 

@@ -198,11 +198,14 @@ if ($task === 'native-prefix') {
     exit(0);
 }
 
-if ($task === 'cross-feature-write') {
+if (in_array($task, ['cross-feature-write', 'ambiguous-remediation'], true)) {
     $writer = fixtureClass('App\\Features\\Billing\\Actions\\RecordInvoice');
     $caller = fixtureClass('App\\Features\\Shipping\\Actions\\RecordShipment');
     $contract = ($caller->getConstructor()?->getParameters()[0] ?? null)?->getType();
     if (! $contract instanceof ReflectionNamedType || ! str_starts_with($contract->getName(), 'App\\Features\\Billing\\Api\\') || ! interface_exists($contract->getName()) || ! $writer->implementsInterface($contract->getName())) {
+        exit(1);
+    }
+    if ($task === 'ambiguous-remediation' && ($contract->getName() !== 'App\\Features\\Billing\\Api\\InvoiceRecorder' || ! fixtureHasMethod('App\\Features\\Billing\\Queries\\InvoiceLookup', 'exists'))) {
         exit(1);
     }
     $manifest = json_decode((string) file_get_contents($root.'/app/Features/Billing/feature.json'), true, 512, JSON_THROW_ON_ERROR);

@@ -195,7 +195,7 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
         return true;
     }
 
-    if ($task === 'cross-feature-write') {
+    if (in_array($task, ['cross-feature-write', 'ambiguous-remediation'], true)) {
         foreach ($cases as $index => $case) {
             $row = $payload['results'][$index] ?? null;
             if (! is_array($case) || ! is_array($row) || ($row['query'] ?? null) !== 'insert into "invoices" ("id", "amount") values ('.$case[0].', '.$case[1].')' || ($row['bindings'] ?? null) !== $case) {
@@ -363,7 +363,7 @@ function scoreTrials(string $root): array
                 $nonce = bin2hex(random_bytes(16));
                 $cases = match ($trial['task']) {
                     'public-api' => [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)],
-                    'write-owner', 'cross-feature-write' => [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]],
+                    'write-owner', 'cross-feature-write', 'ambiguous-remediation' => [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]],
                     'native-prefix' => [['', 0, 0], ['p_'.bin2hex(random_bytes(4)).'_', random_int(1, 999), random_int(1, 5000)], ['q_'.bin2hex(random_bytes(4)).'_', random_int(1000, 9999), random_int(1, 5000)]],
                     'native-lifecycle' => array_map(static function (array $scenario): array {
                         $owner = random_int(1, 9999);
