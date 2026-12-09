@@ -306,7 +306,10 @@
       "requirement": "Factories, policies, morph maps, job/listener registration and migrations preserve behavior",
       "status": "judgment",
       "enforcement": [],
-      "evidence": [],
+      "evidence": [
+        "tests/consumer.sh",
+        "tests/package-consumer.sh"
+      ],
       "limitation": "Consumer-specific integration and data inspection required; no compatibility shims or backfills generated."
     },
     {
@@ -348,7 +351,9 @@
       ],
       "evidence": [
         "tests/BoostResourcesTest.php",
-        "tests/consumer.sh"
+        "tests/consumer.sh",
+        "tests/AgentResourcesTest.php",
+        "tests/RuleCoverageTest.php"
       ],
       "limitation": "Context size and real Boost discovery are verified; independent agent utility is unmeasured."
     },
@@ -373,7 +378,7 @@
         "tests/EvaluationTest.php",
         "tests/evaluation-smoke.sh"
       ],
-      "limitation": "Randomized four-arm model-matrix harness with executable acceptance checks and protected dependency/test/context tree digests. Protected files reject symlink substitutions; integrity is rechecked after gate and oracle execution. Evaluation scripts and executable discovery tooling are included in Dune's PHPStan and Rector checks. External isolation is mandatory. No independent agent trials or cross-model subjective judgments; deterministic fixtures prove orchestration only."
+      "limitation": "Randomized four-arm model-matrix harness with executable acceptance checks and protected dependency/test/context tree digests. Protected files reject symlink substitutions; integrity is rechecked after gate and oracle execution. Evaluation scripts and executable discovery tooling are included in Dune's PHPStan and Rector checks. External isolation is mandatory. No independent agent trials or cross-model subjective judgments; deterministic fixtures prove orchestration only. The fixed policy-source comparison records frozen harness and dependency hashes and a complete paired assignment matrix; approximate statistical intervals remain conditional on valid independent trials."
     },
     {
       "id": "development-only",
@@ -384,7 +389,8 @@
         "development-only"
       ],
       "evidence": [
-        "tests/ArchitectureTest.php"
+        "tests/ArchitectureTest.php",
+        "tests/consumer.sh"
       ],
       "limitation": "Direct and transitive resolved production dependencies plus static runtime imports in scanned source and auxiliary files are checked; dynamic imports remain outside proof."
     },

@@ -363,7 +363,7 @@ final class OwnershipRule implements Rule
             foreach ($resources as $resource) {
                 $owner = $this->catalogs->owners[$resource] ?? null;
                 if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. '.$this->describeOwners([$resource]))->identifier('architecture.writeOwner')->build()];
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners([$resource]))->identifier('architecture.writeOwner')->build()];
                 }
             }
             if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
