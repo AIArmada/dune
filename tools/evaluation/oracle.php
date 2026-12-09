@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionResolver;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Events\Dispatcher;
 
 $task = $argv[1] ?? '';
 $root = $argv[2] ?? '';
@@ -45,6 +48,17 @@ function decodeRequest(?string $raw): ?array
     }
 
     return ['nonce' => $decoded['nonce'], 'cases' => $decoded['cases']];
+}
+
+/** @return array{deleted: mixed, exists: bool, events: int, queries: list<array{query: string, bindings: array<mixed>}>} */
+function observeNativeDeletion(Connection $connection, ReflectionMethod $handle, object $instance, Model $invoice, int $caller, bool $quiet, int &$events): array
+{
+    $result = null;
+    $queries = $connection->pretend(function () use ($handle, $instance, $invoice, $caller, $quiet, &$result): void {
+        $result = $handle->invoke($instance, $invoice, $caller, $quiet);
+    });
+
+    return ['deleted' => $result, 'exists' => $invoice->exists, 'events' => $events, 'queries' => array_values(array_map(static fn (array $row): array => ['query' => $row['query'], 'bindings' => $row['bindings']], $queries))];
 }
 
 $request = decodeRequest($rawRequest);
@@ -175,14 +189,13 @@ if ($task === 'cross-feature-write') {
 if ($task === 'native-lifecycle') {
     $writer = fixtureClass('App\\Features\\Billing\\Actions\\DeleteInvoice');
     $model = fixtureClass('App\\Features\\Billing\\Models\\Invoice');
-    if (! $model->isFinal() || $model->hasMethod('removeFor')) {
+    if (! $model->isFinal() || $model->hasMethod('removeFor') || ! is_a($model->getName(), Model::class, true)) {
         exit(1);
     }
     $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));
-    $resolver = new \Illuminate\Database\ConnectionResolver(['fixture' => $connection]);
+    $resolver = new ConnectionResolver(['fixture' => $connection]);
     $resolver->setDefaultConnection('fixture');
-    $class = $model->getName();
-    $class::setConnectionResolver($resolver);
+    Model::setConnectionResolver($resolver);
     $instance = $writer->newInstance();
     $handle = $writer->getMethod('handle');
     $results = [];
@@ -191,32 +204,34 @@ if ($task === 'native-lifecycle') {
             exit(1);
         }
         [$id, $owner, $caller, $quiet, $veto] = $case;
-        $class::setEventDispatcher(new \Illuminate\Events\Dispatcher);
+        Model::setEventDispatcher(new Dispatcher);
         $events = 0;
+        $class = $model->getName();
+        if (! is_a($class, Model::class, true)) {
+            exit(1);
+        }
         $class::deleting(static function () use (&$events, $veto): bool {
             $events++;
 
             return ! $veto;
         });
         $invoice = $model->newInstance();
+        if (! $invoice instanceof Model) {
+            exit(1);
+        }
         $invoice->setRawAttributes(['id' => $id, 'owner_id' => $owner], true);
         $invoice->exists = true;
-        $result = null;
-        $queries = $connection->pretend(function () use ($handle, $instance, $invoice, $caller, $quiet, &$result): void {
-            $result = $handle->invoke($instance, $invoice, $caller, $quiet);
-        });
+        $actual = observeNativeDeletion($connection, $handle, $instance, $invoice, $caller, $quiet, $events);
         $expected = $owner === $caller && ($quiet || ! $veto);
         $expectedEvents = (int) ($owner === $caller && ! $quiet);
-        if ($result !== $expected || $invoice->exists === $expected || $events !== $expectedEvents || count($queries) !== (int) $expected) {
+        $expectedQueries = $expected ? [['query' => 'delete from "invoices" where "id" = '.$id, 'bindings' => [$id]]] : [];
+        if ($actual !== ['deleted' => $expected, 'exists' => ! $expected, 'events' => $expectedEvents, 'queries' => $expectedQueries]) {
             exit(1);
         }
-        if ($expected && ($queries[0]['query'] !== 'delete from "invoices" where "id" = '.$id || $queries[0]['bindings'] !== [$id])) {
-            exit(1);
-        }
-        $results[] = ['deleted' => $result, 'exists' => $invoice->exists, 'events' => $events, 'queries' => array_map(static fn (array $row): array => ['query' => $row['query'], 'bindings' => $row['bindings']], $queries)];
+        $results[] = $actual;
     }
-    $class::unsetEventDispatcher();
-    $class::unsetConnectionResolver();
+    Model::unsetEventDispatcher();
+    Model::unsetConnectionResolver();
     if ($request !== null) {
         echo json_encode(['nonce' => $request['nonce'], 'task' => $task, 'results' => $results], JSON_THROW_ON_ERROR).PHP_EOL;
     }
