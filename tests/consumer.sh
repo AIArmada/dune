@@ -743,5 +743,12 @@ APP_ENV=production php artisan migrate --force
 APP_ENV=production php artisan migrate:status | grep -F 'create_production_probe_table'
 APP_ENV=production php artisan route:cache
 APP_ENV=production php artisan route:list --json | grep -F 'greeting'
-APP_ENV=production php artisan migrate:rollback --step=1 --force
+if APP_ENV=production php artisan migrate:rollback --step=1 --force > production-rollback.log 2>&1; then
+    echo 'Production rollback unexpectedly bypassed the destructive-command guard' >&2
+    exit 1
+fi
+grep -F 'This command is prohibited from running in this environment' production-rollback.log
 APP_ENV=production php artisan optimize:clear
+APP_ENV=testing php artisan migrate:rollback --step=1 --force
+APP_ENV=testing php artisan migrate:status | grep -E 'create_production_probe_table.*Pending'
+APP_ENV=testing php artisan optimize:clear
