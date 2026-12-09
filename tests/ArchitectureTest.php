@@ -366,6 +366,22 @@ it('requires concrete declared manifest classes rather than placeholder files', 
     });
 });
 
+it('rejects live database table prefix mutation while retaining configured connection reads and owned writes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Issue { public function run(Connection $db): void { $db->getTablePrefix(); $db->table("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Retarget.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Retarget { public function run(Connection $db): void { $db->setTablePrefix("other_"); $db->setTablePrefix(...); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Actions/Retarget.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner'])
+            ->and($process->getOutput())->toContain('Changing a live database connection table prefix', 'first-class callables');
+    });
+});
+
 it('rejects quiet native writes outside an owning action and abstract model persistence declarations', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',

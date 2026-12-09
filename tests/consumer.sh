@@ -295,6 +295,13 @@ it('uses one literal owned table across migrations, query builders and Eloquent 
             ->and((new Greeting)->getTable())->toBe('greetings');
         $this->artisan('migrate', ['--database' => $name, '--force' => true])->assertSuccessful();
         expect(Schema::connection($default)->hasTable($physical))->toBeTrue();
+        $prefixedName = $connection->getQueryGrammar()->wrapTable('greetings');
+        $unprefixedName = DB::connection($default)->getQueryGrammar()->wrapTable($physical);
+        expect($prefixedName)->toBe($unprefixedName);
+        $prefixedIdentity = $connection->scalar('select to_regclass(?)::oid', [$prefixedName]);
+        $unprefixedIdentity = DB::connection($default)->scalar('select to_regclass(?)::oid', [$unprefixedName]);
+        expect($prefixedIdentity)->not->toBeNull()
+            ->and($prefixedIdentity)->toBe($unprefixedIdentity);
         (new RecordGreeting($connection))->handle('before');
         $greeting = Greeting::on($name)->where('message', 'before')->sole();
         (new RenameGreeting)->handle($greeting, 'after');

@@ -74,7 +74,7 @@ final class OwnershipRule implements Rule
         'syncwithoutdetaching', 'syncwithoutdetachingorfail', 'syncwithpivotvalues', 'syncwithpivotvaluesorfail',
         'toggle', 'toggleorfail', 'updateexistingpivot', 'updateexistingpivotorfail',
         'savemany', 'savemanyquietly',
-        'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
+        'settable', 'settouchedrelations', 'settableprefix', 'statement', 'unprepared', 'affectingstatement',
     ];
 
     private const array STORE_METHODS = [
@@ -120,7 +120,7 @@ final class OwnershipRule implements Rule
         'attach', 'attachorfail', 'detach', 'detachorfail', 'sync', 'syncorfail',
         'syncwithoutdetaching', 'syncwithoutdetachingorfail', 'syncwithpivotvalues', 'syncwithpivotvaluesorfail',
         'toggle', 'toggleorfail', 'updateexistingpivot', 'updateexistingpivotorfail',
-        'touchowners', 'push', 'pushquietly', 'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
+        'touchowners', 'push', 'pushquietly', 'settable', 'settouchedrelations', 'settableprefix', 'statement', 'unprepared', 'affectingstatement',
     ];
 
     private const array BELONGS_TO_MANY_PIVOT_WRITES = [
@@ -273,6 +273,10 @@ final class OwnershipRule implements Rule
         $connection = $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]);
         if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || ($this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery') || ($connection && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true))))) || ($storeReceiver && in_array($method, self::STORE_METHODS, true)) || $schemaReceiver)) {
             return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+        }
+
+        if ($inRuntime && $connection && $method === 'settableprefix') {
+            return [RuleErrorBuilder::message('Changing a live database connection table prefix invalidates logical resource ownership. Configure the prefix at deployment and verify physical table identities.')->identifier('architecture.writeOwner')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, self::RETARGETING_METHODS, true)) {
