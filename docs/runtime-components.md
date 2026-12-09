@@ -8,7 +8,7 @@ Dune follows a strict **zero-runtime-dependency** architecture. Instead of shipp
 
 | Component | Responsibility |
 | --- | --- |
-| `CatalogScanner` | Rejects symlinked source/feature directories and manifests; validates `feature.json` syntax, duplicate keys, concrete local writers/extensions, and `FeatureModule` contracts. |
+| `CatalogScanner` | Rejects symlinked source/feature directories and manifests; validates `feature.json` syntax, duplicate keys, concrete local writers/extensions, and `FeatureModule` contracts. For declared native lifecycle models it also checks reflected structural eligibility and literal table identity. Full finite configured getter and parent-call proof remains in the development-time AST catalog; no runtime AST engine is installed. |
 | `FeatureCatalog` | Loads and caches the catalog (`bootstrap/cache/platform.php` or `APP_PLATFORM_CACHE` in apps, in-memory cache in packages), rejecting traversal and NUL bytes in overrides and walking full path ancestors to reject symlinked caches. Native macOS `/tmp` and `/var` are permitted only when they resolve exactly to `/private/tmp` and `/private/var`; descendant symlinks remain prohibited. |
 | `FeatureModule` | Base class extended by app `FeatureServiceProvider` instances (`parent::boot()` first statement if overridden) or contract implemented by package `FeatureModule` classes. |
 | `ExtensionRegistry` | Resolves concrete extension class names declared in `feature.json` slots through Laravel's container cleanly. |
