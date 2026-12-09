@@ -97,9 +97,7 @@ final readonly class Catalog
                     if ($writerFile === false || ! str_starts_with(str_replace('\\', '/', $writerFile), $realFolder.'/')) {
                         throw new RuntimeException('Writer escapes the owning feature: '.$class);
                     }
-                    if (! isset($validated[$class])) {
-                        $validated[$class] = self::assertClass($parser, $writerFile, $class);
-                    }
+                    $validated[$class] ??= self::assertClass($parser, $writerFile, $class);
                     if (str_starts_with(substr($class, strlen($prefix)), 'Models\\')) {
                         $tables = $lifecycleTables[$class] ??= self::nativeLifecycleTables($validated[$class], $source['application']);
                         if (! in_array($resource, $tables, true)) {
@@ -132,9 +130,7 @@ final readonly class Catalog
                     if ($extensionFile === false || ! str_starts_with(str_replace('\\', '/', $extensionFile), $realFolder.'/')) {
                         throw new RuntimeException('Extension escapes the owning feature: '.$class);
                     }
-                    if (! isset($validated[$class])) {
-                        $validated[$class] = self::assertClass($parser, $extensionFile, $class);
-                    }
+                    $validated[$class] ??= self::assertClass($parser, $extensionFile, $class);
                     $seen[$class] = true;
                 }
             }

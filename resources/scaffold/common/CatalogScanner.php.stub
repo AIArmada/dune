@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace __PACKAGE_NAMESPACE__\Platform;
 
+use Illuminate\Database\Eloquent\Model;
 use ReflectionClass;
 use RuntimeException;
 use stdClass;
@@ -66,10 +67,17 @@ final class CatalogScanner
                 $owners[$resource] = $name;
                 $seen = [];
                 foreach ($classes as $class) {
-                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
+                    if (! is_string($class) || isset($seen[$class]) || ! str_starts_with($class, $prefix) || ! preg_match('/^(Actions|Persistence|Models)\\\\[A-Za-z_][A-Za-z0-9_\\\\]*$/D', substr($class, strlen($prefix)))) {
                         throw new RuntimeException('Invalid declared writer: '.$manifest);
                     }
                     $writer = self::localClass($folder, $prefix, $class);
+                    if (str_starts_with(substr($writer, strlen($prefix)), 'Models\\')) {
+                        $reflection = new ReflectionClass($writer);
+                        $parent = $reflection->getParentClass();
+                        if (! str_starts_with($resource, 'table:') || ! $reflection->isFinal() || $parent === false || $parent->getName() !== Model::class || ! array_any(['save', 'delete', 'performDeleteOnModel'], static fn (string $method): bool => $reflection->hasMethod($method) && $reflection->getMethod($method)->getDeclaringClass()->getName() === $writer)) {
+                            throw new RuntimeException('Invalid native model lifecycle writer: '.$manifest);
+                        }
+                    }
                     $seen[$writer] = true;
                     $writes[$writer][] = $resource;
                 }
