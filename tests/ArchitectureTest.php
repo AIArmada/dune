@@ -77,6 +77,17 @@ it('looks up a declared resource deterministically using the canonical project c
         $store = new Process([...$command, 'store:billing'], $project->root);
         $store->mustRun();
         expect(json_decode($store->getOutput(), true, 512, JSON_THROW_ON_ERROR)['writers'])->toBe(['App\Features\Billing\Actions\Second']);
+        $manifestPath = $project->root.'/app/Features/Billing/feature.json';
+        $manifest = $project->manifest('app/Features/Billing/feature.json');
+        $manifest['owns'] = array_reverse($manifest['owns'], true);
+        $manifest['owns']['table:invoices'] = array_reverse($manifest['owns']['table:invoices']);
+        file_put_contents($manifestPath, json_encode($manifest, JSON_THROW_ON_ERROR));
+        $reordered = new Process($command, $project->root);
+        $reordered->mustRun();
+        expect($reordered->getOutput())->toBe($all->getOutput());
+        $reorderedLookup = new Process([...$command, 'table:invoices'], $project->root);
+        $reorderedLookup->mustRun();
+        expect($reorderedLookup->getOutput())->toBe($lookup->getOutput());
         $unknown = new Process([...$command, 'table:unknown'], $project->root);
         $unknown->run();
         expect($unknown->getExitCode())->toBe(2)
@@ -2694,6 +2705,16 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
 
         file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperVal);
         file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelBase);
+        expect($runStan()->getExitCode())->toBe(0);
+
+        $manifestPath = $project->root.'/app/Features/Billing/feature.json';
+        $manifest = (string) file_get_contents($manifestPath);
+        file_put_contents($manifestPath, '{"schema":1,"name":"Billing","owns":{}}');
+        $warmRevoked = $runStan();
+        expect($warmRevoked->getExitCode())->not->toBe(0)
+            ->and($warmRevoked->getOutput().$warmRevoked->getErrorOutput())->toContain('architecture.writeOwner', 'table:invoices', 'no declared owner');
+        file_put_contents($manifestPath, $manifest);
+        expect($runStan()->getExitCode())->toBe(0);
     });
 
     duneFixture([

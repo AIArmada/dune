@@ -442,8 +442,17 @@ final readonly class Runner
     {
         $result = [];
         foreach (new CatalogSet($this->project)->catalogs as $catalog) {
-            $result[] = [...$catalog->source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $catalog->owners, 'writers' => $catalog->writers];
+            $owners = $catalog->owners;
+            $writers = $catalog->writers;
+            ksort($owners, SORT_STRING);
+            ksort($writers, SORT_STRING);
+            foreach ($writers as &$resources) {
+                sort($resources, SORT_STRING);
+            }
+            unset($resources);
+            $result[] = [...$catalog->source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $owners, 'writers' => $writers];
         }
+        usort($result, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
 
         return $result;
     }
