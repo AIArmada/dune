@@ -115,6 +115,11 @@ return new class extends Migration
             $table->id();
             $table->string('message');
         });
+        Schema::create('greeting_references', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('greeting_id')->index();
+            $table->string('message');
+        });
     }
 };
 PHP
@@ -163,6 +168,74 @@ final readonly class RenameGreeting
         if (! $greeting->saveOrFail()) {
             throw new \RuntimeException('Greeting update was cancelled.');
         }
+    }
+}
+PHP
+cat > app/Features/Greeting/Models/GreetingReference.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Models;
+use Illuminate\Database\Eloquent\Model;
+final class GreetingReference extends Model
+{
+    protected $table = 'greeting_references';
+    public $timestamps = false;
+    protected $fillable = ['greeting_id', 'message'];
+}
+PHP
+cat > app/Features/Greeting/Actions/AttachGreetingReference.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Models\Greeting;
+use App\Features\Greeting\Models\GreetingReference;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class AttachGreetingReference
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $id, string $message, bool $quiet = false): void
+    {
+        $this->db->transaction(function () use ($id, $message, $quiet): void {
+            $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+            $parent = Greeting::on($name)->whereKey($id)->sharedLock()->firstOrFail();
+            $reference = new GreetingReference(['greeting_id' => $id, 'message' => $message]);
+            $reference->setConnection($name);
+            if ($parent->getConnection() !== $this->db || $reference->getConnection() !== $this->db) {
+                throw new LogicException('Reference writes require the same resolved connection.');
+            }
+            if (! ($quiet ? $reference->saveQuietly() : $reference->save())) {
+                throw new RuntimeException('Reference creation was cancelled.');
+            }
+        });
+    }
+}
+PHP
+cat > app/Features/Greeting/Actions/DeleteGreeting.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting\Actions;
+use App\Features\Greeting\Models\Greeting;
+use Illuminate\Database\Connection;
+use LogicException;
+use RuntimeException;
+final readonly class DeleteGreeting
+{
+    public function __construct(private Connection $db) {}
+    public function handle(int $id, bool $quiet = false): void
+    {
+        $this->db->transaction(function () use ($id, $quiet): void {
+            $name = $this->db->getName() ?? throw new LogicException('A named connection is required.');
+            $parent = Greeting::on($name)->whereKey($id)->lockForUpdate()->firstOrFail();
+            if ($parent->getConnection() !== $this->db) {
+                throw new LogicException('Deletion requires the same resolved connection.');
+            }
+            if (($quiet ? $parent->deleteQuietly() : $parent->delete()) !== true) {
+                throw new RuntimeException('Greeting deletion was cancelled.');
+            }
+            $this->db->table('greeting_references')->where('greeting_id', $id)->delete();
+        });
     }
 }
 PHP
@@ -217,11 +290,104 @@ it('uses one literal owned table across migrations, query builders and Eloquent 
             ->and($connection->table('greetings')->count())->toBe(1)
             ->and(DB::getDefaultConnection())->toBe($default);
     } finally {
+        Schema::connection($name)->dropIfExists('greeting_references');
         Schema::connection($name)->dropIfExists('greetings');
         Schema::connection($name)->dropIfExists('migrations');
         DB::purge($name);
     }
 });
+PHP
+cat > tests/GreetingLifecycleTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Features\Greeting\Actions\AttachGreetingReference;
+use App\Features\Greeting\Actions\DeleteGreeting;
+use App\Features\Greeting\Actions\RecordGreeting;
+use App\Features\Greeting\Models\Greeting;
+use App\Features\Greeting\Models\GreetingReference;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+uses(Tests\TestCase::class);
+it('preserves native event vetoes and quiet operations through declared owning actions', function (): void {
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $db = DB::connection();
+    $message = 'lifecycle-'.bin2hex(random_bytes(8));
+    (new RecordGreeting($db))->handle($message);
+    $id = (int) $db->table('greetings')->where('message', $message)->value('id');
+    $attach = new AttachGreetingReference($db);
+    $delete = new DeleteGreeting($db);
+    try {
+        expect(Schema::getForeignKeys('greeting_references'))->toBe([]);
+        GreetingReference::creating(static fn (): bool => false);
+        expect(fn () => $attach->handle($id, 'veto'))->toThrow(RuntimeException::class, 'Reference creation was cancelled.')
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        $attach->handle($id, 'quiet', true);
+        Greeting::deleting(static fn (): bool => false);
+        expect(fn () => $delete->handle($id))->toThrow(RuntimeException::class, 'Greeting deletion was cancelled.')
+            ->and($db->transactionLevel())->toBe(0)
+            ->and($db->table('greetings')->where('id', $id)->exists())->toBeTrue()
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->count())->toBe(1);
+        $delete->handle($id, true);
+        expect($db->table('greetings')->where('id', $id)->exists())->toBeFalse()
+            ->and($db->table('greeting_references')->where('greeting_id', $id)->exists())->toBeFalse();
+        expect(fn () => $attach->handle($id, 'orphan', true))->toThrow(ModelNotFoundException::class);
+    } finally {
+        $db->table('greeting_references')->where('greeting_id', $id)->delete();
+        $db->table('greetings')->where('id', $id)->delete();
+    }
+});
+it('serializes native quiet reference insertion and deletion across two PostgreSQL connections', function (bool $commit): void {
+    $this->artisan('migrate', ['--force' => true])->assertSuccessful();
+    $first = DB::connection();
+    $name = 'dune_competing';
+    config(['database.connections.'.$name => config('database.connections.'.DB::getDefaultConnection())]);
+    $second = DB::connection($name);
+    $second->statement("SET lock_timeout = '500ms'");
+    $message = 'locking-'.bin2hex(random_bytes(8));
+    (new RecordGreeting($first))->handle($message);
+    $id = (int) $first->table('greetings')->where('message', $message)->value('id');
+    $attachFirst = new AttachGreetingReference($first);
+    $attachSecond = new AttachGreetingReference($second);
+    $deleteFirst = new DeleteGreeting($first);
+    $deleteSecond = new DeleteGreeting($second);
+    try {
+        $first->beginTransaction();
+        $attachFirst->handle($id, 'initial', true);
+        expect(fn () => $deleteSecond->handle($id, true))->toThrow(QueryException::class, '55P03')
+            ->and($second->transactionLevel())->toBe(0)
+            ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        $first->commit();
+        $first->beginTransaction();
+        $deleteFirst->handle($id, true);
+        expect(fn () => $attachSecond->handle($id, 'competing', true))->toThrow(QueryException::class, '55P03')
+            ->and($second->transactionLevel())->toBe(0);
+        if ($commit) {
+            $first->commit();
+            expect(fn () => $attachSecond->handle($id, 'orphan', true))->toThrow(ModelNotFoundException::class)
+                ->and($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        } else {
+            $first->rollBack();
+            $attachSecond->handle($id, 'after rollback', true);
+            expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(2);
+            $deleteSecond->handle($id, true);
+            expect($second->table('greeting_references')->where('greeting_id', $id)->count())->toBe(0);
+        }
+        expect($second->table('greetings')->where('id', $id)->exists())->toBeFalse();
+    } finally {
+        while ($first->transactionLevel() > 0) {
+            $first->rollBack();
+        }
+        while ($second->transactionLevel() > 0) {
+            $second->rollBack();
+        }
+        $first->table('greeting_references')->where('greeting_id', $id)->delete();
+        $first->table('greetings')->where('id', $id)->delete();
+        DB::purge($name);
+    }
+})->with([true, false]);
 PHP
 cat > tests/TestCase.php <<'PHP'
 <?php
@@ -269,7 +435,7 @@ vendor/bin/dune scaffold:app
 test ! -f app/Platform/FeatureCatalog.php
 vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting"]}}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting"]}}' > app/Features/Greeting/feature.json
 printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
 mkdir -p app/Features/Greeting/Extensions
 cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'
