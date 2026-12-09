@@ -10,21 +10,13 @@ it('prepares balanced neutral trials without claiming agent performance', functi
     duneFixture([], function (Project $project): void {
         $root = $project->root.'/experiment';
         $script = dirname(__DIR__).'/tools/evaluation/run.php';
-        $prepare = new Process([PHP_BINARY, $script, 'prepare', $root, dirname(__DIR__), '1', 'model-a']);
+        $prepare = new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a']);
         $prepare->mustRun();
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
-        $protocol = json_decode((string) file_get_contents($root.'/protocol.json'), true, 512, JSON_THROW_ON_ERROR);
-        expect($protocol['models'])->toBe(['model-a'])
-            ->and($protocol['repetitions'])->toBe(1)
-            ->and($protocol['harnessHashes']['tasks.json'])->toBe(hash_file('sha256', dirname(__DIR__).'/tools/evaluation/tasks.json'))
-            ->and($protocol['policyHashes']['src'])->toMatch('/^[a-f0-9]{64}$/');
-        expect($assignments)->toHaveCount(28)
-            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 7, 'guideline' => 7, 'skill' => 7, 'both' => 7]);
+        expect($assignments)->toHaveCount(8)
+            ->and(array_count_values(array_column($assignments, 'arm')))->toMatchArray(['none' => 2, 'guideline' => 2, 'skill' => 2, 'both' => 2]);
         foreach ($assignments as $trial) {
             $workspace = $root.'/workspaces/'.$trial['id'];
-            $manifest = json_decode((string) file_get_contents($workspace.'/composer.json'), true, 512, JSON_THROW_ON_ERROR);
-            expect($manifest['repositories'][0]['url'])->toBe('../../tooling')
-                ->and($manifest['repositories'][0]['options']['reference'])->toBe('config');
             expect($trial['id'])->toMatch('/^[a-f0-9]{24}$/')
                 ->and(is_file($workspace.'/AGENTS.md'))->toBe(in_array($trial['arm'], ['guideline', 'both'], true))
                 ->and(is_file($workspace.'/.agents/skills/dune-development/SKILL.md'))->toBe(in_array($trial['arm'], ['skill', 'both'], true))
@@ -38,15 +30,9 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         $score = new Process([PHP_BINARY, $script, 'score', $root]);
         $score->mustRun();
         $report = json_decode($score->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        expect($report['planned'])->toBe(28)
+        expect($report['planned'])->toBe(8)
             ->and($report['executed'])->toBe(0)
             ->and($report['groups'])->toBe([]);
-        $assignments[0]['prompt'] .= ' Unauthorized prompt alteration.';
-        file_put_contents($root.'/assignments.json', json_encode($assignments, JSON_THROW_ON_ERROR));
-        $tampered = new Process([PHP_BINARY, $script, 'score', $root]);
-        $tampered->run();
-        expect($tampered->isSuccessful())->toBeFalse()
-            ->and($tampered->getErrorOutput())->toContain('Frozen trial assignments changed.');
     });
 });
 
@@ -164,14 +150,10 @@ PHP);
 
         $root = $project->root.'/experiment';
         $script = dirname(__DIR__).'/tools/evaluation/run.php';
-        new Process([PHP_BINARY, $script, 'prepare', $root, dirname(__DIR__), '1', 'model-a'])->mustRun();
+        new Process([PHP_BINARY, $script, 'prepare', $root, '1', 'model-a'])->mustRun();
         $assignments = json_decode((string) file_get_contents($root.'/assignments.json'), true, 512, JSON_THROW_ON_ERROR);
         $trial = array_first(array_filter($assignments, static fn (array $row): bool => $row['task'] === $task['id'] && $row['arm'] === 'none'));
         file_put_contents($root.'/assignments.json', json_encode([$trial], JSON_THROW_ON_ERROR));
-        $protocolFile = $root.'/protocol.json';
-        $protocol = json_decode((string) file_get_contents($protocolFile), true, 512, JSON_THROW_ON_ERROR);
-        $protocol['assignmentHash'] = hash_file('sha256', $root.'/assignments.json');
-        file_put_contents($protocolFile, json_encode($protocol, JSON_THROW_ON_ERROR));
         $trialDir = $root.'/workspaces/'.$trial['id'];
         mkdir($trialDir.'/vendor/bin', 0775, true);
         file_put_contents($trialDir.'/vendor/autoload.php', "<?php\nrequire ".var_export(dirname(__DIR__).'/vendor/autoload.php', true).";\n");
@@ -202,85 +184,4 @@ PHP);
             ->and($report['trials'][0]['oracle'])->toBeFalse()
             ->and($report['trials'][0]['status'])->toBe('fail');
     });
-});
-
-it('compares complete paired trial matrices without counting unrun trials as failures', function (): void {
-    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
-
-    $protocol = ['models' => ['model-a'], 'tasks' => ['task-a'], 'arms' => ['both'], 'repetitions' => 3];
-    $trial = static fn (int $repeat, string $status): array => [
-        'model' => 'model-a',
-        'task' => 'task-a',
-        'arm' => 'both',
-        'repeat' => $repeat,
-        'status' => $status,
-        'protectedFilesUnchanged' => true,
-        'agentExit' => 0,
-        'gate' => true,
-        'oracle' => $status === 'pass',
-        'durationMs' => $status === 'unrun' ? null : $repeat * 100,
-    ];
-    $baseline = [$trial(1, 'fail'), $trial(2, 'pass'), $trial(3, 'unrun')];
-    $revised = [$trial(3, 'pass'), $trial(1, 'pass'), $trial(2, 'pass')];
-    $report = compareTrialOutcomes($protocol, $baseline, $revised);
-    $group = $report['groups']['["model-a","task-a","both"]'];
-    expect($group['baseline']['planned'])->toBe(3)
-        ->and($group['baseline']['executed'])->toBe(2)
-        ->and($group['baseline']['outcomes']['oracle'])->toBe(1)
-        ->and($group['baseline']['passRate'])->toBe(0.5)
-        ->and($group['baseline']['medianDurationMs'])->toBe(150)
-        ->and($group['baseline']['tokens'])->toBeNull()
-        ->and($group['pairedExecuted'])->toBe(2)
-        ->and($group['pairedGains'])->toBe(1)
-        ->and($group['pairedLosses'])->toBe(0)
-        ->and($group['pairedPassRateDifference'])->toBe(0.5)
-        ->and($group['pairedDifferenceWilsonBonferroni95']['lower'])->toBeLessThan(0.5)
-        ->and($group['pairedDifferenceWilsonBonferroni95']['upper'])->toBeGreaterThan(0.5)
-        ->and($group['revised']['passRateWilson95']['lower'])->toBeGreaterThan(0.0);
-    $unrun = [$trial(1, 'unrun'), $trial(2, 'unrun'), $trial(3, 'unrun')];
-    $missing = compareTrialOutcomes($protocol, $unrun, $revised)['groups']['["model-a","task-a","both"]'];
-    expect($missing['baseline']['passRate'])->toBeNull()
-        ->and($missing['baseline']['passRateWilson95'])->toBeNull()
-        ->and($missing['pairedDifferenceWilsonBonferroni95'])->toBeNull();
-    expect(fn () => compareTrialOutcomes($protocol, array_slice($baseline, 0, 2), $revised))->toThrow(RuntimeException::class, 'matrix is incomplete')
-        ->and(fn () => compareTrialOutcomes($protocol, [$baseline[0], $baseline[0], $baseline[2]], $revised))->toThrow(RuntimeException::class, 'duplicate comparison trial');
-});
-
-it('counterbalances matched policy trials and rejects altered pair schedules', function (): void {
-    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
-
-    $protocol = ['models' => ['model-a'], 'tasks' => ['task-a'], 'arms' => ['both'], 'repetitions' => 4];
-    $trials = static fn (string $prefix): array => array_map(static fn (int $repeat): array => ['id' => $prefix.$repeat, 'model' => 'model-a', 'task' => 'task-a', 'arm' => 'both', 'repeat' => $repeat], range(1, 4));
-    $baseline = $trials('b');
-    $revised = array_reverse($trials('r'));
-    $schedule = pairedTrialSchedule($protocol, $baseline, $revised);
-    expect($schedule)->toHaveCount(4)
-        ->and(array_count_values(array_column($schedule, 'first')))->toMatchArray(['baseline' => 2, 'revised' => 2]);
-    foreach ($schedule as $pair) {
-        expect(substr($pair['baseline'], 1))->toBe(substr($pair['revised'], 1));
-    }
-    validatePairSchedule(pairedTrialSchedule($protocol, $baseline, $revised), $schedule);
-    $bad = $schedule;
-    $bad[0]['revised'] = 'unmatched';
-    expect(fn () => validatePairSchedule($schedule, $bad))->toThrow(RuntimeException::class, 'does not match');
-    $bad = $schedule;
-    $bad[1]['first'] = $bad[0]['first'];
-    expect(fn () => validatePairSchedule($schedule, $bad))->toThrow(RuntimeException::class, 'must alternate');
-});
-
-it('reports only observed adapter telemetry and leaves absent measurements unavailable', function (): void {
-    require_once dirname(__DIR__).'/tools/evaluation/comparison.php';
-
-    $report = summarizeComparisonTrials([
-        ['status' => 'pass', 'durationMs' => 100, 'telemetry' => ['toolCalls' => 0, 'inputTokens' => 100], 'firstAttempt' => ['status' => 'fail']],
-        ['status' => 'pass', 'durationMs' => 200, 'telemetry' => ['toolCalls' => 4, 'inputTokens' => 200, 'outputTokens' => 10]],
-        ['status' => 'unrun'],
-    ]);
-    expect($report['toolCalls'])->toBe(['reportedTrials' => 2, 'total' => 4])
-        ->and($report['tokens']['input'])->toBe(['reportedTrials' => 2, 'total' => 300])
-        ->and($report['tokens']['output'])->toBe(['reportedTrials' => 1, 'total' => 10])
-        ->and($report['humanInterventions'])->toBeNull()
-        ->and($report['firstAttemptsObserved'])->toBe(1)
-        ->and($report['firstAttemptsPassed'])->toBe(0)
-        ->and($report['firstAttemptPassRate'])->toBe(0);
 });

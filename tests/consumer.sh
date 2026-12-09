@@ -500,6 +500,7 @@ vendor/bin/dune install
 vendor/bin/dune sync
 vendor/bin/dune doctor
 sha256sum -c native-context-before.txt
+# Verify the generated consumer workflow contract; actual service version is asserted by the live PostgreSQL tests.
 grep -F 'image: postgres:19' .github/workflows/dune.yml
 grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
@@ -711,7 +712,10 @@ grep -F '.dune/phpstan.neon' drift.log
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
-php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("laravel/boost") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+test ! -e vendor/aiarmada/dune
+test ! -e vendor/laravel/boost
+php -r '$packages = require "bootstrap/cache/packages.php"; if (isset($packages["aiarmada/dune"]) || isset($packages["laravel/boost"])) { exit(1); }'
 php artisan route:list --json | grep -F 'greeting'
 php artisan platform:cache
 php artisan route:list --json | grep -F 'greeting'

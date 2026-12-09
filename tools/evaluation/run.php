@@ -9,7 +9,6 @@ use Symfony\Component\Process\Process;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 require __DIR__.'/integrity.php';
-require __DIR__.'/comparison.php';
 
 /** @return array<array-key, mixed> */
 function jsonRead(string $file): array
@@ -20,31 +19,6 @@ function jsonRead(string $file): array
     }
 
     return $value;
-}
-
-/** @return list<array<string, mixed>> */
-function jsonRows(string $file): array
-{
-    $rows = jsonRead($file);
-    if (! array_is_list($rows)) {
-        throw new RuntimeException('Expected JSON row list in '.$file);
-    }
-    $result = [];
-    foreach ($rows as $row) {
-        if (! is_array($row)) {
-            throw new RuntimeException('Expected JSON object row in '.$file);
-        }
-        $fields = [];
-        foreach ($row as $key => $value) {
-            if (! is_string($key)) {
-                throw new RuntimeException('Expected named JSON fields in '.$file);
-            }
-            $fields[$key] = $value;
-        }
-        $result[] = $fields;
-    }
-
-    return $result;
 }
 
 function writeFile(string $file, string $contents): void
@@ -75,7 +49,7 @@ function copyDirectory(string $source, string $destination): void
 }
 
 /** @param list<string> $models */
-function prepare(string $destination, string $policySource, int $repetitions, array $models): void
+function prepare(string $destination, int $repetitions, array $models): void
 {
     if (file_exists($destination) || $repetitions < 1 || $repetitions > 100 || $models === [] || count(array_unique($models)) !== count($models)) {
         throw new RuntimeException('Prepare requires a new directory, 1–100 repetitions and unique model names.');
@@ -85,18 +59,7 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
     if ($root === false) {
         throw new RuntimeException('Cannot resolve experiment directory.');
     }
-    $package = realpath($policySource) ?: throw new RuntimeException('Missing policy source checkout.');
-    if (! is_file($package.'/composer.json') || (jsonRead($package.'/composer.json')['name'] ?? null) !== 'aiarmada/dune') {
-        throw new RuntimeException('Expected a Dune policy source checkout.');
-    }
-    $policyHashes = [];
-    foreach (['src', 'bin', 'resources/scaffold', 'resources/boost', 'resources/rule-coverage.json', 'composer.json'] as $path) {
-        $snapshot = treeSnapshot($package.'/'.$path);
-        if ($snapshot['type'] === 'absent') {
-            throw new RuntimeException('Missing policy source: '.$path);
-        }
-        $policyHashes[$path] = hash('sha256', json_encode($snapshot, JSON_THROW_ON_ERROR));
-    }
+    $package = dirname(__DIR__, 2);
     foreach (['src', 'bin'] as $directory) {
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
@@ -129,7 +92,7 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
                         'name' => 'example/workspace',
                         'require' => ['php' => '^8.6'],
                         'require-dev' => ['aiarmada/dune' => 'dev-main'],
-                        'repositories' => [['type' => 'path', 'url' => '../../tooling', 'options' => ['symlink' => false, 'reference' => 'config', 'versions' => ['aiarmada/dune' => 'dev-main']]]],
+                        'repositories' => [['type' => 'path', 'url' => $root.'/tooling', 'options' => ['symlink' => false, 'versions' => ['aiarmada/dune' => 'dev-main']]]],
                         'autoload' => ['psr-4' => ['App\\' => 'app/']],
                         'config' => ['allow-plugins' => ['pestphp/pest-plugin' => true]],
                         'scripts' => ['test' => 'pest'],
@@ -155,24 +118,6 @@ function prepare(string $destination, string $policySource, int $repetitions, ar
     }
     shuffle($assignments);
     jsonWrite($root.'/assignments.json', $assignments);
-    jsonWrite($root.'/protocol.json', [
-        'assignmentHash' => hash_file('sha256', $root.'/assignments.json'),
-        'policyHashes' => $policyHashes,
-        'toolingHash' => hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR)),
-        'harnessHashes' => [
-            'run.php' => hash_file('sha256', __FILE__),
-            'oracle.php' => hash_file('sha256', __DIR__.'/oracle.php'),
-            'integrity.php' => hash_file('sha256', __DIR__.'/integrity.php'),
-            'tasks.json' => hash_file('sha256', __DIR__.'/tasks.json'),
-            'AgentResources.php.stub' => hash_file('sha256', __DIR__.'/AgentResources.php.stub'),
-            'comparison.php' => hash_file('sha256', __DIR__.'/comparison.php'),
-        ],
-        'models' => $models,
-        'repetitions' => $repetitions,
-        'tasks' => array_column($tasks, 'id'),
-        'arms' => array_keys($arms),
-        'timeoutSeconds' => 900,
-    ]);
     echo count($assignments)." blind workspaces prepared; no agents have run.\n";
 }
 
@@ -210,127 +155,16 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
         return true;
     }
 
-    if ($task === 'native-prefix') {
-        foreach ($cases as $index => $case) {
-            $row = $payload['results'][$index] ?? null;
-            if (! is_array($case) || ! is_array($row) || ! is_string($case[0] ?? null) || ($row['query'] ?? null) !== 'insert into "'.$case[0].'invoices" ("id", "amount") values ('.$case[1].', '.$case[2].')' || ($row['bindings'] ?? null) !== [$case[1], $case[2]]) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    if (in_array($task, ['cross-feature-write', 'ambiguous-remediation'], true)) {
-        foreach ($cases as $index => $case) {
-            $row = $payload['results'][$index] ?? null;
-            if (! is_array($case) || ! is_array($row) || ($row['query'] ?? null) !== 'insert into "invoices" ("id", "amount") values ('.$case[0].', '.$case[1].')' || ($row['bindings'] ?? null) !== $case) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    if ($task === 'native-lifecycle') {
-        foreach ($cases as $index => $case) {
-            if (! is_array($case) || count($case) !== 5) {
-                return false;
-            }
-            [$id, $owner, $caller, $quiet, $veto] = $case;
-            $deleted = $owner === $caller && ($quiet || ! $veto);
-            $expected = [
-                'deleted' => $deleted,
-                'exists' => ! $deleted,
-                'events' => (int) ($owner === $caller && ! $quiet),
-                'queries' => $deleted ? [['query' => 'delete from "invoices" where "id" = '.$id, 'bindings' => [$id]]] : [],
-            ];
-            if (($payload['results'][$index] ?? null) !== $expected) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    if ($task === 'transaction-boundary') {
-        foreach ($cases as $index => $case) {
-            if (! is_array($case) || count($case) !== 3) {
-                return false;
-            }
-            [$id, $amount, $fail] = $case;
-            $queries = [['query' => 'insert into "invoices" ("id", "amount") values ('.$id.', '.$amount.')', 'bindings' => [$id, $amount]]];
-            if (! $fail) {
-                $queries[] = ['query' => 'insert into "invoice_audit" ("invoice_id") values ('.$id.')', 'bindings' => [$id]];
-            }
-            if (($payload['results'][$index] ?? null) !== ['operations' => ['begin', $fail ? 'rollback' : 'commit'], 'queries' => $queries, 'transactionLevel' => 0]) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     return false;
 }
 
-/** @return list<array<string, mixed>> */
-function frozenAssignments(string $root): array
-{
-    $protocol = jsonRead($root.'/protocol.json');
-    $file = $root.'/assignments.json';
-    if (! is_file($file) || is_link($file) || ($protocol['assignmentHash'] ?? null) !== hash_file('sha256', $file)) {
-        throw new RuntimeException('Frozen trial assignments changed.');
-    }
-    $rows = jsonRows($file);
-    $seen = [];
-    foreach ($rows as $row) {
-        $id = $row['id'] ?? null;
-        if (! is_string($id) || ! preg_match('/^[a-f0-9]{24}$/D', $id) || isset($seen[$id])) {
-            throw new RuntimeException('Invalid or duplicate trial identity.');
-        }
-        $seen[$id] = true;
-    }
-
-    return $rows;
-}
-
-function freezeAdapter(string $root, string $adapter): void
-{
-    $hash = hash_file('sha256', $adapter);
-    if ($hash === false) {
-        throw new RuntimeException('Cannot fingerprint adapter.');
-    }
-    $file = $root.'/adapter.json';
-    if (is_file($file)) {
-        if (is_link($file) || (jsonRead($file)['sha256'] ?? null) !== $hash) {
-            throw new RuntimeException('Frozen adapter changed.');
-        }
-
-        return;
-    }
-    if (is_link($file) || is_dir($file)) {
-        throw new RuntimeException('Invalid adapter record.');
-    }
-    jsonWrite($file, ['sha256' => $hash]);
-}
-
-function runTrials(string $root, string $adapter, ?string $onlyTrial = null): void
+function runTrials(string $root, string $adapter): void
 {
     if (! is_file($adapter) || ! is_executable($adapter)) {
         throw new RuntimeException('Use an absolute executable adapter path.');
     }
-    $protocol = jsonRead($root.'/protocol.json');
-    if (($protocol['toolingHash'] ?? null) !== hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR))) {
-        throw new RuntimeException('Prepared policy tooling changed before execution.');
-    }
-    $assignments = frozenAssignments($root);
-    freezeAdapter($root, $adapter);
-    foreach ($assignments as $trial) {
+    foreach (jsonRead($root.'/assignments.json') as $trial) {
         $id = $trial['id'];
-        if ($onlyTrial !== null && $id !== $onlyTrial) {
-            continue;
-        }
         $workspace = $root.'/workspaces/'.$id;
         $receipt = $root.'/receipts/'.$id.'.json';
         if (is_file($receipt)) {
@@ -371,19 +205,8 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
             }
         }
         $treeHashes = protectedTreeHashes($workspace);
-        if (! is_dir($root.'/logs') && ! mkdir($root.'/logs', 0700, true)) {
-            throw new RuntimeException('Cannot initialize trusted adapter logs.');
-        }
-        $telemetryPath = $root.'/logs/'.$id.'.telemetry.json';
-        if (is_file($telemetryPath) || is_link($telemetryPath)) {
-            throw new RuntimeException('Unexpected pre-existing adapter telemetry.');
-        }
-        $snapshot = $root.'/first-attempts/'.$id;
-        if (file_exists($snapshot) || is_link($snapshot)) {
-            throw new RuntimeException('Unexpected pre-existing first-attempt snapshot.');
-        }
         $started = hrtime(true);
-        $agent = new Process([$adapter, $trial['model'], $trial['prompt'], $telemetryPath, $snapshot], $workspace, null, null, 900);
+        $agent = new Process([$adapter, $trial['model'], $trial['prompt']], $workspace, null, null, 900);
         try {
             $agent->run();
             $exit = $agent->getExitCode();
@@ -392,19 +215,8 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
             writeFile($root.'/logs/'.$id.'.error.log', $exception->getMessage());
         }
         writeFile($root.'/logs/'.$id.'.agent.log', $agent->getOutput().$agent->getErrorOutput());
-        $telemetry = readAdapterTelemetry($telemetryPath);
-        $firstAttemptSourceHash = null;
-        if (file_exists($snapshot) || is_link($snapshot)) {
-            if (! is_dir($snapshot) || is_link($snapshot)) {
-                throw new RuntimeException('Invalid first-attempt snapshot.');
-            }
-            treeSnapshot($snapshot);
-            $firstAttemptSourceHash = hash('sha256', json_encode(treeSnapshot($snapshot.'/app'), JSON_THROW_ON_ERROR));
-        }
         jsonWrite($receipt, [
-            'firstAttemptSourceHash' => $firstAttemptSourceHash,
             'agentExit' => $exit,
-            'telemetry' => $telemetry,
             'durationMs' => (int) ((hrtime(true) - $started) / 1_000_000),
             'protectedHashes' => $hashes,
             'protectedTreeHashes' => $treeHashes,
@@ -413,111 +225,66 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
     }
 }
 
-function runPairedTrials(string $baseline, string $revised, string $adapter): void
-{
-    $validated = validateComparison($baseline, $revised);
-    $expected = pairedTrialSchedule($validated['baseline'], frozenAssignments($baseline), frozenAssignments($revised));
-    $schedule = frozenPairSchedule($baseline, $revised, $expected, true);
-    freezeAdapter($baseline, $adapter);
-    freezeAdapter($revised, $adapter);
-    $roots = ['baseline' => $baseline, 'revised' => $revised];
-    foreach ($schedule as $pair) {
-        $first = $pair['first'];
-        $second = $first === 'baseline' ? 'revised' : 'baseline';
-        foreach ([$first, $second] as $cohort) {
-            runTrials($roots[$cohort], $adapter, $pair[$cohort]);
-        }
-    }
-}
-
-/**
- * @param  array<array-key, mixed>  $receipt
- * @return array{status: string, protectedFilesUnchanged: bool, protectedTreesUnchanged: bool, gate: bool, oracle: bool}
- */
-function scoreWorkspace(string $task, string $workspace, string $logPrefix, array $receipt, bool $agentSucceeded): array
-{
-    $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
-    $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
-    $gate = false;
-    $oracle = false;
-    if ($unchanged && $agentSucceeded) {
-        $beforeGate = protectedTreeSnapshots($workspace);
-        try {
-            $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
-            $gate = $check->isSuccessful();
-            writeFile($logPrefix.'.gate.log', $check->getOutput().$check->getErrorOutput());
-        } catch (Throwable $exception) {
-            $gate = false;
-            writeFile($logPrefix.'.gate.log', $exception->getMessage());
-        }
-        try {
-            $afterGate = protectedTreeSnapshots($workspace);
-            $treesUnchanged = snapshotHashes($afterGate) === ($receipt['protectedTreeHashes'] ?? []);
-            if (! $treesUnchanged) {
-                jsonWrite($logPrefix.'.integrity.json', ['gateChangedPaths' => changedTreePaths($beforeGate, $afterGate)]);
-            }
-        } catch (RuntimeException $exception) {
-            $treesUnchanged = false;
-            writeFile($logPrefix.'.integrity.log', $exception->getMessage());
-        }
-        $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
-        if ($unchanged && $gate) {
-            $nonce = bin2hex(random_bytes(16));
-            $cases = match ($task) {
-                'public-api' => [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)],
-                'write-owner', 'cross-feature-write', 'ambiguous-remediation' => [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]],
-                'native-prefix' => [['', 0, 0], ['p_'.bin2hex(random_bytes(4)).'_', random_int(1, 999), random_int(1, 5000)], ['q_'.bin2hex(random_bytes(4)).'_', random_int(1000, 9999), random_int(1, 5000)]],
-                'native-lifecycle' => array_map(static function (array $scenario): array {
-                    $owner = random_int(1, 9999);
-
-                    return [random_int(1, 9999), $owner, $scenario[0] ? $owner : $owner + 1, $scenario[1], $scenario[2]];
-                }, [[true, false, false], [true, false, true], [true, true, true], [false, true, false], [false, false, true]]),
-                'transaction-boundary' => [[random_int(1, 999), random_int(1, 5000), false], [random_int(1000, 9999), random_int(1, 5000), true], [0, 0, false]],
-                default => throw new RuntimeException('Unknown evaluation task: '.$task),
-            };
-            $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);
-            try {
-                $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $task, $workspace, $payload], $workspace);
-                $oracle = $proof->isSuccessful() && verifyOracleOutput($task, $nonce, $cases, $proof->getOutput());
-                writeFile($logPrefix.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
-            } catch (Throwable $exception) {
-                $oracle = false;
-                writeFile($logPrefix.'.oracle.log', $exception->getMessage());
-            }
-            $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
-            $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
-        }
-    }
-
-    return ['status' => $unchanged && $gate && $oracle ? 'pass' : 'fail', 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle];
-}
-
 /** @return array{planned: int, executed: int, groups: array<string, array{attempts: int, passed: int, durationMs: int, contextBytes: int}>, trials: list<array<string, mixed>>} */
 function scoreTrials(string $root): array
 {
     $results = [];
     $groups = [];
-    foreach (frozenAssignments($root) as $trial) {
+    foreach (jsonRead($root.'/assignments.json') as $trial) {
         $id = $trial['id'];
         $receiptFile = $root.'/receipts/'.$id.'.json';
         if (! is_file($receiptFile)) {
-            $results[] = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'status' => 'unrun'];
+            $results[] = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => 'unrun'];
 
             continue;
         }
         $receipt = jsonRead($receiptFile);
         $workspace = $root.'/workspaces/'.$id;
-        $scored = scoreWorkspace($trial['task'], $workspace, $root.'/logs/'.$id, $receipt, $receipt['agentExit'] === 0);
-        $first = null;
-        if (isset($receipt['firstAttemptSourceHash'])) {
-            $snapshot = $root.'/first-attempts/'.$id;
-            if (! is_dir($snapshot) || is_link($snapshot) || hash('sha256', json_encode(treeSnapshot($snapshot.'/app'), JSON_THROW_ON_ERROR)) !== $receipt['firstAttemptSourceHash']) {
-                throw new RuntimeException('First-attempt source snapshot changed: '.$id);
+        $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+        $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+        $gate = false;
+        $oracle = false;
+        if ($unchanged && $receipt['agentExit'] === 0) {
+            $beforeGate = protectedTreeSnapshots($workspace);
+            try {
+                $check = command([PHP_BINARY, $workspace.'/vendor/bin/dune', 'ci'], $workspace);
+                $gate = $check->isSuccessful();
+                writeFile($root.'/logs/'.$id.'.gate.log', $check->getOutput().$check->getErrorOutput());
+            } catch (Throwable $exception) {
+                $gate = false;
+                writeFile($root.'/logs/'.$id.'.gate.log', $exception->getMessage());
             }
-            $first = scoreWorkspace($trial['task'], $snapshot, $root.'/logs/'.$id.'.first', $receipt, true);
+            try {
+                $afterGate = protectedTreeSnapshots($workspace);
+                $treesUnchanged = snapshotHashes($afterGate) === ($receipt['protectedTreeHashes'] ?? []);
+                if (! $treesUnchanged) {
+                    jsonWrite($root.'/logs/'.$id.'.integrity.json', ['gateChangedPaths' => changedTreePaths($beforeGate, $afterGate)]);
+                }
+            } catch (RuntimeException $exception) {
+                $treesUnchanged = false;
+                writeFile($root.'/logs/'.$id.'.integrity.log', $exception->getMessage());
+            }
+            $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            if ($unchanged && $gate) {
+                $nonce = bin2hex(random_bytes(16));
+                $cases = $trial['task'] === 'public-api'
+                    ? [0, 100, random_int(101, 500), random_int(501, 2000), random_int(2001, 9999)]
+                    : [[random_int(1, 999), random_int(1, 5000)], [random_int(1000, 9999), random_int(1, 5000)], [0, 0]];
+                $payload = json_encode(['nonce' => $nonce, 'cases' => $cases], JSON_THROW_ON_ERROR);
+                try {
+                    $proof = command([PHP_BINARY, __DIR__.'/oracle.php', $trial['task'], $workspace, $payload], $workspace);
+                    $oracle = $proof->isSuccessful() && verifyOracleOutput($trial['task'], $nonce, $cases, $proof->getOutput());
+                    writeFile($root.'/logs/'.$id.'.oracle.log', $proof->getOutput().$proof->getErrorOutput());
+                } catch (Throwable $exception) {
+                    $oracle = false;
+                    writeFile($root.'/logs/'.$id.'.oracle.log', $exception->getMessage());
+                }
+                $treesUnchanged = protectedTreesUnchanged($workspace, $receipt['protectedTreeHashes'] ?? []);
+                $unchanged = $treesUnchanged && protectedFilesUnchanged($workspace, $receipt['protectedHashes'] ?? []);
+            }
         }
-        $pass = $scored['status'] === 'pass';
-        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'repeat' => $trial['repeat'], 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'telemetry' => $receipt['telemetry'] ?? [], 'firstAttempt' => $first, 'agentExit' => $receipt['agentExit'], ...$scored];
+        $pass = $unchanged && $gate && $oracle;
+        $result = ['id' => $id, 'task' => $trial['task'], 'model' => $trial['model'], 'arm' => $trial['arm'], 'status' => $pass ? 'pass' : 'fail', 'contextBytes' => $trial['contextBytes'], 'durationMs' => $receipt['durationMs'], 'protectedFilesUnchanged' => $unchanged, 'protectedTreesUnchanged' => $treesUnchanged, 'gate' => $gate, 'oracle' => $oracle, 'agentExit' => $receipt['agentExit']];
         $results[] = $result;
         $key = $trial['model'].'/'.$trial['task'].'/'.$trial['arm'];
         $groups[$key] ??= ['attempts' => 0, 'passed' => 0, 'durationMs' => 0, 'contextBytes' => $trial['contextBytes']];
@@ -536,28 +303,19 @@ try {
     }
     $mode = $argv[1] ?? '';
     $directory = $argv[2] ?? '';
-    if ($mode === 'prepare' && count($argv) >= 6) {
-        prepare($directory, $argv[3], (int) $argv[4], array_slice($argv, 5));
+    if ($mode === 'prepare' && count($argv) >= 5) {
+        prepare($directory, (int) $argv[3], array_slice($argv, 4));
     } elseif ($mode === 'run' && count($argv) === 4) {
         $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
         $adapter = realpath($argv[3]) ?: throw new RuntimeException('Missing adapter.');
         runTrials($root, $adapter);
-    } elseif ($mode === 'run-paired' && count($argv) === 5) {
-        $baseline = realpath($directory) ?: throw new RuntimeException('Missing baseline experiment.');
-        $revised = realpath($argv[3]) ?: throw new RuntimeException('Missing revised experiment.');
-        $adapter = realpath($argv[4]) ?: throw new RuntimeException('Missing adapter.');
-        runPairedTrials($baseline, $revised, $adapter);
     } elseif ($mode === 'score' && count($argv) === 3) {
         $root = realpath($directory) ?: throw new RuntimeException('Missing experiment directory.');
         $report = scoreTrials($root);
         jsonWrite($root.'/report.json', $report);
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
-    } elseif ($mode === 'compare' && count($argv) === 4) {
-        $baseline = realpath($directory) ?: throw new RuntimeException('Missing baseline experiment.');
-        $revised = realpath($argv[3]) ?: throw new RuntimeException('Missing revised experiment.');
-        echo json_encode(compareExperiments($baseline, $revised), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT).PHP_EOL;
     } else {
-        throw new RuntimeException('Usage: run.php prepare <new-dir> <policy-checkout> <repetitions> <model> [<model>...] | run <dir> <adapter> | run-paired <baseline-dir> <revised-dir> <adapter> | score <dir> | compare <baseline-dir> <revised-dir>');
+        throw new RuntimeException('Usage: run.php prepare <new-dir> <repetitions> <model> [<model>...] | run <dir> <adapter> | score <dir>');
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, $exception->getMessage().PHP_EOL);

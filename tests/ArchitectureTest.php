@@ -410,6 +410,56 @@ it('rejects live database table prefix mutation while retaining configured conne
     });
 });
 
+it('rejects stock Laravel grammar and temporary prefix retargeting including indirect calls', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Retarget.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Grammars\Grammar as QueryGrammar;
+use Illuminate\Database\Schema\Grammars\Grammar as SchemaGrammar;
+use Illuminate\Support\Facades\DB;
+final readonly class Retarget {
+    public function direct(Connection $db, QueryGrammar $query, SchemaGrammar $schema): void {
+        $db->getQueryGrammar()->setTablePrefix('other_');
+        $schema->setTablePrefix('other_');
+        $db->setQueryGrammar($query);
+        $db->setSchemaGrammar($schema);
+        DB::setTablePrefix('other_');
+    }
+    public function temporary(Connection $db): mixed {
+        return $db->withoutTablePrefix(static fn (): int => 1);
+    }
+    public function firstClass(Connection $db): \Closure {
+        return $db->getQueryGrammar()->setTablePrefix(...);
+    }
+    public function temporaryCallable(Connection $db): \Closure {
+        return $db->withoutTablePrefix(...);
+    }
+    public function capture(QueryGrammar $grammar): \Closure {
+        return \Closure::fromCallable([$grammar, 'setTablePrefix']);
+    }
+    public function dynamic(Connection $db): void {
+        call_user_func([$db, 'setTablePrefix'], 'other_');
+    }
+    public function unknown(mixed $db): void {
+        $db->setTablePrefix('other_');
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Retarget.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 11, 'architecture.writeOwner'));
+    });
+});
+
 it('rejects quiet native writes outside an owning action and abstract model persistence declarations', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
@@ -2151,6 +2201,7 @@ PHP,
             ->and($partialErrors)->toHaveCount(1)
             ->and($partialErrors[0]['message'] ?? '')->toContain('store:local')
             ->and($issueErrors)->toHaveCount(14)
+            ->and(implode("\n", array_column($issueErrors, 'message')))->toContain('Unregistered durable mutation of store:billing, store:local.')
             ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner']);
     });
 });
@@ -2693,6 +2744,7 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
                 'analyse',
                 '--configuration=.dune/test-phpstan.neon',
                 '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+                '--error-format=json',
                 '--no-progress',
                 'app',
             ], $project->root);
