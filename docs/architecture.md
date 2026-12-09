@@ -4,6 +4,12 @@ Laravel gives teams tremendous freedom—which makes it easy for unrelated modul
 
 ---
 
+## Agent-first objective
+
+Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety to accommodate arbitrary Laravel patterns or add indirection solely to satisfy a diagnostic.
+
+The measure of a rule is whether it reduces agent decision space while preserving Laravel-native correctness and verifiable security. A required invariant that cannot be represented by the active rules must be escalated with a concrete reproduction, not bypassed. Proposed policy changes do not alter current enforcement.
+
 ## Five core design principles
 
 1. **Make the locally obvious path the globally safe path.** Entrypoints inject explicit concrete Actions (`App\Features\Billing\Actions\IssueInvoice`) rather than reaching into the service container dynamically.
