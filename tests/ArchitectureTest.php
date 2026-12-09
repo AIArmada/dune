@@ -988,6 +988,18 @@ it('preserves JSON object and array shapes when installing Composer scripts', fu
     });
 });
 
+it('rejects PHPCS disable and ignore directives even in permitted contract docblocks', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $path = $project->root.'/app/Features/Billing/Api/InvoiceId.php';
+        expect(implode("\n", new Architecture($project)->check()))->not->toContain('[no-suppression]');
+
+        foreach (['phpcs:disable', 'phpcs:ignore'] as $directive) {
+            file_put_contents($path, '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; /** @param string $id '.$directive.' */ final readonly class InvoiceId { public function __construct(public string $id) {} }');
+            expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]');
+        }
+    });
+});
+
 it('accepts contract annotations and manifest-backed feature configuration without permitting suppressions', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Config/billing.php' => '<?php declare(strict_types=1); return ["enabled" => env("BILLING_ENABLED")];',
