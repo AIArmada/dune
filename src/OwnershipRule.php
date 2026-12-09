@@ -11,6 +11,7 @@ use Illuminate\Contracts\Cache\Store;
 use Illuminate\Contracts\Database\Query\Expression as ExpressionContract;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Contracts\Redis\Connection as RedisConnection;
+use Illuminate\Database\Capsule\Manager as CapsuleManager;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
@@ -27,6 +28,7 @@ use Illuminate\Database\Schema\Builder as SchemaBuilder;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
 use Illuminate\Redis\RedisManager;
+use Illuminate\Support\Enumerable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
@@ -48,6 +50,7 @@ use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use PHPStan\Type\Constant\ConstantIntegerType;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\Type;
 use PHPStan\Type\TypeCombinator;
@@ -78,7 +81,24 @@ final class OwnershipRule implements Rule
         'settable', 'settouchedrelations', 'statement', 'unprepared', 'affectingstatement',
     ];
 
-    private const array CONNECTION_RETARGETING_METHODS = ['settableprefix', 'withouttableprefix', 'withtableprefix', 'setquerygrammar', 'setschemagrammar'];
+    private const array CONNECTION_RETARGETING_METHODS = ['settableprefix', 'withouttableprefix', 'setquerygrammar', 'setschemagrammar'];
+
+    private const array FUNCTION_CALLBACK_POSITIONS = [
+        'call_user_func' => 0,
+        'call_user_func_array' => 0,
+        'array_map' => 0,
+        'array_filter' => 1,
+        'array_walk' => 1,
+        'array_walk_recursive' => 1,
+        'array_reduce' => 1,
+        'usort' => 1,
+        'uasort' => 1,
+        'uksort' => 1,
+        'preg_replace_callback' => 1,
+        'tap' => 1,
+    ];
+
+    private const array COLLECTION_CALLBACK_METHODS = ['each', 'eachspread', 'map', 'mapspread', 'mapwithkeys', 'flatmap', 'filter', 'reject', 'reduce', 'tap'];
 
     private const array STORE_METHODS = [
         'put', 'putfile', 'putfileas', 'set', 'setex', 'setnx', 'mset', 'hset', 'hmset', 'hdel', 'del',
@@ -252,12 +272,22 @@ final class OwnershipRule implements Rule
             }
         }
 
+        if ($inRuntime && $method !== null && in_array($method, self::COLLECTION_CALLBACK_METHODS, true) && $this->isA($this->receiverType($node, $scope), [Enumerable::class])) {
+            $argument = $this->targetArgument($node, 'callback');
+            if ($argument !== null) {
+                $errors = $this->checkCallableTarget($argument->value, $scope);
+                if ($errors !== []) {
+                    return $errors;
+                }
+            }
+        }
+
         if ($method !== null && ! in_array($method, [...self::SQL_READS, 'fromquery', 'when', 'unless', 'tap', 'pipe'], true) && ! isset(self::SQL_FRAGMENTS[$method]) && ! in_array($method, self::DB_METHODS, true) && ! in_array($method, self::STORE_METHODS, true) && ! in_array($method, self::SCHEMA_METHODS, true) && ! in_array($method, [...self::NATIVE_PDO_METHODS, ...self::RETARGETING_METHODS, ...self::CONNECTION_RETARGETING_METHODS], true)) {
             return [];
         }
 
         $type = $this->receiverType($node, $scope);
-        $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class]);
+        $dbReceiver = $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class, Factory::class]);
         $storeReceiver = $this->isA($type, [Repository::class, Store::class, Filesystem::class, RedisConnectionImplementation::class, RedisConnection::class, RedisManager::class, CacheManager::class, FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class]);
         $schemaReceiver = $this->isA($type, [SchemaBuilder::class, Schema::class]);
         $nativeReceiver = $this->isA($type, [PDO::class, PDOStatement::class]);
@@ -273,7 +303,7 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $connection = $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]);
+        $connection = $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class]);
         if ($inRuntime && $this->isConnectionRetargeting($method, $type)) {
             $message = $node->isFirstClassCallable()
                 ? 'Do not capture live database connection or grammar retargeting methods as first-class callables. Configure table prefixes and grammars at deployment.'
@@ -471,44 +501,31 @@ final class OwnershipRule implements Rule
     /** @return list<IdentifierRuleError> */
     private function checkDynamicFunctionCallable(Node\Expr\FuncCall $node, Scope $scope, bool $inRuntime): array
     {
-        if (! $inRuntime || ! $node->name instanceof Node\Name || count($node->name->getParts()) !== 1) {
+        if (! $inRuntime) {
             return [];
         }
-        $function = $node->name->toLowerString();
-        if (! in_array($function, ['call_user_func', 'call_user_func_array'], true)) {
-            return [];
-        }
-        $argument = $this->targetArgumentFromArgs($node->args, 'callback');
-        if ($argument === null) {
-            return [];
-        }
-
-        return $this->checkCallableTarget($argument->value, $scope);
-    }
-
-    /** @return list<IdentifierRuleError> */
-    private function checkCallableTarget(Node\Expr $expr, Scope $scope): array
-    {
-        if ($expr instanceof Node\Expr\Array_ && count($expr->items) === 2) {
-            $first = $expr->items[0]->value;
-            $second = $expr->items[1]->value;
-            $receiverType = $this->callableReceiverType($first, $scope);
-            $method = $this->constantString($scope->getType($second));
-            if (($method !== null && $this->isConnectionRetargeting(strtolower($method), $receiverType)) || ($this->isDurableReceiver($receiverType) && ($method === null || $this->isSensitiveCallableMethod(strtolower($method), $receiverType)))) {
-                return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+        if ($node->name instanceof Node\Name) {
+            if (! $this->reflectionProvider->hasFunction($node->name, $scope)) {
+                return [];
             }
-
-            return [];
+            $functions = [strtolower($this->reflectionProvider->getFunction($node->name, $scope)->getName())];
+        } else {
+            $errors = $this->checkCallableTarget($node->name, $scope);
+            if ($errors !== []) {
+                return $errors;
+            }
+            $functions = array_map(static fn ($name): string => strtolower(ltrim($name->getValue(), '\\')), $scope->getType($node->name)->getConstantStrings());
         }
-
-        $literal = $this->constantString($scope->getType($expr));
-        if ($literal !== null && str_contains($literal, '::')) {
-            [$class, $method] = explode('::', $literal, 2);
-            $class = ltrim($class, '\\');
-            if ($class !== '' && $method !== '') {
-                $receiverType = new ObjectType($class);
-                if ($this->isConnectionRetargeting(strtolower($method), $receiverType) || ($this->isDurableReceiver($receiverType) && $this->isSensitiveCallableMethod(strtolower($method), $receiverType))) {
-                    return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+        foreach ($functions as $function) {
+            $position = self::FUNCTION_CALLBACK_POSITIONS[$function] ?? null;
+            if ($position === null) {
+                continue;
+            }
+            $argument = $this->targetArgumentFromArgs($node->args, 'callback', $position);
+            if ($argument !== null) {
+                $errors = $this->checkCallableTarget($argument->value, $scope);
+                if ($errors !== []) {
+                    return $errors;
                 }
             }
         }
@@ -516,14 +533,65 @@ final class OwnershipRule implements Rule
         return [];
     }
 
-    private function callableReceiverType(Node\Expr $expr, Scope $scope): Type
+    /** @return list<IdentifierRuleError> */
+    private function checkCallableTarget(Node\Expr $expr, Scope $scope): array
     {
-        $class = $this->constantString($scope->getType($expr));
-        if ($class !== null) {
-            return new ObjectType(ltrim($class, '\\'));
+        if ($this->isSensitiveCallableType($scope->getType($expr))) {
+            return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
 
-        return $scope->getType($expr);
+        return [];
+    }
+
+    private function isSensitiveCallableType(Type $type): bool
+    {
+        $receiverKey = new ConstantIntegerType(0);
+        $methodKey = new ConstantIntegerType(1);
+        foreach ($type->getConstantArrays() as $array) {
+            if (count($array->getKeyTypes()) !== 2 || $array->hasOffsetValueType($receiverKey)->no() || $array->hasOffsetValueType($methodKey)->no()) {
+                continue;
+            }
+            $receiver = $this->callableReceiverType($array->getOffsetValueType($receiverKey));
+            $method = $array->getOffsetValueType($methodKey);
+            $names = $method->getConstantStrings();
+            foreach ($names as $name) {
+                if ($this->isSensitiveCallableTarget($receiver, strtolower($name->getValue()))) {
+                    return true;
+                }
+            }
+            if ($this->isDurableReceiver($receiver) && ($names === [] || ! TypeCombinator::union(...$names)->isSuperTypeOf($method)->yes())) {
+                return true;
+            }
+        }
+        foreach ($type->getConstantStrings() as $constant) {
+            $literal = $constant->getValue();
+            if (! str_contains($literal, '::')) {
+                continue;
+            }
+            [$class, $method] = explode('::', $literal, 2);
+            $class = ltrim($class, '\\');
+            if ($class !== '' && $method !== '' && $this->isSensitiveCallableTarget(new ObjectType($class), strtolower($method))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isSensitiveCallableTarget(Type $receiver, string $method): bool
+    {
+        return $this->isConnectionRetargeting($method, $receiver)
+            || ($this->isDurableReceiver($receiver) && $this->isSensitiveCallableMethod($method, $receiver));
+    }
+
+    private function callableReceiverType(Type $type): Type
+    {
+        $classes = $type->getConstantStrings();
+        if ($classes !== []) {
+            return TypeCombinator::union($type, ...array_map(static fn ($name): Type => new ObjectType(ltrim($name->getValue(), '\\')), $classes));
+        }
+
+        return $type->isClassString()->yes() ? $type->getObjectTypeOrClassStringObjectType() : $type;
     }
 
     private function isConnectionRetargeting(string $method, Type $type): bool
@@ -531,7 +599,7 @@ final class OwnershipRule implements Rule
         return in_array($method, self::CONNECTION_RETARGETING_METHODS, true)
             && ($type->getObjectClassNames() === [] || $this->isA($type, [
                 Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
-                ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class, Grammar::class,
+                ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class, Factory::class, Grammar::class,
             ]));
     }
 
@@ -539,7 +607,7 @@ final class OwnershipRule implements Rule
     {
         return $this->isA($type, [
             Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class,
-            ConnectionInterface::class, DB::class, DatabaseManager::class, Factory::class, Grammar::class,
+            ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class, Factory::class, Grammar::class,
             Repository::class, Store::class, Filesystem::class,
             RedisConnectionImplementation::class, RedisConnection::class,
             RedisManager::class, CacheManager::class,
@@ -557,7 +625,7 @@ final class OwnershipRule implements Rule
             return true;
         }
 
-        return $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class]) && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true));
+        return $this->isA($type, [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class]) && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true));
     }
 
     /** @return list<string> */
@@ -771,7 +839,7 @@ final class OwnershipRule implements Rule
         $classes = $type->getObjectClassNames();
 
         return $classes !== [] && array_all($classes, function (string $class): bool {
-            if (in_array($class, [DB::class, DatabaseManager::class], true)) {
+            if (in_array($class, [DB::class, DatabaseManager::class, CapsuleManager::class], true)) {
                 return true;
             }
             if (! $this->reflectionProvider->hasClass($class)) {
@@ -842,7 +910,7 @@ final class OwnershipRule implements Rule
                     return '';
                 } elseif ($database && in_array($method, self::DB_METHODS, true)) {
                     return '';
-                } elseif ($database && $this->isA($this->receiverType($node, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class])) {
+                } elseif ($database && $this->isA($this->receiverType($node, $scope), [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class])) {
                     return null;
                 } elseif (! $database && $this->isA($this->receiverType($node, $scope), [CacheManager::class, FilesystemManager::class, RedisManager::class, Cache::class, Storage::class, Redis::class])) {
                     return null;
@@ -1269,14 +1337,14 @@ final class OwnershipRule implements Rule
     }
 
     /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */
-    private function targetArgumentFromArgs(array $args, string $parameter): ?Node\Arg
+    private function targetArgumentFromArgs(array $args, string $parameter, int $position = 0): ?Node\Arg
     {
         $target = null;
         foreach ($args as $index => $arg) {
             if (! $arg instanceof Node\Arg || $arg->unpack) {
                 return null;
             }
-            if ($arg->name?->toString() === $parameter || ($index === 0 && $arg->name === null)) {
+            if ($arg->name?->toString() === $parameter || ($index === $position && $arg->name === null)) {
                 if ($target !== null) {
                     return null;
                 }
