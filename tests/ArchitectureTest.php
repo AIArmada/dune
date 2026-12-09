@@ -549,6 +549,23 @@ it('rejects native lifecycle declarations for nonfinal classes and unrelated res
     }
 });
 
+it('requires every finite configured table to declare its native model lifecycle writer', function (): void {
+    $writer = 'Example\Library\Features\Ledger\Models\Entry';
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries' => [$writer], 'table:custom_entries' => [$writer]]], JSON_THROW_ON_ERROR),
+        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } public function delete(): ?bool { return parent::delete(); } }',
+    ], function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        $path = 'src/Features/Ledger/feature.json';
+        $manifest = $project->manifest($path);
+        unset($manifest['owns']['table:custom_entries']);
+        file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'must declare all possible model tables');
+    });
+});
+
 it('rejects non-lifecycle writes and model transactions even from declared lifecycle models', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
