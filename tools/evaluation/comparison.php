@@ -195,6 +195,7 @@ function validateComparison(string $baseline, string $revised): array
             }
         }
     }
+
     return ['baseline' => $left, 'revised' => $right, 'lock' => $lock];
 }
 
@@ -283,4 +284,3 @@ function readAdapterTelemetry(string $path): array
 
     return $values;
 }
-

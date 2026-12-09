@@ -22,6 +22,31 @@ function jsonRead(string $file): array
     return $value;
 }
 
+/** @return list<array<string, mixed>> */
+function jsonRows(string $file): array
+{
+    $rows = jsonRead($file);
+    if (! array_is_list($rows)) {
+        throw new RuntimeException('Expected JSON row list in '.$file);
+    }
+    $result = [];
+    foreach ($rows as $row) {
+        if (! is_array($row)) {
+            throw new RuntimeException('Expected JSON object row in '.$file);
+        }
+        $fields = [];
+        foreach ($row as $key => $value) {
+            if (! is_string($key)) {
+                throw new RuntimeException('Expected named JSON fields in '.$file);
+            }
+            $fields[$key] = $value;
+        }
+        $result[] = $fields;
+    }
+
+    return $result;
+}
+
 function writeFile(string $file, string $contents): void
 {
     if (! is_dir(dirname($file))) {
@@ -344,12 +369,12 @@ function runTrials(string $root, string $adapter, ?string $onlyTrial = null): vo
 function runPairedTrials(string $baseline, string $revised, string $adapter): void
 {
     $validated = validateComparison($baseline, $revised);
-    $expected = pairedTrialSchedule($validated['baseline'], jsonRead($baseline.'/assignments.json'), jsonRead($revised.'/assignments.json'));
+    $expected = pairedTrialSchedule($validated['baseline'], jsonRows($baseline.'/assignments.json'), jsonRows($revised.'/assignments.json'));
     $file = $revised.'/pair-schedule.json';
     if (! is_file($file)) {
         jsonWrite($file, $expected);
     }
-    $schedule = jsonRead($file);
+    $schedule = jsonRows($file);
     validatePairSchedule($expected, $schedule);
     $roots = ['baseline' => $baseline, 'revised' => $revised];
     foreach ($schedule as $pair) {
