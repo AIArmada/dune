@@ -224,7 +224,14 @@ it('compares complete paired trial matrices without counting unrun trials as fai
         ->and($group['pairedGains'])->toBe(1)
         ->and($group['pairedLosses'])->toBe(0)
         ->and($group['pairedPassRateDifference'])->toBe(0.5)
+        ->and($group['pairedDifferenceWilsonBonferroni95']['lower'])->toBeLessThan(0.5)
+        ->and($group['pairedDifferenceWilsonBonferroni95']['upper'])->toBeGreaterThan(0.5)
         ->and($group['revised']['passRateWilson95']['lower'])->toBeGreaterThan(0.0);
+    $unrun = [$trial(1, 'unrun'), $trial(2, 'unrun'), $trial(3, 'unrun')];
+    $missing = compareTrialOutcomes($protocol, $unrun, $revised)['groups']['["model-a","task-a","both"]'];
+    expect($missing['baseline']['passRate'])->toBeNull()
+        ->and($missing['baseline']['passRateWilson95'])->toBeNull()
+        ->and($missing['pairedDifferenceWilsonBonferroni95'])->toBeNull();
     expect(fn () => compareTrialOutcomes($protocol, array_slice($baseline, 0, 2), $revised))->toThrow(RuntimeException::class, 'matrix is incomplete')
         ->and(fn () => compareTrialOutcomes($protocol, [$baseline[0], $baseline[0], $baseline[2]], $revised))->toThrow(RuntimeException::class, 'duplicate comparison trial');
 });

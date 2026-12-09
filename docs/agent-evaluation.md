@@ -25,7 +25,7 @@ Run the shared scorer against both frozen cohorts:
 php tools/evaluation/run.php compare /tmp/dune-exp-baseline /tmp/dune-exp-revised > /tmp/dune-comparison.json
 ```
 
-The comparison checks matching protocol and harness fingerprints, distinct policy snapshots, equal dependency lock hashes, unchanged tooling snapshots and complete, unique assignment matrices. It rescans both cohorts with their own gates and the same oracle. Per-group output distinguishes unrun, integrity, agent, gate and oracle failures, reports Wilson intervals and elapsed-time medians, and pairs outcomes by model/task/arm/repetition. Missing telemetry remains null. Paired gains/losses and differences are descriptive; paired confidence intervals and provider provenance remain independent reporting obligations.
+The comparison checks matching protocol and harness fingerprints, distinct policy snapshots, equal dependency lock hashes, unchanged tooling snapshots and complete, unique assignment matrices. It rescans both cohorts with their own gates and the same oracle. Per-group output distinguishes unrun, integrity, agent, gate and oracle failures, reports Wilson intervals and elapsed-time medians, and pairs outcomes by model/task/arm/repetition. Missing telemetry remains null. Paired gains/losses and differences are descriptive; the paired difference interval subtracts the bounds of two 97.5% Wilson marginal intervals for gain and loss, using a Bonferroni simultaneous-coverage approximation. It is deliberately conservative, does not assume independent gain and loss counts, and is not an exact small-sample interval. Provider provenance and the independence of repeated agent trials remain external verification obligations. The scorer also rejects any executed workspace whose actual Composer lock differs from the shared frozen lock.
 
 ## Pre-registered decision criteria
 
@@ -37,4 +37,4 @@ Run the full Dune and real Laravel/PostgreSQL consumer gates independently from 
 
 ## Status
 
-Protocol and policy-source preparation are implemented. Comparative report generation is implemented; paired uncertainty reporting, first-attempt telemetry, transaction-error and ambiguous-remediation task coverage, and independent real agent runs remain open. No empirical result is claimed.
+Protocol and policy-source preparation are implemented. Comparative report generation and approximate paired uncertainty are implemented; first-attempt telemetry, transaction-error and ambiguous-remediation task coverage, and independent real agent runs remain open. No empirical result is claimed.

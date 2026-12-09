@@ -3,13 +3,12 @@
 declare(strict_types=1);
 
 /** @return array{lower: float, upper: float}|null */
-function wilsonInterval(int $passed, int $total): ?array
+function wilsonInterval(int $passed, int $total, float $z = 1.959963984540054): ?array
 {
     if ($total === 0) {
         return null;
     }
     $rate = $passed / $total;
-    $z = 1.959963984540054;
     $denominator = 1 + $z ** 2 / $total;
     $centre = ($rate + $z ** 2 / (2 * $total)) / $denominator;
     $margin = $z * sqrt(($rate * (1 - $rate) + $z ** 2 / (4 * $total)) / $total) / $denominator;
@@ -18,7 +17,7 @@ function wilsonInterval(int $passed, int $total): ?array
 }
 
 /**
- * @param list<array<string, mixed>> $trials
+ * @param  list<array<string, mixed>>  $trials
  * @return array<string, mixed>
  */
 function summarizeComparisonTrials(array $trials): array
@@ -60,8 +59,8 @@ function summarizeComparisonTrials(array $trials): array
 }
 
 /**
- * @param array<array-key, mixed> $protocol
- * @param list<array<string, mixed>> $trials
+ * @param  array<array-key, mixed>  $protocol
+ * @param  list<array<string, mixed>>  $trials
  * @return array<string, array<string, mixed>>
  */
 function indexComparisonTrials(array $protocol, array $trials): array
@@ -93,9 +92,9 @@ function indexComparisonTrials(array $protocol, array $trials): array
 }
 
 /**
- * @param array<array-key, mixed> $protocol
- * @param list<array<string, mixed>> $baseline
- * @param list<array<string, mixed>> $revised
+ * @param  array<array-key, mixed>  $protocol
+ * @param  list<array<string, mixed>>  $baseline
+ * @param  list<array<string, mixed>>  $revised
  * @return array<string, mixed>
  */
 function compareTrialOutcomes(array $protocol, array $baseline, array $revised): array
@@ -124,6 +123,12 @@ function compareTrialOutcomes(array $protocol, array $baseline, array $revised):
             $gains += (int) ($trial['status'] !== 'pass' && $other['status'] === 'pass');
             $losses += (int) ($trial['status'] === 'pass' && $other['status'] !== 'pass');
         }
+        $gainInterval = wilsonInterval($gains, $paired, 2.241402727604947);
+        $lossInterval = wilsonInterval($losses, $paired, 2.241402727604947);
+        $differenceInterval = $gainInterval === null || $lossInterval === null ? null : [
+            'lower' => max(-1.0, $gainInterval['lower'] - $lossInterval['upper']),
+            'upper' => min(1.0, $gainInterval['upper'] - $lossInterval['lower']),
+        ];
         $results[$group] = [
             'baseline' => $before,
             'revised' => $after,
@@ -131,6 +136,7 @@ function compareTrialOutcomes(array $protocol, array $baseline, array $revised):
             'pairedGains' => $gains,
             'pairedLosses' => $losses,
             'pairedPassRateDifference' => $paired === 0 ? null : ($gains - $losses) / $paired,
+            'pairedDifferenceWilsonBonferroni95' => $differenceInterval,
         ];
     }
 
@@ -150,6 +156,9 @@ function compareExperiments(string $baseline, string $revised): array
     if (($left['policyHashes'] ?? null) === ($right['policyHashes'] ?? null)) {
         throw new RuntimeException('Comparison requires distinct policy snapshots.');
     }
+    if (! is_file($baseline.'/dependency.lock') || ! is_file($revised.'/dependency.lock')) {
+        throw new RuntimeException('Comparison requires the same frozen dependency lock.');
+    }
     $lock = hash_file('sha256', $baseline.'/dependency.lock');
     if ($lock === false || $lock !== hash_file('sha256', $revised.'/dependency.lock')) {
         throw new RuntimeException('Comparison requires the same frozen dependency lock.');
@@ -158,6 +167,12 @@ function compareExperiments(string $baseline, string $revised): array
         $protocol = jsonRead($root.'/protocol.json');
         if (($protocol['toolingHash'] ?? null) !== hash('sha256', json_encode(treeSnapshot($root.'/tooling'), JSON_THROW_ON_ERROR))) {
             throw new RuntimeException('Prepared policy tooling changed.');
+        }
+        foreach (jsonRead($root.'/assignments.json') as $trial) {
+            $receipt = $root.'/receipts/'.$trial['id'].'.json';
+            if (is_file($receipt) && (! is_file($root.'/workspaces/'.$trial['id'].'/composer.lock') || hash_file('sha256', $root.'/workspaces/'.$trial['id'].'/composer.lock') !== $lock)) {
+                throw new RuntimeException('Trial dependency lock differs from the frozen cohort lock: '.$trial['id']);
+            }
         }
         foreach (['run.php', 'oracle.php', 'integrity.php', 'tasks.json', 'AgentResources.php.stub', 'comparison.php'] as $file) {
             if (($protocol['harnessHashes'][$file] ?? null) !== hash_file('sha256', __DIR__.'/'.$file)) {
