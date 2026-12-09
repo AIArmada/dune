@@ -13,6 +13,38 @@ use PhpParser\Parser;
 
 final class NativeLifecycle
 {
+    public const array METHODS = ['save', 'delete', 'performdeleteonmodel'];
+
+    public static function declaresLifecycle(Node\Stmt\Class_ $class): bool
+    {
+        foreach (self::METHODS as $name) {
+            $method = $class->getMethod($name);
+            if ($method !== null && ! $method->isStatic() && self::containsLifecycleCall($method->stmts ?? [], $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function containsLifecycleCall(mixed $node, string $method): bool
+    {
+        if (is_array($node)) {
+            return array_any($node, static fn (mixed $child): bool => self::containsLifecycleCall($child, $method));
+        }
+        if (! $node instanceof Node || $node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction || $node instanceof Node\Stmt\Function_ || $node instanceof Node\Stmt\ClassLike) {
+            return false;
+        }
+        if ($node instanceof Node\Expr\StaticCall && self::isParentCall($node, $method)) {
+            return true;
+        }
+        if ($node instanceof Node\Expr\MethodCall && self::isTransaction($node, $method)) {
+            return true;
+        }
+
+        return array_any($node->getSubNodeNames(), static fn (string $name): bool => self::containsLifecycleCall($node->{$name}, $method));
+    }
+
     public static function isParentCall(Node\Expr\StaticCall $call, string $method): bool
     {
         return $call->class instanceof Node\Name

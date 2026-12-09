@@ -795,17 +795,34 @@ final class OwnershipRule implements Rule
         return array_values(array_unique($models));
     }
 
-    private function nativeLifecycleReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, ?string $method): ?ObjectType
+    private function nativeLifecycleClass(Scope $scope): ?ClassReflection
     {
-        if (! $node instanceof Node\Expr\StaticCall || $method === null || ! in_array($method, ['save', 'delete', 'performdeleteonmodel'], true) || ! NativeLifecycle::isParentCall($node, $method)) {
+        $class = $scope->getClassReflection();
+        if ($scope->isInTrait() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || ! array_any($this->catalogs->catalogs, static fn (Catalog $catalog): bool => isset($catalog->nativeLifecycleWriters[$class->getName()]))) {
             return null;
         }
-        $class = $scope->getClassReflection();
-        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || ! array_any($this->catalogs->catalogs, static fn (Catalog $catalog): bool => isset($catalog->nativeLifecycleWriters[$class->getName()]))) {
+        $file = $class->getFileName();
+        $source = realpath($scope->getFile());
+
+        return $file !== null && $source !== false && realpath($file) === $source ? $class : null;
+    }
+
+    private function usesNativeConnection(ClassReflection $class): bool
+    {
+        return array_all(['getConnection', 'resolveConnection'], static fn (string $method): bool => $class->hasNativeMethod($method) && $class->getNativeMethod($method)->getDeclaringClass()->getName() === Model::class);
+    }
+
+    private function nativeLifecycleReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, ?string $method): ?ObjectType
+    {
+        if (! $node instanceof Node\Expr\StaticCall || $method === null || ! in_array($method, NativeLifecycle::METHODS, true) || ! NativeLifecycle::isParentCall($node, $method)) {
+            return null;
+        }
+        $class = $this->nativeLifecycleClass($scope);
+        if ($class === null) {
             return null;
         }
         if ($scope->isInAnonymousFunction()) {
-            if ($class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! NativeLifecycle::inTransactionCallback($this->parser, $scope->getFile(), $node, $method, $class->getName())) {
+            if (! $this->usesNativeConnection($class) || ! NativeLifecycle::inTransactionCallback($this->parser, $scope->getFile(), $node, $method, $class->getName())) {
                 return null;
             }
         } else {
@@ -820,9 +837,9 @@ final class OwnershipRule implements Rule
 
     private function nativeLifecycleTransaction(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, Catalog $catalog): bool
     {
-        $class = $scope->getClassReflection();
+        $class = $this->nativeLifecycleClass($scope);
         $function = $scope->getFunction();
-        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! isset($catalog->nativeLifecycleWriters[$class->getName()]) || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || $class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
+        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! isset($catalog->nativeLifecycleWriters[$class->getName()]) || ! $this->usesNativeConnection($class) || ! $function instanceof MethodReflection || $function->isStatic() || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
             return false;
         }
         $tables = $this->modelTables($class->getName());

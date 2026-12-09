@@ -161,7 +161,7 @@ final readonly class Catalog
     /** @return list<string> */
     private static function nativeLifecycleTables(Node\Stmt\Class_ $class, bool $application): array
     {
-        if (! $class->isFinal() || $class->extends?->toString() !== Model::class || $class->getMethod('setTable') !== null || ! array_any(['save', 'delete', 'performDeleteOnModel'], static fn (string $method): bool => $class->getMethod($method) !== null)) {
+        if (! $class->isFinal() || $class->extends?->toString() !== Model::class || $class->getMethod('setTable') !== null || ! NativeLifecycle::declaresLifecycle($class)) {
             return [];
         }
         $getter = $class->getMethod('getTable');
