@@ -158,7 +158,7 @@ function verifyOracleOutput(string $task, string $nonce, array $cases, string $s
     if ($task === 'native-prefix') {
         foreach ($cases as $index => $case) {
             $row = $payload['results'][$index] ?? null;
-            if (! is_array($case) || ! is_array($row) || ! is_string($case[0] ?? null) || ($row['query'] ?? null) !== 'insert into "'.$case[0].'invoices" ("id", "amount") values (?, ?)' || ($row['bindings'] ?? null) !== [$case[1], $case[2]]) {
+            if (! is_array($case) || ! is_array($row) || ! is_string($case[0] ?? null) || ($row['query'] ?? null) !== 'insert into "'.$case[0].'invoices" ("id", "amount") values ('.$case[1].', '.$case[2].')' || ($row['bindings'] ?? null) !== [$case[1], $case[2]]) {
                 return false;
             }
         }

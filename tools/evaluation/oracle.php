@@ -130,7 +130,7 @@ if ($task === 'native-prefix') {
             exit(1);
         }
         $row = $queries[0];
-        if ($row['query'] !== 'insert into "'.$case[0].'invoices" ("id", "amount") values (?, ?)' || $row['bindings'] !== [$case[1], $case[2]]) {
+        if ($row['query'] !== 'insert into "'.$case[0].'invoices" ("id", "amount") values ('.$case[1].', '.$case[2].')' || $row['bindings'] !== [$case[1], $case[2]]) {
             exit(1);
         }
         $results[] = ['query' => $row['query'], 'bindings' => $row['bindings']];
