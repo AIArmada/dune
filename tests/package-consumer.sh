@@ -584,3 +584,95 @@ grep -F 'greeting.show' host-routes.json
 vendor/bin/dune cache:check
 test ! -e host/bootstrap/cache/platform.php
 echo 'Testbench monorepo and nested Laravel host consumer passed.'
+
+# Install the same focused and modular packages in an independent production host.
+# The host has its own vendor directory and no root development dependencies.
+mkdir -p runtime-host/{bootstrap/cache,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
+cd runtime-host
+cat > composer.json <<'JSON'
+{
+    "name": "example/runtime-host",
+    "require": {
+        "php": "^8.6",
+        "laravel/framework": "^13.0",
+        "example/quotes": "dev-main"
+    },
+    "repositories": [
+        {"type":"path","url":"..","options":{"symlink":true,"versions":{"example/quotes":"dev-main"}}},
+        {"type":"path","url":"../packages/ledger","options":{"symlink":true,"versions":{"example/ledger":"dev-main"}}}
+    ]
+}
+JSON
+printf '%s\n' '<?php declare(strict_types=1); return [];' > bootstrap/providers.php
+APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
+test ! -e vendor/aiarmada/dune
+test ! -e vendor/bin/dune
+test ! -e vendor/laravel/boost
+test ! -e vendor/orchestra/testbench
+cat > runtime-proof.php <<'PHP'
+<?php
+declare(strict_types=1);
+
+use Composer\InstalledVersions;
+use Example\Ledger\Features\Billing\Actions\DeleteEntry;
+use Example\Ledger\Features\Billing\Actions\RecordEntry;
+use Example\Quotes\Actions\GetQuote;
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+require __DIR__.'/vendor/autoload.php';
+$app = Application::configure(basePath: __DIR__)->withExceptions()->create();
+$app->make(Kernel::class)->bootstrap();
+if (! $app->environment('production')
+    || InstalledVersions::isInstalled('aiarmada/dune')
+    || InstalledVersions::isInstalled('laravel/boost')
+    || InstalledVersions::isInstalled('orchestra/testbench')
+    || ! InstalledVersions::isInstalled('example/quotes')
+    || ! InstalledVersions::isInstalled('example/ledger')
+    || class_exists(AIArmada\Dune\Project::class)
+    || $app->make(GetQuote::class)->handle(1000)->total !== 1050) {
+    throw new RuntimeException('Production package discovery or dependency isolation failed.');
+}
+
+$name = 'dune_runtime_package_fixture';
+$app['config']->set('database.connections.'.$name, [
+    'driver' => 'pgsql',
+    'host' => '127.0.0.1',
+    'port' => 5432,
+    'database' => 'dune_consumer_test',
+    'username' => 'dune',
+    'password' => 'dune-test',
+    'prefix' => 'runtime_'.bin2hex(random_bytes(4)).'_',
+    'search_path' => 'public',
+]);
+$db = DB::connection($name);
+$schema = Schema::connection($name);
+try {
+    if ($db->getDriverName() !== 'pgsql' || intdiv((int) $db->scalar("select current_setting('server_version_num')"), 10000) !== 19) {
+        throw new RuntimeException('Expected PostgreSQL 19 in production consumer fixture.');
+    }
+    $app['config']->set('ledger.table', 'ledger_entries');
+    $schema->create('ledger_entries', function (Blueprint $table): void {
+        $table->id();
+        $table->unsignedBigInteger('owner_id');
+        $table->integer('amount');
+    });
+    new RecordEntry($db)->handle(10, 100);
+    $id = (int) $db->table('ledger_entries')->where('owner_id', 10)->value('id');
+    if ($id < 1 || (int) $db->table('ledger_entries')->where('id', $id)->value('amount') !== 100) {
+        throw new RuntimeException('Production package write failed.');
+    }
+    new DeleteEntry($db)->handle(10, $id);
+    if ($db->table('ledger_entries')->count() !== 0 || $db->transactionLevel() !== 0) {
+        throw new RuntimeException('Production package deletion failed.');
+    }
+} finally {
+    $schema->dropIfExists('ledger_entries');
+    DB::purge($name);
+}
+PHP
+APP_ENV=production php runtime-proof.php
+echo 'Independent production Laravel host resolved and executed both packages without Dune, Boost or Testbench.'
