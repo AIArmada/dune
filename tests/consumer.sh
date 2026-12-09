@@ -419,7 +419,6 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     $message = 'locking-'.bin2hex(random_bytes(8));
     (new RecordGreeting($first))->handle($message);
     $id = (int) $first->table('greetings')->where('message', $message)->value('id');
-    $attachFirst = new AttachGreetingReference($first);
     $attachSecond = new AttachGreetingReference($second);
     $deleteFirst = new DeleteGreeting($first);
     $deleteSecond = new DeleteGreeting($second);

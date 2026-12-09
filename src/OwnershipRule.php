@@ -385,7 +385,7 @@ final class OwnershipRule implements Rule
                 if ($schema) {
                     return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
                 }
-                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local) && ! $this->nativeLifecycleTransaction($node, $scope, $catalog, $local)) {
+                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local) && ! $this->nativeLifecycleTransaction($node, $scope, $catalog)) {
                     return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions. Only an explicitly declared, same-model native lifecycle transaction also qualifies.')->identifier('architecture.transactionOwner')->build()];
                 }
 
@@ -430,7 +430,7 @@ final class OwnershipRule implements Rule
                 return [];
             }
             $declared = $catalog->writers[$class] ?? [];
-            if ($declared !== [] && $feature !== null && str_starts_with($local, 'Features/'.$feature.'/Models/') && $nativeLifecycle === null) {
+            if (isset($catalog->nativeLifecycleWriters[$class]) && $nativeLifecycle === null) {
                 return [RuleErrorBuilder::message('Declared model lifecycle writers may only invoke matching native parent save/delete lifecycle methods. Delegate other durable writes to owning Actions or Persistence classes.')->identifier('architecture.writeOwner')->build()];
             }
             $unowned = array_values(array_diff($resources, $declared));
@@ -801,7 +801,7 @@ final class OwnershipRule implements Rule
             return null;
         }
         $class = $scope->getClassReflection();
-        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile()) {
+        if ($class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || ! array_any($this->catalogs->catalogs, static fn (Catalog $catalog): bool => isset($catalog->nativeLifecycleWriters[$class->getName()]))) {
             return null;
         }
         if ($scope->isInAnonymousFunction()) {
@@ -818,12 +818,11 @@ final class OwnershipRule implements Rule
         return new ObjectType($class->getName());
     }
 
-    private function nativeLifecycleTransaction(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, Catalog $catalog, string $local): bool
+    private function nativeLifecycleTransaction(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, Catalog $catalog): bool
     {
         $class = $scope->getClassReflection();
         $function = $scope->getFunction();
-        $feature = $catalog->feature($local);
-        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || $class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || $feature === null || ! str_starts_with($local, 'Features/'.$feature.'/Models/') || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
+        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! isset($catalog->nativeLifecycleWriters[$class->getName()]) || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || $class->getFileName() !== $scope->getFile() || $class->getNativeMethod('getConnection')->getDeclaringClass()->getName() !== Model::class || ! $function instanceof MethodReflection || $function->isStatic() || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
             return false;
         }
         $tables = $this->modelTables($class->getName());

@@ -24,6 +24,9 @@ final readonly class Catalog
     /** @var list<string> */
     public array $features;
 
+    /** @var array<string, list<string>> */
+    public array $nativeLifecycleWriters;
+
     /** @param array{namespace: string, path: string, application: bool} $source */
     public function __construct(Project $project, public array $source)
     {
@@ -144,6 +147,7 @@ final readonly class Catalog
         $this->owners = $owners;
         $this->writers = $writers;
         $this->features = $features;
+        $this->nativeLifecycleWriters = $lifecycleTables;
     }
 
     private static function assertClass(Parser $parser, string $file, string $expected): Node\Stmt\Class_

@@ -24,19 +24,42 @@ final class NativeLifecycle
 
     public static function isTransaction(Node\Expr\MethodCall $call, string $method): bool
     {
+        return self::transactionParentCall($call, $method) !== null;
+    }
+
+    private static function transactionParentCall(Node\Expr\MethodCall $call, string $method): ?Node\Expr\StaticCall
+    {
         if (! in_array($method, ['save', 'delete'], true) || ! $call->name instanceof Node\Identifier || $call->name->toLowerString() !== 'transaction' || ! $call->var instanceof Node\Expr\MethodCall || ! $call->var->name instanceof Node\Identifier || $call->var->name->toLowerString() !== 'getconnection' || ! $call->var->var instanceof Node\Expr\Variable || $call->var->var->name !== 'this' || $call->var->args !== [] || count($call->args) !== 1) {
-            return false;
+            return null;
         }
         $argument = $call->args[0];
         if (! $argument instanceof Node\Arg || $argument->unpack || $argument->name !== null) {
-            return false;
+            return null;
         }
         $callback = $argument->value;
         if ((! $callback instanceof Node\Expr\Closure && ! $callback instanceof Node\Expr\ArrowFunction) || $callback->static) {
-            return false;
+            return null;
         }
 
-        return self::containsParentCall($callback instanceof Node\Expr\Closure ? $callback->stmts : $callback->expr, $method);
+        if ($callback instanceof Node\Expr\ArrowFunction) {
+            return $callback->expr instanceof Node\Expr\StaticCall && self::isParentCall($callback->expr, $method) ? $callback->expr : null;
+        }
+        $matches = [];
+        foreach ($callback->stmts as $statement) {
+            $expression = match (true) {
+                $statement instanceof Node\Stmt\Return_ => $statement->expr,
+                $statement instanceof Node\Stmt\Expression => $statement->expr,
+                default => null,
+            };
+            if ($expression instanceof Node\Expr\Assign) {
+                $expression = $expression->expr;
+            }
+            if ($expression instanceof Node\Expr\StaticCall && self::isParentCall($expression, $method)) {
+                $matches[] = $expression;
+            }
+        }
+
+        return count($matches) === 1 ? $matches[0] : null;
     }
 
     public static function inTransactionCallback(Parser $parser, string $file, Node\Expr\StaticCall $call, string $method, string $class): bool
@@ -71,7 +94,7 @@ final class NativeLifecycle
                 return false;
             }
             $transaction = $argument->getAttribute('parent');
-            if (! $transaction instanceof Node\Expr\MethodCall || ! self::isTransaction($transaction, $method) || $transaction->args[0] !== $argument) {
+            if (! $transaction instanceof Node\Expr\MethodCall || self::transactionParentCall($transaction, $method) !== $matches[0] || $transaction->args[0] !== $argument) {
                 return false;
             }
             for ($enclosing = $transaction->getAttribute('parent'); $enclosing instanceof Node; $enclosing = $enclosing->getAttribute('parent')) {
@@ -93,20 +116,5 @@ final class NativeLifecycle
         }
 
         return false;
-    }
-
-    private static function containsParentCall(mixed $node, string $method): bool
-    {
-        if (is_array($node)) {
-            return array_any($node, static fn (mixed $child): bool => self::containsParentCall($child, $method));
-        }
-        if (! $node instanceof Node || $node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction || $node instanceof Node\Stmt\Function_ || $node instanceof Node\Stmt\ClassLike) {
-            return false;
-        }
-        if ($node instanceof Node\Expr\StaticCall && self::isParentCall($node, $method)) {
-            return true;
-        }
-
-        return array_any($node->getSubNodeNames(), static fn (string $name): bool => self::containsParentCall($node->{$name}, $method));
     }
 }
