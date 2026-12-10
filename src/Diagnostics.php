@@ -75,7 +75,35 @@ final readonly class Diagnostics
                     if (! is_array($names) || ! array_is_list($names) || ! array_all($names, static fn (mixed $name): bool => is_string($name))) {
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
-                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names);
+                    $analysisFile = $message['analysisFile'] ?? null;
+                    $description = $message['description'] ?? null;
+                    $traitContexts = $message['traitContexts'] ?? [];
+                    if (($analysisFile !== null && ! is_string($analysisFile)) || ($description !== null && ! is_string($description)) || ! is_array($traitContexts)) {
+                        throw new RuntimeException('Invalid PHPStan trait analysis context.');
+                    }
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile);
+                    $locations = [];
+                    if ($analysisFile !== null) {
+                        $locations['analysis_file'] = $this->relativePath($analysisFile);
+                    }
+                    if ($description !== null) {
+                        $locations['analysis_description'] = $this->relativeDescription($description);
+                    }
+                    if ($traitContexts !== []) {
+                        $contexts = [];
+                        foreach ($traitContexts as $contextFile => $contextDescription) {
+                            if (! is_string($contextFile) || ! is_string($contextDescription)) {
+                                throw new RuntimeException('Invalid PHPStan trait analysis context.');
+                            }
+                            $contexts[$this->relativePath($contextFile)] = $this->relativeDescription($contextDescription);
+                        }
+                        ksort($contexts, SORT_STRING);
+                        $locations['trait_contexts'] = $contexts;
+                    }
+                    if ($locations !== []) {
+                        $finding = [...$finding, ...$locations];
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($locations, JSON_THROW_ON_ERROR));
+                    }
                     if ($context !== null) {
                         $finding['context'] = $context;
                         $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.$context);
@@ -151,19 +179,18 @@ final readonly class Diagnostics
      * @param  list<string>  $names
      * @return array<string, mixed>
      */
-    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = []): array
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null): array
     {
-        $file = str_replace('\\', '/', $file);
-        $root = $this->project->root.'/';
-        if (str_starts_with($file, $root)) {
-            $file = substr($file, strlen($root));
-        }
+        $file = $this->relativePath($file);
+        $association = $analysisFile !== null && in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown', 'architecture.schemaMutation'], true)
+            ? $this->relativePath($analysisFile)
+            : $file;
         $feature = null;
         $featureId = null;
-        $member = $this->catalogs === null ? null : Project::memberForPath($file, $this->catalogs->members);
+        $member = $this->catalogs === null ? null : Project::memberForPath($association, $this->catalogs->members);
         $manifest = null;
         $resources = [];
-        $featureId = $this->catalogs?->featureIdForPath($file);
+        $featureId = $this->catalogs?->featureIdForPath($association);
         if ($featureId !== null) {
             foreach ($this->catalogs->catalogs as $catalog) {
                 foreach ($catalog->features as $name) {
@@ -180,7 +207,7 @@ final readonly class Diagnostics
             $names = array_unique($names);
             sort($names, SORT_STRING);
             foreach ($names as $name) {
-                $owners = $this->catalogs->resourcesForPath($name, $file);
+                $owners = $this->catalogs->resourcesForPath($name, $association);
                 foreach ($owners === [] ? ['unscoped' => null] : $owners as $domain => $owner) {
                     $resources[] = $owner === null
                         ? ['resource' => $name, 'domain' => $domain, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
@@ -224,5 +251,16 @@ final readonly class Diagnostics
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
             'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
+    }
+    private function relativePath(string $path): string
+    {
+        return $this->relativeDescription(str_replace('\\', '/', $path));
+    }
+
+    private function relativeDescription(string $description): string
+    {
+        $root = $this->project->root.'/';
+
+        return str_starts_with($description, $root) ? substr($description, strlen($root)) : $description;
     }
 }

@@ -15,15 +15,23 @@ final class AnalysisErrorFormatter implements ErrorFormatter
     {
         $files = [];
         foreach ($analysisResult->getFileSpecificErrors() as $error) {
-            $file = $error->getFile();
+            $file = $error->getTraitFilePath() ?? $error->getFilePath();
             $files[$file] ??= ['errors' => 0, 'messages' => []];
             $files[$file]['errors']++;
-            $files[$file]['messages'][] = [
+            $message = [
                 'message' => $error->getMessage(),
                 'line' => $error->getLine(),
                 'identifier' => $error->getIdentifier(),
                 'metadata' => $error->getMetadata(),
             ];
+            if ($error->getFilePath() !== $file || $error->getFile() !== $file) {
+                $message['analysisFile'] = $error->getFilePath();
+                $message['description'] = $error->getFile();
+            }
+            if ($error->getTraitContexts() !== []) {
+                $message['traitContexts'] = $error->getTraitContexts();
+            }
+            $files[$file]['messages'][] = $message;
         }
         $errors = $analysisResult->getNotFileSpecificErrors();
         $output->writeRaw(json_encode([

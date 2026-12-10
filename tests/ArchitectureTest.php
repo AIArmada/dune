@@ -2108,3 +2108,33 @@ PHP,
             ->and($messages[1]['message'])->toContain('table:invoices');
     });
 });
+
+it('retains real trait source locations and associates writes with the actual using feature', function (): void {
+    duneFixture(duneApp([
+        'app/Support/DeletesInvoices.php' => '<?php namespace App\Support; use Illuminate\Support\Facades\DB; trait DeletesInvoices { public function remove(): void { DB::table("invoices")->delete(); } }',
+        'app/Features/Billing/Actions/Remove.php' => '<?php namespace App\Features\Billing\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Remove.php' => '<?php namespace App\Features\Shipping\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+        'app/Features/Returns/feature.json' => '{"schema":1,"name":"Returns","owns":[]}',
+        'app/Features/Returns/Actions/Remove.php' => '<?php namespace App\Features\Returns\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $analysis = $diagnostics->phpstan($process->getOutput(), $process->getExitCode() ?? 2, '.');
+        $report = $diagnostics->report($analysis['findings'], [], ['phpstan']);
+        expect($analysis['blockers'])->toBe([])
+            ->and($report['violations'])->toBe(2)
+            ->and($report['unknowns'])->toBe(0)
+            ->and(array_unique(array_column($report['findings'], 'file')))->toBe(['app/Support/DeletesInvoices.php'])
+            ->and(array_column($report['findings'], 'analysis_file'))->toEqualCanonicalizing(['app/Features/Returns/Actions/Remove.php', 'app/Features/Shipping/Actions/Remove.php'])
+            ->and(array_column($report['findings'], 'feature_id'))->toEqualCanonicalizing(['app/Features/Returns', 'app/Features/Shipping'])
+            ->and(array_unique(array_column($report['findings'], 'id')))->toHaveCount(2);
+        foreach ($report['findings'] as $finding) {
+            expect($finding['resources'][0]['relationship'])->toBe('foreign_feature')
+                ->and($finding['resources'][0]['owner']['feature_id'])->toBe('app/Features/Billing')
+                ->and($finding['analysis_description'])->toContain('in context of class App\\Features\\');
+        }
+    });
+});
