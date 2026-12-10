@@ -204,3 +204,66 @@ it('keeps local PHPStan type evidence isolated by observed Composer member', fun
         expect(fn () => $evidence->collect('apps/first', ['apps/first']))->toThrow(RuntimeException::class, 'Invalid local PHPStan stubFiles evidence');
     });
 });
+
+it('rejects malformed native evidence shapes and outside workspace includes', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
+    ], function (Project $project): void {
+        $evidence = new AnalysisEvidence($project);
+        $config = $project->root.'/phpstan.neon';
+        foreach (['scalar', 'includes: false', 'includes: [1]', 'parameters: false', 'parameters: {stubFiles: null}', 'parameters: {paths: [1]}', 'includes: [../outside.neon]', 'includes: ["%unknown%/types.neon"]'] as $invalid) {
+            file_put_contents($config, $invalid);
+            expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
+        }
+        file_put_contents($config, "# An empty configuration\n");
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => []]);
+    });
+});
+
+it('never reimports managed evidence or traverses dependency paths as supplemental analysis', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}},"config":{"vendor-dir":"deps"}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
+        'phpstan.neon' => "includes:\n    - .dune/phpstan.neon\n    - deps/package/extension.neon\nparameters:\n    stubFiles:\n        - '%rootDir%/../../../evidence.stub.php'\n    scanFiles:\n        - deps/real.php\n    paths:\n        - deps/package/Entry.php\n        - .dune/Generated.php\n",
+        'evidence.stub.php' => '<?php',
+        'deps/real.php' => '<?php',
+        'deps/phpstan/phpstan/.keep' => '',
+        'local/Entry.php' => '<?php',
+        'local/extension.neon' => 'parameters: {stubFiles: [missing.php]}',
+        '.dune/phpstan.neon' => 'parameters: {stubFiles: [missing.php]}',
+    ], function (Project $project): void {
+        symlink($project->root.'/local', $project->root.'/deps/package');
+        $evidence = new AnalysisEvidence($project);
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => ['evidence.stub.php'], 'scanFiles' => ['deps/real.php'], 'paths' => []]);
+        file_put_contents($project->root.'/phpstan.neon', "includes:\n    - .dune/phpstan.neon\n");
+        unlink($project->root.'/evidence.stub.php');
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => []]);
+        file_put_contents($project->root.'/phpstan.neon', "parameters:\n    scanFiles:\n        - deps/package/Entry.php\n");
+        expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class, 'Invalid local PHPStan scanFiles evidence');
+    });
+});
+
+it('deduplicates console and structured diagnostics without masking raw report completeness', function (): void {
+    duneFixture(duneApp([
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => <<<'PHP'
+<?php
+$file = getcwd().'/app/Features/Billing/Actions/Issue.php';
+$message = ['message' => 'Unresolved repeated operation.', 'identifier' => 'architecture.writeOwner.unknown', 'line' => 1];
+echo json_encode(['totals' => ['errors' => 0, 'file_errors' => 2], 'files' => [$file => ['errors' => 2, 'messages' => [$message, $message]]], 'errors' => []]);
+exit(1);
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        foreach (['analyse', 'check'] as $command) {
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', $command], $project->root);
+            expect($process->run())->toBe(0, $process->getErrorOutput())
+                ->and(substr_count($process->getOutput(), 'Unresolved repeated operation.'))->toBe(1);
+        }
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(0);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['total_findings'])->toBe(1)->and($report['unknowns'])->toBe(1);
+    });
+});

@@ -30,8 +30,11 @@ final readonly class Installer
         return ['.dune/phpstan.neon' => $this->analysisProfile('.', $contexts->observed['.'])];
     }
 
-    /** @param list<string> $members */
-    public function analysisProfile(string $member, array $members, bool $temporary = false): string
+    /**
+     * @param  list<string>  $members
+     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>}|null  $evidence
+     */
+    public function analysisProfile(string $member, array $members, bool $temporary = false, ?array $evidence = null): string
     {
         $manifestPath = $member === '.' ? 'composer.json' : $member.'/composer.json';
         $manifest = $this->project->manifest($manifestPath);
@@ -62,7 +65,7 @@ final readonly class Installer
                 }
             }
         }
-        $evidence = new AnalysisEvidence($this->project)->collect($member, $members);
+        $evidence ??= new AnalysisEvidence($this->project)->collect($member, $members);
         foreach (['stubFiles', 'scanFiles'] as $key) {
             if ($evidence[$key] === []) {
                 continue;

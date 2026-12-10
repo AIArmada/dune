@@ -26,7 +26,7 @@ final class AnalysisErrorFormatter implements ErrorFormatter
             ];
             if ($error->getFilePath() !== $file || $error->getFile() !== $file) {
                 $message['analysisFile'] = $error->getFilePath();
-                $message['description'] = $error->getFile();
+                $message['analysisDescription'] = $error->getFile();
             }
             if ($error->getTraitContexts() !== []) {
                 $message['traitContexts'] = $error->getTraitContexts();

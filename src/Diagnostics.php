@@ -76,7 +76,7 @@ final readonly class Diagnostics
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
                     $analysisFile = $message['analysisFile'] ?? null;
-                    $description = $message['description'] ?? null;
+                    $description = $message['analysisDescription'] ?? null;
                     $traitContexts = $message['traitContexts'] ?? [];
                     if (($analysisFile !== null && ! is_string($analysisFile)) || ($description !== null && ! is_string($description)) || ! is_array($traitContexts)) {
                         throw new RuntimeException('Invalid PHPStan trait analysis context.');
@@ -131,17 +131,27 @@ final readonly class Diagnostics
 
     /**
      * @param  list<array<string, mixed>>  $findings
+     * @return list<array<string, mixed>>
+     */
+    public function unique(array $findings): array
+    {
+        $unique = [];
+        foreach ($findings as $finding) {
+            $unique[hash('sha256', serialize($finding))] = $finding;
+        }
+
+        return array_values($unique);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $findings
      * @param  list<array{check: string, message: string}>  $blockers
      * @param  list<string>  $checks
      * @return array<string, mixed>
      */
     public function report(array $findings, array $blockers, array $checks, ?string $rule = null, ?string $feature = null, ?string $id = null): array
     {
-        $unique = [];
-        foreach ($findings as $finding) {
-            $unique[hash('sha256', serialize($finding))] = $finding;
-        }
-        $findings = array_values($unique);
+        $findings = $this->unique($findings);
         usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
         $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
             && ($feature === null || $finding['feature_id'] === $feature || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
@@ -182,7 +192,8 @@ final readonly class Diagnostics
     private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null): array
     {
         $file = $this->relativePath($file);
-        $association = $analysisFile !== null && in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown', 'architecture.schemaMutation'], true)
+        $ownershipRule = in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true);
+        $association = $analysisFile !== null && ($ownershipRule || $rule === 'architecture.schemaMutation')
             ? $this->relativePath($analysisFile)
             : $file;
         $feature = null;
@@ -203,7 +214,7 @@ final readonly class Diagnostics
                 }
             }
         }
-        if (in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true) && $this->catalogs !== null) {
+        if ($ownershipRule && $this->catalogs !== null) {
             $names = array_unique($names);
             sort($names, SORT_STRING);
             foreach ($names as $name) {
