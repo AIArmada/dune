@@ -146,15 +146,18 @@ final readonly class Diagnostics
             $names = array_unique($matches[1]);
             sort($names, SORT_STRING);
             foreach ($names as $name) {
-                $owner = $this->catalogs->resource($name);
-                $resources[] = $owner === null
-                    ? ['resource' => $name, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
-                    : [
-                        'resource' => $name,
-                        'status' => 'declared',
-                        'owner' => $owner,
-                        'relationship' => $feature === null ? 'outside_feature' : ($feature === $owner['feature'] ? 'same_feature' : 'foreign_feature'),
-                    ];
+                $owners = $this->catalogs->resourcesForPath($name, $file);
+                foreach ($owners === [] ? ['unscoped' => null] : $owners as $domain => $owner) {
+                    $resources[] = $owner === null
+                        ? ['resource' => $name, 'domain' => $domain, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
+                        : [
+                            'resource' => $name,
+                            'domain' => $domain,
+                            'status' => 'declared',
+                            'owner' => $owner,
+                            'relationship' => $feature === null ? 'outside_feature' : ($feature === $owner['feature'] ? 'same_feature' : 'foreign_feature'),
+                        ];
+                }
             }
         }
         $policy = DiagnosticRules::for($rule);

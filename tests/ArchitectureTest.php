@@ -4094,3 +4094,53 @@ it('rejects an exported class reached through a symlink', function (): void {
         expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, 'Missing or symlinked feature export');
     });
 });
+
+it('scopes duplicate logical resource names to explicit deployment domains', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"domains":{"app":[".","packages/common"],"ledger":["packages/ledger","packages/common"]}}}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:invoices":["Example\\\\Ledger\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
+        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; class Write {}',
+        'packages/common/composer.json' => '{"name":"example/common","autoload":{"psr-4":{"Example\\\\Common\\\\":"src/"}}}',
+        'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":{"table:audit":["Example\\\\Common\\\\Features\\\\Audit\\\\Actions\\\\Write"]}}',
+        'packages/common/src/Features/Audit/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureModule implements \Example\Common\Platform\FeatureModule {}',
+        'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; class Write {}',
+    ]), function (Project $project): void {
+        $catalog = new CatalogSet($project);
+        expect(new Architecture($project)->check())->toBe([])
+            ->and($catalog->resource('table:invoices', 'app')['feature'])->toBe('App\Features\Billing')
+            ->and($catalog->resource('table:invoices', 'ledger')['feature'])->toBe('Example\Ledger\Features\Ledger')
+            ->and($catalog->resource('table:audit')['feature'])->toBe('Example\Common\Features\Audit')
+            ->and(array_keys($catalog->resourcesForPath('table:invoices', 'packages/common/src/Features/Audit/Actions/Write.php')))->toBe(['app', 'ledger'])
+            ->and(array_keys($catalog->resourcesForPath('table:invoices', 'packages/ledger/src/Features/Ledger/Actions/Write.php')))->toBe(['ledger']);
+        expect(fn () => $catalog->resource('table:invoices'))->toThrow(RuntimeException::class, 'different owners across deployment domains');
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'inventory', 'table:invoices', 'ledger'], $project->root);
+        $process->mustRun();
+        expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR)['feature'])->toBe('Example\Ledger\Features\Ledger');
+
+        $manifest = $project->manifest();
+        $manifest['extra']['dune']['workspace']['domains']['app'][] = 'packages/ledger';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, 'deployment domain app');
+    });
+});
+
+it('rejects invalid or incomplete deployment domain membership', function (string $domains, string $message): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"domains":'.$domains.'}}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Ledger.php' => '<?php declare(strict_types=1); namespace Example\Ledger; class Ledger {}',
+    ]), function (Project $project) use ($message): void {
+        expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, $message);
+    });
+})->with([
+    ['null', 'domains must be a nonempty object'],
+    ['{}', 'domains must be a nonempty object'],
+    ['{"bad domain":[".","packages/ledger"]}', 'Invalid workspace deployment domain'],
+    ['{"app":{}}', 'Invalid workspace deployment domain'],
+    ['{"app":[".","missing"]}', 'Unknown or duplicate member'],
+    ['{"app":[".",".","packages/ledger"]}', 'Unknown or duplicate member'],
+    ['{"app":["."]}', 'Workspace member has no deployment domain: packages/ledger'],
+    ['{"app":["packages/ledger"]}', 'Workspace member has no deployment domain: .'],
+]);

@@ -421,9 +421,10 @@ final class OwnershipRule implements Rule
             $local = substr($relative, strlen($path));
             $feature = $catalog->feature($local);
             foreach ($resources as $resource) {
-                $owner = $this->catalogs->owners[$resource] ?? null;
-                if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners([$resource]))->identifier('architecture.writeOwner')->build()];
+                foreach ($this->catalogs->resourcesForPath($resource, $relative) as $domain => $owner) {
+                    if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
+                        return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners([$resource], $relative).' Domain: '.$domain.'.')->identifier('architecture.writeOwner')->build()];
+                    }
                 }
             }
             if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
@@ -440,7 +441,7 @@ final class OwnershipRule implements Rule
 
             $message = 'Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.';
             if ($unowned !== []) {
-                $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned);
+                $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned, $relative);
                 foreach ($unowned as $resource) {
                     $owner = $catalog->owners[$resource] ?? null;
                     if ($owner !== null && $owner !== $feature) {
@@ -463,18 +464,20 @@ final class OwnershipRule implements Rule
     }
 
     /** @param list<string> $resources */
-    private function describeOwners(array $resources): string
+    private function describeOwners(array $resources, string $relative): string
     {
         sort($resources, SORT_STRING);
         $descriptions = [];
         foreach ($resources as $resource) {
-            $owner = $this->catalogs->resource($resource);
-            if ($owner === null) {
-                $descriptions[] = $resource.': no declared owner.';
+            $owners = $this->catalogs->resourcesForPath($resource, $relative);
+            foreach ($owners === [] ? ['unscoped' => null] : $owners as $domain => $owner) {
+                if ($owner === null) {
+                    $descriptions[] = $resource.': no declared owner. Domain: '.$domain.'.';
 
-                continue;
+                    continue;
+                }
+                $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $owner['writers']).'. Manifest: '.$owner['manifest'].'. Domain: '.$domain.'.';
             }
-            $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $owner['writers']).'. Manifest: '.$owner['manifest'].'.';
         }
 
         return implode(' ', $descriptions);

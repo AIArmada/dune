@@ -53,8 +53,8 @@ final readonly class Runner
 
             return $comparison['same'] ? 0 : 1;
         }
-        if (count($args) === 2 && $args[0] === 'inventory') {
-            $resource = new CatalogSet($this->project)->resource($args[1]) ?? throw new RuntimeException('No declared owner for resource: '.$args[1]);
+        if (in_array(count($args), [2, 3], true) && $args[0] === 'inventory') {
+            $resource = new CatalogSet($this->project)->resource($args[1], $args[2] ?? null) ?? throw new RuntimeException('No declared owner for resource: '.$args[1]);
 
             return $this->output($resource);
         }
@@ -89,7 +89,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -574,7 +574,8 @@ final readonly class Runner
     private function inventory(): array
     {
         $result = [];
-        foreach (new CatalogSet($this->project)->catalogs as $catalog) {
+        $catalogs = new CatalogSet($this->project);
+        foreach ($catalogs->catalogs as $catalog) {
             $owners = $catalog->owners;
             $writers = $catalog->writers;
             ksort($owners, SORT_STRING);
@@ -583,7 +584,9 @@ final readonly class Runner
                 sort($resources, SORT_STRING);
             }
             unset($resources);
-            $result[] = [...$catalog->source, 'modular' => $catalog->modular(), 'features' => $catalog->features, 'owners' => $owners, 'writers' => $writers];
+            $exports = array_keys($catalog->exports);
+            sort($exports, SORT_STRING);
+            $result[] = [...$catalog->source, 'member' => Project::memberForPath($catalog->source['path'], $catalogs->members), 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'writers' => $writers];
         }
         usort($result, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
 

@@ -150,10 +150,77 @@ final readonly class Project
             }
         }
 
-        $manifests = array_values(array_unique($manifests));
+        $manifests = array_values(array_unique(array_slice($manifests, 1)));
         sort($manifests, SORT_STRING);
 
-        return $manifests;
+        return ['composer.json', ...$manifests];
+    }
+
+    /** @return list<string> */
+    public function memberDirectories(): array
+    {
+        return array_map(static fn (string $manifest): string => dirname($manifest), $this->manifestPaths());
+    }
+
+    /** @param list<string> $members */
+    public static function memberForPath(string $path, array $members): string
+    {
+        $match = '.';
+        foreach ($members as $member) {
+            if ($member !== '.' && ($path === $member || str_starts_with($path, $member.'/')) && ($match === '.' || strlen($member) > strlen($match))) {
+                $match = $member;
+            }
+        }
+
+        return $match;
+    }
+
+    /**
+     * @param  list<array{namespace: string, path: string, application: bool}>  $sources
+     * @return array<string, list<string>>
+     */
+    public function workspaceDomains(array $sources): array
+    {
+        $members = $this->memberDirectories();
+        $extra = $this->manifestObject()->extra ?? null;
+        $dune = $extra instanceof stdClass ? ($extra->dune ?? null) : null;
+        $workspace = $dune instanceof stdClass ? ($dune->workspace ?? null) : null;
+        if (! $workspace instanceof stdClass || ! property_exists($workspace, 'domains')) {
+            return ['default' => $members];
+        }
+
+        $declared = $workspace->domains;
+        if (! $declared instanceof stdClass || get_object_vars($declared) === []) {
+            throw new RuntimeException('Composer extra.dune.workspace.domains must be a nonempty object.');
+        }
+        $domains = [];
+        $assigned = [];
+        foreach (get_object_vars($declared) as $domain => $directories) {
+            if (! is_string($domain) || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $domain) !== 1 || ! is_array($directories) || ! array_is_list($directories) || $directories === []) {
+                throw new RuntimeException('Invalid workspace deployment domain: '.$domain);
+            }
+            $seen = [];
+            $normalized = [];
+            foreach ($directories as $directory) {
+                if (! is_string($directory) || ! in_array($directory, $members, true) || isset($seen[$directory])) {
+                    throw new RuntimeException('Unknown or duplicate member in workspace deployment domain: '.$domain);
+                }
+                $seen[$directory] = true;
+                $assigned[$directory] = true;
+                $normalized[] = $directory;
+            }
+            sort($normalized, SORT_STRING);
+            $domains[$domain] = $normalized;
+        }
+        foreach ($members as $member) {
+            $required = $member !== '.' || $this->isLaravelApplication() || array_any($sources, static fn (array $source): bool => self::memberForPath($source['path'], $members) === '.');
+            if ($required && ! isset($assigned[$member])) {
+                throw new RuntimeException('Workspace member has no deployment domain: '.$member);
+            }
+        }
+        ksort($domains, SORT_STRING);
+
+        return $domains;
     }
 
     /** @return array<string, list<string>> */
