@@ -24,6 +24,9 @@ final readonly class Catalog
     /** @var list<string> */
     public array $features;
 
+    /** @var array<string, true> */
+    public array $exports;
+
     /** @var array<string, list<string>> */
     public array $nativeLifecycleWriters;
 
@@ -33,6 +36,7 @@ final readonly class Catalog
         $owners = [];
         $writers = [];
         $features = [];
+        $exports = [];
         $validated = [];
         $lifecycleTables = [];
         $parser = (new ParserFactory)->createForNewestSupportedVersion();
@@ -75,8 +79,24 @@ final readonly class Catalog
             self::assertClass($parser, $directory.'/'.$module, $prefix.substr($module, 0, -4));
             $data = $project->manifest($manifest);
             $owns = $data['owns'] ?? null;
-            if (array_diff(array_keys($data), ['schema', 'name', 'owns', 'extensions']) !== [] || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($owns)) {
+            if (array_diff(array_keys($data), ['schema', 'name', 'owns', 'extensions', 'exports']) !== [] || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($owns)) {
                 throw new RuntimeException('Invalid feature manifest: '.$manifest);
+            }
+            $document = $project->manifestObject($manifest);
+            $declaredExports = property_exists($document, 'exports') ? $document->exports : [];
+            if (! is_array($declaredExports) || ! array_is_list($declaredExports)) {
+                throw new RuntimeException('Feature exports must be a list: '.$manifest);
+            }
+            foreach ($declaredExports as $export) {
+                if (! is_string($export) || preg_match('~^(?:[A-Za-z_][A-Za-z0-9_]*/)*[A-Za-z_][A-Za-z0-9_]*\.php$~D', $export) !== 1) {
+                    throw new RuntimeException('Invalid feature export path: '.$manifest);
+                }
+                $class = $prefix.str_replace('/', '\\', substr($export, 0, -4));
+                if (isset($exports[$class])) {
+                    throw new RuntimeException('Duplicate feature export: '.$manifest.' '.$export);
+                }
+                self::assertExport($parser, $project, $featureRelative, $export, $class);
+                $exports[$class] = true;
             }
             foreach ($owns as $resource => $classes) {
                 if (! is_string($resource) || ! preg_match('/^(table|store):[A-Za-z0-9_.:-]+$/D', $resource) || isset($owners[$resource]) || ! is_array($classes) || ! array_is_list($classes) || $classes === []) {
@@ -143,7 +163,33 @@ final readonly class Catalog
         $this->owners = $owners;
         $this->writers = $writers;
         $this->features = $features;
+        $this->exports = $exports;
         $this->nativeLifecycleWriters = $lifecycleTables;
+    }
+
+    private static function assertExport(Parser $parser, Project $project, string $feature, string $export, string $expected): void
+    {
+        $relative = $feature.'/'.$export;
+        $path = $project->root.'/'.$relative;
+        if ($project->hasSymlink($relative) || ! is_file($path)) {
+            throw new RuntimeException('Missing or symlinked feature export: '.$relative);
+        }
+        $directory = $project->root.'/'.$feature;
+        foreach (explode('/', $export) as $segment) {
+            $entries = scandir($directory);
+            if ($entries === false || ! in_array($segment, $entries, true)) {
+                throw new RuntimeException('Feature export path must match exact case: '.$relative);
+            }
+            $directory .= '/'.$segment;
+        }
+        $ast = $parser->parse((string) file_get_contents($path)) ?? [];
+        $ast = new NodeTraverser(new NameResolver)->traverse($ast);
+        foreach (new NodeFinder()->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $class) {
+            if ($class->name !== null && isset($class->namespacedName) && $class->namespacedName->toString() === $expected) {
+                return;
+            }
+        }
+        throw new RuntimeException('Feature export class must match its path: '.$relative.' ('.$expected.').');
     }
 
     private static function assertClass(Parser $parser, string $file, string $expected): Node\Stmt\Class_
