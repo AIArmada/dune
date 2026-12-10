@@ -126,6 +126,33 @@ final readonly class Project
             $manifests[] = $application.'/composer.json';
         }
 
+        $extra = $this->manifestObject()->extra ?? null;
+        $dune = $extra instanceof stdClass ? ($extra->dune ?? null) : null;
+        if ($dune instanceof stdClass && property_exists($dune, 'workspace')) {
+            $workspace = $dune->workspace;
+            if (! $workspace instanceof stdClass) {
+                throw new RuntimeException('Composer extra.dune.workspace must be an object.');
+            }
+            $members = property_exists($workspace, 'members') ? $workspace->members : [];
+            if (! is_array($members) || ! array_is_list($members)) {
+                throw new RuntimeException('Composer extra.dune.workspace.members must be a list of exact relative directories.');
+            }
+            foreach ($members as $member) {
+                if (! is_string($member) || $member === '' || preg_match('~[\\\\:*?\[\]\x00-\x1f\x7f]|(?:^|/)(?:\.{1,2}|vendor|node_modules|\.git)(?:/|$)~i', $member) === 1 || in_array('', explode('/', $member), true)) {
+                    throw new RuntimeException('Unsafe workspace member directory.');
+                }
+                $file = $member.'/composer.json';
+                if ($this->hasSymlink($file) || ! is_file($this->root.'/'.$file)) {
+                    throw new RuntimeException('Missing or symlinked workspace member manifest: '.$file);
+                }
+                $this->manifest($file);
+                $manifests[] = $file;
+            }
+        }
+
+        $manifests = array_values(array_unique($manifests));
+        sort($manifests, SORT_STRING);
+
         return $manifests;
     }
 
