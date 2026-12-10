@@ -1006,7 +1006,7 @@ it('requires static raw SQL templates with bound values and rejects obvious muta
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(3)
-            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'Raw SQL select()', 'Raw SQL whereraw()', 'Do not disguise a SQL mutation')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'Raw SQL select()', 'Raw SQL whereraw()', 'SQL mutation through a read operation')
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
@@ -3640,5 +3640,53 @@ it('reports observed installed package identities separately from manifest candi
             ->and($catalog->installedDependencies['packages/ledger']['packages/ledger']['status'])->toBe('installation-unavailable')
             ->and($catalog->installedDependencies['packages/shared'])->not->toHaveKey('.')
             ->and($catalog->featureContext($project, 'app/Features/Billing')['installed_local_dependency_evidence'])->toBe($catalog->installedDependencies['.']);
+    });
+});
+
+
+it('recognizes literal SQL mutation targets without claiming physical connection identity', function (): void {
+    expect(SqlSafety::literalMutationTable('/* native */ INSERT INTO invoices (id) VALUES (?)'))->toBe('invoices')
+        ->and(SqlSafety::literalMutationTable('UPDATE billing.invoices SET total = ?'))->toBe('billing.invoices')
+        ->and(SqlSafety::literalMutationTable('DELETE FROM "Invoices" WHERE id = ?;'))->toBe('Invoices')
+        ->and(SqlSafety::literalMutationTable('DELETE FROM invoices'))->toBe('invoices')
+        ->and(SqlSafety::literalMutationTable('DELETE FROM ONLY invoices'))->toBeNull()
+        ->and(SqlSafety::literalMutationTable('DELETE FROM invoices; DELETE FROM entries'))->toBeNull()
+        ->and(SqlSafety::literalMutationTable('WITH changed AS (DELETE FROM invoices RETURNING id) SELECT * FROM changed'))->toBeNull()
+        ->and(SqlSafety::literalMutationTable("DELETE FROM invoices WHERE name = 'unclosed"))->toBeNull()
+        ->and(SqlSafety::isSchemaMutation("SELECT 'unclosed"))->toBeFalse();
+});
+
+it('reports direct literal foreign SQL separately from unresolved local SQL and dynamic expressions', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Orders/feature.json' => '{"schema":1,"name":"Orders","owns":["table:orders"]}',
+        'app/Features/Orders/Actions/Write.php' => <<<'PHP'
+<?php
+
+namespace App\Features\Orders\Actions;
+
+use Illuminate\Support\Facades\DB;
+
+final class Write
+{
+    public function run(string $query): void
+    {
+        DB::delete('DELETE FROM invoices WHERE id = ?', [1]);
+        DB::select('UPDATE invoices SET total = ? RETURNING id', [1]);
+        DB::statement('UPDATE orders SET status = ?', ['paid']);
+        DB::statement($query);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Orders/Actions/Write.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Orders/Actions/Write.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'])
+            ->and($messages[0]['message'])->toContain('table:invoices')
+            ->and($messages[2]['message'])->toContain('table:orders');
     });
 });

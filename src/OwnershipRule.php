@@ -344,6 +344,8 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Eloquent builder tap() and pipe() calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
+        $literalSqlResource = null;
+        $sqlReadMutation = false;
         if ($inRuntime && $dbReceiver) {
             $eloquentFromQuery = $this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery';
             $read = ($connection && in_array($method, self::SQL_READS, true)) || $eloquentFromQuery;
@@ -360,8 +362,15 @@ final class OwnershipRule implements Rule
                 if (isset(self::SQL_FRAGMENTS[$method]) && (! SqlSafety::isSafeRawFragment($sql) || ($method === 'raw' && ! $this->isTrustedRawReceiver($type)))) {
                     return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a trusted, safe SQL fragment.')->identifier('architecture.writeOwner.unknown')->build()];
                 }
+                if ($connection || $eloquentFromQuery) {
+                    $literalTable = SqlSafety::literalMutationTable($sql);
+                    $literalSqlResource = $literalTable === null ? null : 'table:'.$literalTable;
+                }
                 if ($read && ! SqlSafety::isProvablyReadOnly($sql)) {
-                    return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner.unknown')->build()];
+                    if ($literalSqlResource === null) {
+                        return [RuleErrorBuilder::message('SQL mutation or side effects cannot be resolved from this read operation. Verify the effective target.')->identifier('architecture.writeOwner.unknown')->build()];
+                    }
+                    $sqlReadMutation = true;
                 }
             }
         }
@@ -380,15 +389,15 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $database = in_array($method, self::DB_METHODS, true) && $dbReceiver;
+        $database = (in_array($method, self::DB_METHODS, true) || $sqlReadMutation) && $dbReceiver;
         $store = in_array($method, self::STORE_METHODS, true) && $storeReceiver;
         if (! $database && ! $store) {
             return [];
         }
 
-        $resources = $nativeLifecycle === null
+        $resources = $literalSqlResource !== null ? [$literalSqlResource] : ($nativeLifecycle === null
             ? $this->resolveWriteResources($node, $method, $type, $database, $store, $connection, $scope)
-            : $this->inferModelResources($nativeLifecycle);
+            : $this->inferModelResources($nativeLifecycle));
         sort($resources, SORT_STRING);
 
         if (! $inRuntime) {
@@ -398,7 +407,7 @@ final class OwnershipRule implements Rule
         $class = $scope->getClassReflection()?->getName() ?? '';
         $featureId = $this->catalogs->featureIdForPath($relative);
         $member = Project::memberForPath($relative, $this->catalogs->members);
-        $unknown = $resources === [];
+        $unknown = $resources === [] || $literalSqlResource !== null;
         $domains = $this->catalogs->domainsForPath($relative);
         if ($domains === []) {
             $unknown = true;
@@ -436,7 +445,7 @@ final class OwnershipRule implements Rule
             return [];
         }
 
-        $message = 'Unresolved durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $resources)).'. Caller: '.($class === '' ? '<none>' : $class).'.';
+        $message = ($sqlReadMutation ? 'SQL mutation through a read operation' : 'Unresolved durable mutation').($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $resources)).'. Caller: '.($class === '' ? '<none>' : $class).'.';
         if ($resources !== []) {
             $message .= ' '.$this->describeOwners($resources, $relative);
         }

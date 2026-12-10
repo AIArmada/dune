@@ -118,7 +118,7 @@ final class SqlSafety
     {
         $tokens = self::tokenize($sql);
         if ($tokens === null) {
-            return true;
+            return false;
         }
         $statementStart = true;
         foreach ($tokens as $index => $token) {
@@ -143,6 +143,61 @@ final class SqlSafety
         }
 
         return false;
+    }
+
+    public static function literalMutationTable(string $sql): ?string
+    {
+        $tokens = self::tokenize($sql);
+        if ($tokens === null || $tokens === [] || $tokens[0]['type'] !== 'WORD') {
+            return null;
+        }
+        if ($tokens[array_key_last($tokens)]['type'] === 'SEMI') {
+            array_pop($tokens);
+        }
+        if (array_any($tokens, static fn (array $token): bool => $token['type'] === 'SEMI')) {
+            return null;
+        }
+
+        $operation = $tokens[0]['value'];
+        $index = match ($operation) {
+            'INSERT' => ($tokens[1]['value'] ?? null) === 'INTO' && ($tokens[1]['type'] ?? null) === 'WORD' ? 2 : null,
+            'DELETE' => ($tokens[1]['value'] ?? null) === 'FROM' && ($tokens[1]['type'] ?? null) === 'WORD' ? 2 : null,
+            'UPDATE' => 1,
+            default => null,
+        };
+        if ($index === null) {
+            return null;
+        }
+        $parts = [];
+        do {
+            $token = $tokens[$index] ?? null;
+            if ($token === null || ! in_array($token['type'], ['WORD', 'IDENT'], true)) {
+                return null;
+            }
+            if ($token['type'] === 'WORD' && in_array($token['value'], ['ONLY', 'SET', 'WHERE', 'FROM', 'INTO', 'VALUES', 'SELECT', 'DEFAULT', 'RETURNING', 'USING'], true)) {
+                return null;
+            }
+            $identifier = $token['type'] === 'WORD' ? strtolower($token['value']) : ($token['identifier'] ?? '');
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $identifier) !== 1) {
+                return null;
+            }
+            $parts[] = $identifier;
+            $index++;
+            if (($tokens[$index]['type'] ?? null) !== 'OTHER' || $tokens[$index]['value'] !== '.') {
+                break;
+            }
+            $index++;
+        } while (count($parts) < 2);
+
+        $next = $tokens[$index] ?? null;
+        $valid = match ($operation) {
+            'INSERT' => $next !== null && (($next['type'] === 'OTHER' && $next['value'] === '(') || ($next['type'] === 'WORD' && in_array($next['value'], ['VALUES', 'DEFAULT', 'SELECT'], true))),
+            'UPDATE' => $next !== null && $next['type'] === 'WORD' && $next['value'] === 'SET',
+            'DELETE' => $next === null || ($next['type'] === 'WORD' && in_array($next['value'], ['WHERE', 'USING', 'RETURNING'], true)),
+            default => false,
+        };
+
+        return $valid ? implode('.', $parts) : null;
     }
 
     public static function isProvablyReadOnly(string $sql): bool
@@ -177,7 +232,7 @@ final class SqlSafety
         return $tokens !== null && $tokens !== [] && ! array_any($tokens, fn (array $token): bool => $token['type'] === 'SEMI') && self::hasSafeReadTokens($tokens);
     }
 
-    /** @param list<array{type: string, value: string}> $tokens */
+    /** @param list<array{type: string, value: string, identifier?: string}> $tokens */
     private static function hasSafeReadTokens(array $tokens): bool
     {
         foreach ($tokens as $index => $token) {
@@ -232,7 +287,7 @@ final class SqlSafety
         return true;
     }
 
-    /** @return list<array{type: string, value: string}>|null */
+    /** @return list<array{type: string, value: string, identifier?: string}>|null */
     private static function tokenize(string $sql): ?array
     {
         $length = strlen($sql);
@@ -355,7 +410,7 @@ final class SqlSafety
                 if (! $closed) {
                     return null;
                 }
-                $tokens[] = ['type' => 'IDENT', 'value' => strtoupper($identifier)];
+                $tokens[] = ['type' => 'IDENT', 'value' => strtoupper($identifier), 'identifier' => $identifier];
 
                 continue;
             }
