@@ -80,7 +80,11 @@ final readonly class CatalogSet
         foreach ($this->catalogs as $catalog) {
             foreach ($catalog->features as $feature) {
                 $path = $catalog->source['path'].'/Features/'.$feature;
-                if ($id !== $path) {
+                if ($id !== $path && ! str_starts_with($id, $path.'/')) {
+                    continue;
+                }
+                $files = $project->phpFiles($path);
+                if ($id !== $path && $id !== $path.'/feature.json' && ! in_array($id, $files, true)) {
                     continue;
                 }
                 $member = Project::memberForPath($path, $this->members);
@@ -89,7 +93,6 @@ final readonly class CatalogSet
                 sort($resources, SORT_STRING);
                 $exports = array_values(array_filter(array_keys($catalog->exports), static fn (string $class): bool => str_starts_with($class, $namespace.'\\')));
                 sort($exports, SORT_STRING);
-                $files = $project->phpFiles($path);
                 $public = array_values(array_filter($files, static fn (string $file): bool => str_starts_with($file, $path.'/Api/') || in_array($namespace.'\\'.str_replace('/', '\\', substr($file, strlen($path) + 1, -4)), $exports, true)));
                 $tests = ($member === '.' ? '' : $member.'/').'tests';
 
@@ -109,7 +112,7 @@ final readonly class CatalogSet
             }
         }
 
-        throw new RuntimeException('Unknown feature ID: '.$id.'. Run inventory and use the exact repository-relative feature path.');
+        throw new RuntimeException('Unknown feature ID: '.$id.'. Run inventory and use the exact repository-relative feature path, manifest or PHP file.');
     }
 
     /** @return list<string> */

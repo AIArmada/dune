@@ -3853,6 +3853,10 @@ it('provides deterministic feature context using exact repository-qualified path
             ->and($context['public_files'])->toBe(['app/Features/Billing/Api/InvoiceId.php', 'app/Features/Billing/Models/Invoice.php'])
             ->and($context['php_files'])->toContain('app/Features/Billing/Actions/Issue.php')
             ->and($context['member_test_root'])->toBe('tests')
+            ->and($catalog->featureContext($project, 'app/Features/Billing/Actions/Issue.php'))->toBe($context)
+            ->and($catalog->featureContext($project, 'app/Features/Billing/feature.json'))->toBe($context)
+            ->and(fn () => $catalog->featureContext($project, 'app/Features/Billing/Actions/Missing.php'))->toThrow(RuntimeException::class, 'Unknown feature ID')
+            ->and(fn () => $catalog->featureContext($project, 'app/Features/Billing/../Shipping/Actions/Ship.php'))->toThrow(RuntimeException::class, 'Unknown feature ID')
             ->and($catalog->featureContext($project, 'packages/ledger/src/Features/Billing')['member']['package'])->toBe('example/ledger')
             ->and(fn () => $catalog->featureContext($project, 'Billing'))->toThrow(RuntimeException::class, 'Unknown feature ID')
             ->and(fn () => $catalog->featureContext($project, '../app/Features/Billing'))->toThrow(RuntimeException::class, 'Unknown feature ID');
