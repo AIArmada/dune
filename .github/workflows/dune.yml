@@ -19,6 +19,9 @@ jobs:
           php-version: '8.6'
           tools: composer:v2
           coverage: none
+      - name: Validate tracked PHP syntax before dependency installation
+        run: |
+          git ls-files -z '*.php' bin/dune | xargs -0 -n 1 php -l
       - run: composer install --no-interaction --prefer-dist
       - name: Prepare consumer CI services
         run: php bin/dune ci:prepare
