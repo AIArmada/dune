@@ -196,9 +196,7 @@ final class OwnershipRule implements Rule
 
     private readonly string $projectRoot;
 
-    private readonly ?string $applicationDirectory;
-
-    private readonly Parser $parser;
+     private readonly Parser $parser;
 
     /** @var array<string, list<string>> */
     private array $tables = [];
@@ -207,7 +205,6 @@ final class OwnershipRule implements Rule
     {
         $project = new Project($projectRoot);
         $this->projectRoot = $project->root;
-        $this->applicationDirectory = $project->applicationDirectory();
         $this->catalogs = new CatalogSet($project);
         $this->parser = (new ParserFactory)->createForNewestSupportedVersion();
     }
@@ -245,8 +242,7 @@ final class OwnershipRule implements Rule
             return [];
         }
         $relative = substr($file, strlen($this->projectRoot) + 1);
-        $application = $this->applicationDirectory;
-        $auxiliary = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
+        $auxiliary = Project::memberRelativePath($relative, $this->catalogs->members);
         if ($this->isExemptMigration($relative, $auxiliary, $scope)) {
             return [];
         }
@@ -372,7 +368,7 @@ final class OwnershipRule implements Rule
 
         $transaction = in_array($method, self::TRANSACTION_METHODS, true) && $connection;
         $schema = in_array($method, self::SCHEMA_METHODS, true) && $schemaReceiver;
-        if ($schema && preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary)) {
+        if ($schema && preg_match('~^database/~', $auxiliary)) {
             return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
         }
         if ($transaction || $schema) {
@@ -391,10 +387,10 @@ final class OwnershipRule implements Rule
 
                 return [];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
+            if (preg_match('~^database/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Auxiliary database files must delegate transaction boundaries to owning Actions.')->identifier('architecture.transactionOwner')->build()];
             }
-            if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
+            if (preg_match('~^(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
                 return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
             }
 
@@ -453,10 +449,10 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
         }
 
-        if (preg_match('~^(?:packages/[^/]+/)?database/~', $auxiliary) === 1) {
+        if (preg_match('~^database/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Auxiliary database files must delegate durable mutations to their owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
         }
-        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
+        if (preg_match('~^(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
             return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
         }
 
@@ -485,7 +481,7 @@ final class OwnershipRule implements Rule
 
     private function isExemptMigration(string $relative, string $auxiliary, Scope $scope): bool
     {
-        $inMigrationPath = preg_match('~^(?:packages/[^/]+/)?database/migrations/~', $auxiliary) === 1;
+        $inMigrationPath = preg_match('~^database/migrations/~', $auxiliary) === 1;
         if (! $inMigrationPath) {
             foreach ($this->catalogs->catalogs as $catalog) {
                 if (str_starts_with($relative, $catalog->source['path'].'/')) {
@@ -503,7 +499,7 @@ final class OwnershipRule implements Rule
 
     private function isInRuntime(string $relative, string $auxiliary): bool
     {
-        if (preg_match('~^(?:packages/[^/]+/)?(?:routes|config|bootstrap|database)/~', $auxiliary) === 1) {
+        if (preg_match('~^(?:routes|config|bootstrap|database)/~', $auxiliary) === 1) {
             return true;
         }
 

@@ -166,7 +166,7 @@ YAML;
      */
     private function configurationDirectories(array $projectPaths): array
     {
-        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $this->project->auxiliaryPath($path)) === 1));
+        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^config$~D', $this->project->auxiliaryPath($path)) === 1));
         foreach ($this->project->sources() as $source) {
             $featuresRoot = $this->project->root.'/'.$source['path'].'/Features';
             if (! is_dir($featuresRoot)) {

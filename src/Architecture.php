@@ -95,8 +95,8 @@ final readonly class Architecture
         $errors = $this->project->developmentDependencyErrors();
         $visited = [];
         $targets = [];
-        $application = $this->project->applicationDirectory();
         $catalogs = new CatalogSet($this->project);
+        $members = $catalogs->members;
         $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
         $exports = [];
         foreach ($catalogs->catalogs as $catalog) {
@@ -259,7 +259,7 @@ final readonly class Architecture
             foreach ($alwaysLoadedByPrefix[$manifestPrefix] ?? [] as $functionName => $present) {
                 $localFunctions[$functionName] = $present;
             }
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $exports, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $exports, $members, $classes, $localFunctions, $modelTraits, $traitHasUsers));
             $detachParentTraverser->traverse($ast);
             unset($ast, $code);
         }
@@ -271,13 +271,14 @@ final readonly class Architecture
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  array<string, true>  $exports
+     * @param  list<string>  $members
      * @param  array<string, array{parent: ?string, relative: string}>  $classes
      * @param  array<string, true>  $functions
      * @param  array<string, true>  $modelTraits
      * @param  array<string, true>  $traitHasUsers
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $exports, ?string $application, array $classes, array $functions, array $modelTraits, array $traitHasUsers): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $exports, array $members, array $classes, array $functions, array $modelTraits, array $traitHasUsers): array
     {
         $errors = [];
         $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
@@ -286,13 +287,14 @@ final readonly class Architecture
         $finder = new NodeFinder;
         $source = $catalog?->source;
         $relative = $source === null ? $file : substr($file, strlen($source['path']) + 1);
-        $auxiliary = $application !== null && $application !== '' && str_starts_with($file, $application.'/') ? substr($file, strlen($application) + 1) : $file;
+        $auxiliary = Project::memberRelativePath($file, $members);
+        $member = Project::memberForPath($file, $members);
         $namespace = $source['namespace'] ?? '';
         $feature = $catalog?->feature($relative);
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
-        $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $auxiliary) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
-        $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $auxiliary) === 1;
-        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && (str_starts_with($file, 'packages/') || ($auxiliary === $file && $application !== '' && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && $candidate['path'] === 'app')));
+        $configuration = ($source === null && preg_match('~^config/~', $auxiliary) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
+        $runtime = $source !== null || preg_match('~^(?:routes|bootstrap|config|database)/~', $auxiliary) === 1;
+        $packageRuntime = $source !== null ? ! $source['application'] : $runtime && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && Project::memberForPath($candidate['path'], $members) === $member);
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         $canonicalProvider = preg_match('~^(?:Providers/)?[A-Za-z_][A-Za-z0-9_]*ServiceProvider\.php$~D', $relative) === 1;
         if ($feature !== null) {
@@ -414,7 +416,7 @@ final readonly class Architecture
                 }
                 $otherLocal = substr($target, strlen($targetNamespace) + 1);
                 if ($source === null) {
-                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
+                    if (preg_match('~^(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
                         $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
                     }
 

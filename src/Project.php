@@ -90,12 +90,15 @@ final readonly class Project
 
     public function auxiliaryPath(string $relative): string
     {
-        $directory = $this->applicationDirectory();
-        if ($directory !== null && $directory !== '' && str_starts_with($relative, $directory.'/')) {
-            return substr($relative, strlen($directory) + 1);
-        }
+        return self::memberRelativePath($relative, $this->memberDirectories());
+    }
 
-        return $relative;
+    /** @param list<string> $members */
+    public static function memberRelativePath(string $path, array $members): string
+    {
+        $member = self::memberForPath($path, $members);
+
+        return $member === '.' ? $path : substr($path, strlen($member) + 1);
     }
 
     /** @return list<string> */
@@ -103,6 +106,9 @@ final readonly class Project
     {
         $manifests = ['composer.json'];
         $packagesRoot = $this->root.'/packages';
+        if (is_link($packagesRoot)) {
+            throw new RuntimeException('Symlinked workspace packages directory.');
+        }
         if (is_dir($packagesRoot)) {
             $entries = scandir($packagesRoot);
             if ($entries === false) {
@@ -144,6 +150,14 @@ final readonly class Project
                 $file = $member.'/composer.json';
                 if ($this->hasSymlink($file) || ! is_file($this->root.'/'.$file)) {
                     throw new RuntimeException('Missing or symlinked workspace member manifest: '.$file);
+                }
+                $parent = $this->root;
+                foreach (explode('/', $member) as $segment) {
+                    $entries = scandir($parent);
+                    if ($entries === false || ! in_array($segment, $entries, true)) {
+                        throw new RuntimeException('Noncanonical workspace member directory: '.$member);
+                    }
+                    $parent .= '/'.$segment;
                 }
                 $this->manifest($file);
                 $manifests[] = $file;
@@ -349,7 +363,7 @@ final readonly class Project
                     if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
-                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $this->auxiliaryPath($relative))) {
+                    if (preg_match('~^tests(?:/|$)~i', $this->auxiliaryPath($relative))) {
                         $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
 
                         continue;
@@ -423,7 +437,7 @@ final readonly class Project
         }
         foreach ($entries as $entry) {
             $path = $entry['path'];
-            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache(?:/|$)~', $this->auxiliaryPath($path)) === 1) {
+            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^bootstrap/cache(?:/|$)~', $this->auxiliaryPath($path)) === 1) {
                 throw new RuntimeException('Excluded directory in production autoload '.$entry['kind'].': '.$path);
             }
             $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
@@ -439,7 +453,7 @@ final readonly class Project
                     if ($item->isLink()) {
                         throw new RuntimeException('Symlinked entry in production autoload classmap: '.$itemPath);
                     }
-                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $this->auxiliaryPath($itemPath)) === 1)) {
+                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^bootstrap/cache$~D', $this->auxiliaryPath($itemPath)) === 1)) {
                         throw new RuntimeException('Excluded directory in production autoload classmap: '.$itemPath);
                     }
                     if ($item->isFile() && (in_array(strtolower($item->getExtension()), ['inc', 'hh'], true) || str_ends_with(strtolower($item->getFilename()), '.blade.php'))) {
@@ -530,11 +544,11 @@ final readonly class Project
         }
         $files = [];
         $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
-        $application = $this->applicationDirectory();
-        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($application): bool {
+        $members = $this->memberDirectories();
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($members): bool {
             $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
-            $local = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
-            if (preg_match('~^(?:packages/[^/]+/)?(?:vendor|node_modules|bootstrap/cache)$~D', $local) === 1) {
+            $local = self::memberRelativePath($relative, $members);
+            if (preg_match('~^(?:vendor|node_modules|bootstrap/cache)$~D', $local) === 1) {
                 return false;
             }
             if ($file->isLink()) {

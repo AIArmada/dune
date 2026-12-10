@@ -4126,6 +4126,24 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
     });
 });
 
+it('applies runtime rules to explicitly declared workspace member auxiliary files', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"members":["modules/ledger"]}}}}}',
+        'modules/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'modules/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; final readonly class Write {}',
+        'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
+    ]), function (Project $project): void {
+        expect($project->auxiliaryPath('modules/ledger/config/bad.php'))->toBe('config/bad.php')
+            ->and(implode("\n", new Architecture($project)->check()))->toContain('[strict-types]', '[package-host]', '[feature-private]');
+
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);
+        $process->run();
+        expect($process->isSuccessful())->toBeFalse()
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'not permitted in root route, configuration or bootstrap');
+    });
+});
+
 it('rejects invalid or incomplete deployment domain membership', function (string $domains, string $message): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"domains":'.$domains.'}}}}',
