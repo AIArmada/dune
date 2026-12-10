@@ -47,7 +47,7 @@ function duneApp(array $extra = []): array
     return array_replace([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public string $id) {} }',
@@ -109,7 +109,7 @@ it('rejects private cross-feature dependencies despite native model and helper c
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
@@ -120,7 +120,7 @@ it('rejects private cross-feature dependencies despite native model and helper c
 it('rejects duplicate ownership', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":["table:invoices"]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
     ]), function (Project $project): void {
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'duplicate resource');
@@ -153,7 +153,7 @@ it('rejects package dependencies on the host application', function (): void {
 it('rejects private dependencies, suppressions and namespace violations', function (): void {
     duneFixture(duneApp([
         'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider { public function boot(): void {} }',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; class Issue { public function run(): void { /* narration */ env("X"); resolve("Y"); /* @phpstan-ignore-next-line */ } }',
         'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
     ]), function (Project $project): void {
@@ -285,7 +285,7 @@ it('accepts native application model table overrides and consumer alias policy',
 it('checks literal class references, fully qualified PHPDoc types and injected SDK clients', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use Illuminate\\Http\\Client\\Factory; final readonly class Ship { public function run(Factory $http): bool { return class_exists("App\\\\Features\\\\Billing\\\\Models\\\\Invoice"); } }',
         'app/Features/Shipping/Api/Result.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Result { /** @param list<\\App\\Features\\Billing\\Models\\Invoice> $items */ public function __construct(public array $items) {} }',
         'app/Features/Shipping/Api/Response.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Response { public function __construct(public \\Psr\\Http\\Message\\ResponseInterface $response) {} }',
@@ -331,7 +331,7 @@ it('rejects private feature imports across monorepo packages while allowing thei
     duneFixture(duneApp([
         'packages/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"src/"}}}',
         'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
-        'packages/billing/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureModule implements \\Example\\Billing\\Platform\\FeatureModule {}',
+        'packages/billing/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'packages/billing/src/Features/Ledger/Api/Balance.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Api; class Balance { public function __construct(public \\Illuminate\\Support\\Collection $entries) {} }',
         'packages/billing/src/Features/Ledger/Actions/Adjust.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Actions; class Adjust {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Api\\Balance; class Issue { public function run(Balance $balance): void {} }',
@@ -346,7 +346,7 @@ it('rejects duplicate logical resource ownership across modular package source r
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:invoices"]}',
-        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
+        'packages/ledger/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger\\Actions; final readonly class Write {}',
     ]), function (Project $project): void {
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate resource across project source roots');
@@ -370,7 +370,7 @@ it('distinguishes known foreign package writes from unassociated root configurat
 it('directs a same-root foreign writer to the existing owning feature and its public API', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Database\Connection; final readonly class Record { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
@@ -550,7 +550,7 @@ it('surfaces incomplete finite model table ownership without rejecting native mo
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries', 'table:custom_entries']], JSON_THROW_ON_ERROR),
-        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule { public function register(\Illuminate\Contracts\Foundation\Application $app): void {} public function boot(\Illuminate\Contracts\Foundation\Application $app): void {} }',
+        'src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } /** @param array<string, mixed> $options */ public function save(array $options = []): bool { return $this->getConnection()->transaction(fn (): bool => parent::save($options)); } public function delete(): ?bool { return parent::delete(); } }',
     ], function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
@@ -748,16 +748,23 @@ PHP;
     }
 });
 
-it('rejects manual feature registration in application bootstrap and package providers', function (): void {
+it('requires explicit public exports for native feature provider composition', function (): void {
     duneFixture(duneApp([
         'bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\FeatureServiceProvider::class];',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
-        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
-        'packages/ledger/src/LedgerServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; use Example\\Ledger\\Features\\Ledger\\FeatureModule; final class LedgerServiceProvider { public function modules(): array { return [FeatureModule::class]; } }',
+        'packages/ledger/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
+        'packages/ledger/src/LedgerServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; use Example\\Ledger\\Features\\Ledger\\FeatureServiceProvider; final class LedgerServiceProvider extends \\Illuminate\\Support\\ServiceProvider { public function register(): void { $this->app->register(FeatureServiceProvider::class); } }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->toContain('bootstrap/providers.php:1 [feature-private]', 'LedgerServiceProvider.php:1 [feature-private]');
+        foreach (['app/Features/Billing', 'packages/ledger/src/Features/Ledger'] as $directory) {
+            $path = $directory.'/feature.json';
+            $manifest = $project->manifest($path);
+            $manifest['exports'] = ['FeatureServiceProvider.php'];
+            file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
+        }
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -894,7 +901,7 @@ it('fails closed on unknown durable resource dispatch and direct PDO execution w
 
 it('accepts native provider and deferred route registration', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { parent::boot(); Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider { public function boot(): void { Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
         'app/Features/Billing/Routes/admin.php' => '<?php declare(strict_types=1); \\Route::get("/admin", fn () => "bad");',
         'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { register_later(function (): void { Route::get("/later", fn () => "bad"); }); });',
         'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); \\Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { \\Route::get("/", fn () => "ok"); });',
@@ -905,7 +912,7 @@ it('accepts native provider and deferred route registration', function (): void 
 
 it('leaves mass assignment and provider boot semantics to the consumer', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { if (false) { parent::boot(); } } }',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider { public function boot(): void { if (false) { } } }',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; protected $guarded = []; }',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
@@ -980,9 +987,9 @@ it('scans package bootstrap without generated cache and rejects private imports 
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
-        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
-        'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return \\Example\\Ledger\\Features\\Ledger\\FeatureModule::class;',
-        'packages/ledger/bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\Example\\Ledger\\Features\\Ledger\\FeatureModule::class];',
+        'packages/ledger/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
+        'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return \\Example\\Ledger\\Features\\Ledger\\FeatureServiceProvider::class;',
+        'packages/ledger/bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\Example\\Ledger\\Features\\Ledger\\FeatureServiceProvider::class];',
         'packages/ledger/bootstrap/cache/generated.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\Actions\\Issue::class];',
     ]), function (Project $project): void {
         expect($project->paths())->toContain('packages/ledger/bootstrap')
@@ -1694,7 +1701,7 @@ it('accepts native configurable table targets in modular packages before write a
     $files = [
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries","table:custom_entries"]}',
-        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Write {}',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
     ];
@@ -1742,7 +1749,7 @@ it('reports finite model target alternatives when a resource is undeclared', fun
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries","table:custom_entries"]}',
-        'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
+        'src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; use Example\Library\Features\Ledger\Models\Entry; final readonly class Write { public function run(Entry $entry): void { $entry->save(); } }',
         'src/Features/Ledger/Actions/Other.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Other {}',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
@@ -2493,7 +2500,7 @@ it('accepts namespace helper functions across Composer layouts', function (): vo
         'demo/composer.json' => '{"name":"example/demo","autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'demo/artisan' => '#!/usr/bin/env php',
         'demo/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
-        'demo/app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
+        'demo/app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'demo/app/Features/Billing/Actions/DemoCaller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class DemoCaller { public function run(): void { resolve(); } }',
     ], function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
@@ -3215,7 +3222,7 @@ it('does not require a verification map where the existing static gate does not 
 it('distinguishes foreign resource ownership from unassociated resources and undeclared targets', function (): void {
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
     ]), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Features/Shipping/Actions/Dispatch.php';
@@ -3406,11 +3413,11 @@ it('allows explicitly exported native models and traits without opening private 
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Invoice.php","Concerns/FormatsInvoice.php"]}',
         'app/Features/Billing/Concerns/FormatsInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Concerns; trait FormatsInvoice {}',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
-        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice as Bill; use App\Features\Billing\Concerns\FormatsInvoice; class Ship { use FormatsInvoice; public function handle(Bill $invoice): void {} }',
         'packages/audit/composer.json' => '{"name":"example/audit","autoload":{"psr-4":{"Example\\\\Audit\\\\":"src/"}}}',
         'packages/audit/src/Features/Reports/feature.json' => '{"schema":1,"name":"Reports","owns":[],"exports":["Events/ReportReady.php"]}',
-        'packages/audit/src/Features/Reports/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports; final class FeatureModule implements \Example\Audit\Platform\FeatureModule {}',
+        'packages/audit/src/Features/Reports/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'packages/audit/src/Features/Reports/Events/ReportReady.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Events; class ReportReady {}',
         'packages/audit/src/Features/Reports/Actions/Prepare.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Actions; class Prepare {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Example\Audit\Features\Reports\Events\ReportReady; class Issue { public function handle(ReportReady $event): void {} }',
@@ -3453,11 +3460,11 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"domains":{"app":[".","packages/common"],"ledger":["packages/ledger","packages/common"]}}}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:invoices"]}',
-        'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
+        'packages/ledger/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
         'packages/common/composer.json' => '{"name":"example/common","autoload":{"psr-4":{"Example\\\\Common\\\\":"src/"}}}',
         'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":["table:audit"]}',
-        'packages/common/src/Features/Audit/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureModule implements \Example\Common\Platform\FeatureModule {}',
+        'packages/common/src/Features/Audit/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Issue { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
@@ -3553,7 +3560,7 @@ it('provides deterministic feature context using exact repository-qualified path
         'tests/BillingTest.php' => '<?php declare(strict_types=1);',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
-        'packages/ledger/src/Features/Billing/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
+        'packages/ledger/src/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
         'packages/ledger/src/Features/Billing/Api/Entry.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing\Api; final class Entry {}',
     ]), function (Project $project): void {
         $catalog = new CatalogSet($project);
