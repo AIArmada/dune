@@ -10,7 +10,7 @@ use Symfony\Component\Process\Process;
 
 it('runs the architecture gate without consumer formatting or refactoring tools', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\Library\\":"src/"}}}',
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
         'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\';',
     ], function (Project $project): void {
