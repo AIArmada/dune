@@ -4047,3 +4047,50 @@ it('rejects a symlinked explicitly declared workspace member', function (): void
         expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Missing or symlinked workspace member manifest');
     });
 });
+
+it('allows explicitly exported native models and traits without opening private feature classes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Invoice.php","Concerns/FormatsInvoice.php"]}',
+        'app/Features/Billing/Concerns/FormatsInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Concerns; trait FormatsInvoice {}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+        'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice as Bill; use App\Features\Billing\Concerns\FormatsInvoice; class Ship { use FormatsInvoice; public function handle(Bill $invoice): void {} }',
+        'packages/audit/composer.json' => '{"name":"example/audit","autoload":{"psr-4":{"Example\\\\Audit\\\\":"src/"}}}',
+        'packages/audit/src/Features/Reports/feature.json' => '{"schema":1,"name":"Reports","owns":{},"exports":["Events/ReportReady.php"]}',
+        'packages/audit/src/Features/Reports/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports; final class FeatureModule implements \Example\Audit\Platform\FeatureModule {}',
+        'packages/audit/src/Features/Reports/Events/ReportReady.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Events; class ReportReady {}',
+        'packages/audit/src/Features/Reports/Actions/Prepare.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Actions; class Prepare {}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Example\Audit\Features\Reports\Events\ReportReady; class Issue { public function handle(ReportReady $event): void {} }',
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+        file_put_contents($project->root.'/app/Features/Shipping/Actions/Ship.php', '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use App\Features\Billing\Actions\Issue; use Example\Audit\Features\Reports\Actions\Prepare; class Ship { public function handle(Issue $issue, Prepare $prepare): void {} }');
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('[feature-private]', 'App\Features\Billing\Actions\Issue', 'Example\Audit\Features\Reports\Actions\Prepare');
+    });
+});
+
+it('validates feature export paths and class identities rather than trusting manifest strings', function (string $exports, string $message): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":'.$exports.'}',
+        'app/Features/Billing/Models/Wrong.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; class Other {}',
+    ]), function (Project $project) use ($message): void {
+        expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, $message);
+    });
+})->with([
+    ['{}', 'Feature exports must be a list'],
+    ['null', 'Feature exports must be a list'],
+    ['["Models/*.php"]', 'Invalid feature export path'],
+    ['["../Invoice.php"]', 'Invalid feature export path'],
+    ['["Models/Missing.php"]', 'Missing or symlinked feature export'],
+    ['["Models/Wrong.php"]', 'Feature export class must match its path'],
+    ['["Models/Invoice.php","Models/Invoice.php"]', 'Duplicate feature export'],
+]);
+
+it('rejects an exported class reached through a symlink', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Linked.php"]}',
+    ]), function (Project $project): void {
+        symlink($project->root.'/app/Features/Billing/Models/Invoice.php', $project->root.'/app/Features/Billing/Models/Linked.php');
+        expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, 'Missing or symlinked feature export');
+    });
+});
