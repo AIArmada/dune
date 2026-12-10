@@ -252,6 +252,7 @@ final readonly class Diagnostics
             'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
     }
+
     private function relativePath(string $path): string
     {
         return $this->relativeDescription(str_replace('\\', '/', $path));
