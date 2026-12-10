@@ -8,11 +8,20 @@ Resolve a diagnostic by locating the owning feature, declared writers and public
 
 ## Source comment review
 
-Apply [pstack's no-comments workflow](https://github.com/cursor/plugins/blob/main/pstack/skills/no-comments/SKILL.md) before handing off source changes. Have an independent [Comment Sicko reviewer](https://github.com/cursor/plugins/blob/main/pstack/agents/comment-sicko.md) inspect the requested scope, or the diff against the base branch including working-tree changes. Use the host's subagent support and the linked reviewer instructions. Report the review as pending if independent review is unavailable.
+Remove comments that narrate code, divide it with banners, preserve dead code or justify a workaround. Make behavior owned by the project clear through naming, types or a small design correction. Suppression directives still fall under `no-suppression`.
 
-- Remove narration, banners, commented-out code and workaround explanations. Make local behavior clear in the code through naming, types or a small design correction.
-- Keep legal notices, PHPDoc that defines an API contract or carries types used by static analysis, verified constraints imposed by an external dependency or platform, and links to issues or RFCs documenting constraints the code cannot express. Trace the affected symbol and verify the specific exception before keeping a comment.
-- Review the findings in scope, fix accepted root causes, and record any unresolved constraints. Encode constraints in types, tests, runtime checks or lint only with the approval required by the workflow. Dune's suppression rules still apply.
+### Allowed exceptions
+
+- Legal and license notices.
+- PHPDoc that defines a public API contract or supplies type information used by static analysis.
+- A non-obvious constraint imposed by Laravel, another dependency, the platform or a protocol. Verify it on the affected code path and keep only the detail needed to preserve the constraint.
+- A reference to an issue or specification documenting a constraint the code cannot express. Verify that it applies to the current implementation.
+
+### Independent review
+
+1. Before handing off source changes, give an independent reviewer this policy and the requested scope. Use the diff against the base branch, including staged and unstaged work, when no narrower scope was requested. If independent review is unavailable, report it as pending.
+2. The reviewer reports the file and line, the reason to remove or keep the comment, and evidence for each exception. For surprising local behavior, name the affected symbol and suggest the smallest change that makes the behavior explicit. The reviewer leaves implementation edits to the author.
+3. The author verifies the findings, removes comments outside the allowed exceptions, and fixes accepted root causes while preserving behavior. Encode a claimed constraint in a type, test or runtime check when the work is authorized. Record unresolved constraints and report the removals, retained exceptions and verification at handoff.
 
 ## Native persistence decision
 
