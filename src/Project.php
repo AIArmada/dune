@@ -128,8 +128,7 @@ final readonly class Project
                 throw new RuntimeException('Cannot scan packages directory: '.$packagesRoot);
             }
             $packageManifests = [];
-            new WorkspaceContexts($this, $sources, $coordinates)->assertUnambiguous($sources, $members);
-        foreach ($entries as $entry) {
+            foreach ($entries as $entry) {
                 if ($entry === '.' || $entry === '..') {
                     continue;
                 }
@@ -521,6 +520,7 @@ final readonly class Project
                 }
             }
         }
+        new WorkspaceContexts($this, $sources, $coordinates)->assertUnambiguous($sources, $members);
         foreach ($entries as $entry) {
             $path = $entry['path'];
             if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^bootstrap/cache(?:/|$)~', self::memberRelativePath($path, $members)) === 1) {
