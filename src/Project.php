@@ -376,7 +376,7 @@ final readonly class Project
                 if (! is_string($namespace) || $namespace === '' || preg_match('/^(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+$/D', $namespace) !== 1) {
                     throw new RuntimeException('Dune requires a nonempty canonical PSR-4 namespace: '.$file);
                 }
-                if (($file === 'composer.json' || ($application !== null && $file === $application.'/composer.json')) && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                if (in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
                     $allowed = [$expected, $expected.'/'];
                     if ($file === 'composer.json' && $application !== null && $application !== '') {

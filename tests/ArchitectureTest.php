@@ -4165,3 +4165,23 @@ it('rejects invalid or incomplete deployment domain membership', function (strin
     ['{"app":["."]}', 'Workspace member has no deployment domain: packages/ledger'],
     ['{"app":["packages/ledger"]}', 'Workspace member has no deployment domain: .'],
 ]);
+
+it('treats native database namespaces in explicitly declared hosts as member auxiliary paths', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","extra":{"dune":{"workspace":{"members":["apps/storefront"]}}}}',
+        'apps/storefront/composer.json' => '{"name":"example/storefront","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/","Database\\\\Seeders\\\\":"database/seeders/"}}}',
+        'apps/storefront/artisan' => '<?php declare(strict_types=1);',
+        'apps/storefront/app/Storefront.php' => '<?php declare(strict_types=1); namespace App; class Storefront {}',
+        'apps/storefront/database/factories/ExampleFactory.php' => '<?php declare(strict_types=1); namespace Database\Factories; class ExampleFactory {}',
+        'apps/storefront/database/seeders/ExampleSeeder.php' => '<?php declare(strict_types=1); namespace Database\Seeders; class ExampleSeeder {}',
+    ], function (Project $project): void {
+        expect(array_column($project->sources(), 'path'))->toBe(['apps/storefront/app'])
+            ->and($project->paths())->toContain('apps/storefront/database')
+            ->and($project->memberCoordinates($project->memberDirectories())['apps/storefront']['application'])->toBeTrue();
+
+        $manifest = $project->manifest('apps/storefront/composer.json');
+        $manifest['autoload']['psr-4']['Database\\Factories\\'] = 'other/factories/';
+        file_put_contents($project->root.'/apps/storefront/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
+    });
+});
