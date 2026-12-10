@@ -36,7 +36,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
    - Establish an explicit public `Api/` for cross-feature callers; preserve native Laravel types and existing contracts.
    - Extract external SDKs, HTTP clients, `Filesystem`, and `Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts in `Shared/Contracts/` or `Contracts/`.
    - Keep native transaction placement and preserve connection semantics; move general durable mutations into `Actions/` and `Persistence/` only when required by the existing ownership gate; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides. Preserve contracts and tests. Apply the [source comment review](../resources/boost/skills/dune-development/references/rules-and-remediation.md#source-comment-review) to the migration diff.
-   - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
+   - Preserve native route registration, middleware, route names and authorization. Keep console closures compatible with Laravel.
 
 5. **Synchronize agent context atomically.**
    Replace legacy generic architecture prompts cleanly with Dune's published guidelines (`AGENTS.md`, plus `CLAUDE.md` when configured) and `dune-development` skill—`vendor/bin/dune install` and `sync` publish these natively without requiring Laravel Boost, while Boost users can additionally run `php artisan boost:install --guidelines --skills --no-interaction` followed by `vendor/bin/dune sync && vendor/bin/dune doctor` to preserve product-specific instructions cleanly.

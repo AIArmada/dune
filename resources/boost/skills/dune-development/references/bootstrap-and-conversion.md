@@ -122,7 +122,7 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    - Establish the owning feature's public `Api/` or declare exact feature-relative PHP class files in `exports`; preserve native Laravel contracts. Public access does not authorize foreign writes.
    - Move external HTTP/OS/SDK/`Filesystem`/`Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts.
    - Move general DB/Store/Cache writes into `Actions/` or `Persistence/`, preserve native transaction placement, connection identity and rollback; use declared final native model lifecycle only for required native save/delete invariants, remove `Models/` overrides (`getTable` in app, `setTable`, `$touches`, `$this->table = ...`, `$guarded = []`).
-   - Wrap HTTP routes in explicit closure groups inside `Features/<Name>/Routes/*.php`; place Artisan commands/schedules in `Routes/console.php`.
+   - Preserve native HTTP and console registration and authorization; use runtime route comparison and consumer tests.
    - Delete superseded legacy classes/files and obsolete generic guidelines immediately.
 5. Verify parity and clean no-dev runtime:
    ```sh

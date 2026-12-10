@@ -54,7 +54,7 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 - [Architecture](docs/architecture.md) — layer responsibilities and dependency direction
 - [Architectural rules](docs/architectural-rules.md) — every rule ID, trigger, and remediation
 - [Resource ownership](docs/resource-ownership.md) — `feature.json` manifests, PHPStan ownership resolution, SQL safety, and cache/filesystem guards
-- [Application development](docs/application-development.md) — Laravel app setup, HTTP route groups, `Routes/console.php`, and optimization parity
+- [Application development](docs/application-development.md) — Laravel app setup, native HTTP route registration, console commands, and optimization parity
 - [Package development](docs/package-development.md) — focused libraries and modular Testbench packages
 - [Monorepo development](docs/monorepo-development.md) — root installations, `packages/*`, and nested Laravel hosts
 - [Scaffolding](docs/scaffolding.md) — dry-run previews and applying `scaffold:*` templates

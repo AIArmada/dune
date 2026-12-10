@@ -40,7 +40,6 @@ final readonly class Architecture
     public const array RULES = [
         'development-only' => 'Dune must remain a development dependency and must not be imported by consumer runtime source.',
         'feature-map' => 'Validate the four required user-facing verification map sections.',
-        'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature public Api or explicit export.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
@@ -295,12 +294,6 @@ final readonly class Architecture
         $packageRuntime = $source !== null ? ! $source['application'] : $runtime && ! array_any($sources, static fn (array $candidate): bool => $candidate['application'] && Project::memberForPath($candidate['path'], $members) === $member);
         $externalBoundary = $source !== null && ($source['application'] ? str_starts_with($relative, 'Host/') : preg_match('~^(Host|Drivers)/~', $relative) === 1);
         $canonicalProvider = preg_match('~^(?:Providers/)?[A-Za-z_][A-Za-z0-9_]*ServiceProvider\.php$~D', $relative) === 1;
-        if ($feature !== null) {
-            $insideRoutes = preg_match('~^Features/[^/]+/Routes/.+\.php$~D', $relative) === 1;
-            foreach (RouteGroupCheck::violations($ast, $insideRoutes) as $line) {
-                $report('route-group', $line, $insideRoutes ? 'Place the HTTP route inside closure-based Route middleware, prefix and name groups in the same file.' : 'Register feature HTTP routes in the owning feature Routes directory.');
-            }
-        }
         $inModelScope = $feature !== null || ($source !== null && ! $source['application']);
         foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $class) {
             if ($class->name === null) {

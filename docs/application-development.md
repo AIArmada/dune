@@ -62,7 +62,7 @@ app/
 
 ### HTTP routes
 
-Every HTTP route inside an application feature belongs under `Features/<Name>/Routes/` inside a same-file closure group declaring non-empty `middleware`, `prefix` (`/` is allowed for root routes), and `name` / `as`:
+Register HTTP routes with native Laravel. A feature-local route file and a grouped prefix are useful options, not mandatory architectural shapes. For example:
 
 ```php
 <?php
@@ -80,7 +80,7 @@ Route::middleware(['web'])
     });
 ```
 
-If you use array syntax (`Route::group([...], ...)`), Laravel uses `'as'` (not `'name'`) as the route-name prefix key. If you use `->withoutMiddleware(...)` on an inner route, valid non-empty middleware must still remain on the route (on Laravel 13.45+, excluding `'Stamp'` or `Stamp::class` strips parameterized variants like `'Stamp:arg'`, whereas Laravel 13.0 retained parameterized entries; Dune applies the stricter 13.45+ check conservatively across Laravel 13.x, while excluding `'Stamp:other'` leaves `'Stamp:live'` active). Static `route-group` checks literal declarations rather than expanding runtime middleware groups; `vendor/bin/dune routes:snapshot` captures resolved routes (hooking `artisan route:list --json -vv` via `auto_prepend_file` so `artisan` bootstrap state is preserved and `HttpKernel` expands `withMiddleware()` groups) for `routes:compare` without failing on empty stacks itself, while `vendor/bin/dune cache:check` verifies uncached-vs-cached route parity with `HttpKernel` resolved and rejects empty resolved middleware on routes matching project namespaces, source/route paths, or recorded project registration or handler provenance (including project `Route::redirect`/`Route::view`, `routes/` closures, nested-host sibling package closures, and project routes using vendor controllers). Instrumented capture requires a readable, non-symlinked, schema-valid provenance document with distinct registration and handler origins and exact route-signature multiplicity; missing, stale, incomplete or unresolved registration evidence fails closed. Genuine vendor routes and framework health checks remain exempt, not custom project routes at `/up`. `routes:compare` and `cache:check` establish route identity and middleware parity, not full behavioral equivalence.
+Laravel resolves route attributes, middleware and groups at runtime. Preserve the existing registration, authorization and middleware behavior. `vendor/bin/dune routes:snapshot` captures resolved route identity for `routes:compare`; the existing `cache:check` compares cached and uncached routes and checks runtime middleware. Neither establishes full behavioral equivalence; verify access control and route behavior with consumer tests.
 
 ### Console commands and schedules
 

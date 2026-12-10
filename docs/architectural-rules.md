@@ -22,7 +22,6 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | Rule ID | What triggers it | How to fix it |
 | --- | --- | --- |
 | `model-table` | Concrete Eloquent model (or `Models/` subclass with an unresolved external base) lacks a literal owned `$table`, overrides `setTable()`, overrides `getTable()` in an app, or uses an invalid package `getTable()` | Set `protected $table = 'owned_table';` (`final` class) and remove table overrides; modular packages may use a finite exhaustive `match (config(...))` getter when every arm (plus fallback) is owned and declared in `feature.json`. Note that PHPStan `architecture.writeOwner` also rejects non-`final` models and `$touches` / `getTouchedRelations` / `setTouchedRelations` / `touches` / `touchOwners` mutations. |
-| `route-group` | HTTP route outside `Features/<Name>/Routes/*.php`, outside a same-file closure group declaring valid `middleware`, `prefix` (`/` allowed), and `name`/`as` (array groups require `'as'`), or stripped to empty effective middleware via `withoutMiddleware` / `excluded_middleware` / overwrites | Register feature routes inside closure groups declaring valid nonempty effective `middleware`, `prefix`, and `name`/`as`; keep valid middleware intact (effective attribute is evaluated after fluent overwrites and array string-key overwrites; `withoutMiddleware(Foo::class)` strips `'Foo:arg'`, while `withoutMiddleware('Foo:other')` keeps `'Foo:live'`). Put commands and schedules in `Routes/console.php`. |
 
 ### Hygiene, code safety, and verification maps
 

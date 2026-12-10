@@ -21,13 +21,6 @@ final readonly class DiagnosticRules
             'incorrect_example' => 'Empty sections, placeholder instructions or symlinked maps.',
             'forbidden' => 'Do not fabricate journey evidence.',
         ],
-        'route-group' => [
-            'risk' => 'semantic',
-            'remediation' => 'Move the route into its owning feature Routes file with an explicit closure group, effective middleware, prefix and name; preserve route identity.',
-            'correct_example' => 'Route::middleware(\'web\')->prefix(\'billing\')->name(\'billing.\')->group(function () { Route::get(\'/\', ShowInvoice::class)->name(\'show\'); });',
-            'incorrect_example' => 'A bare feature route or middleware stripped by exclusions.',
-            'forbidden' => 'Do not remove authorization middleware or change route identity.',
-        ],
         'manifest' => [
             'risk' => 'semantic',
             'remediation' => 'Correct the reported module, writer or extension in the owning feature manifest; verify the concrete class and all declared resources.',

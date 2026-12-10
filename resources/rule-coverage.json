@@ -93,18 +93,17 @@
       "limitation": "Direct recognized durable writes fail; delegation quality and business complexity need review."
     },
     {
-      "id": "routes",
-      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
-      "requirement": "Feature route groups explicitly declare middleware, URI prefixes and names",
-      "status": "partial",
-      "enforcement": [
-        "route-group"
-      ],
+      "id": "route-registration",
+      "source": "Laravel-native rectification contract",
+      "requirement": "Preserve native Laravel route registration and resolved route behavior",
+      "status": "judgment",
+      "enforcement": [],
       "evidence": [
         "tests/ArchitectureTest.php",
-        "tests/consumer.sh"
+        "tests/consumer.sh",
+        "tests/RouteSnapshotTest.php"
       ],
-      "limitation": "Recognized HTTP Route facade calls, including query, addRoute, softDeletableResources, singletons, apiSingletons and the global alias, require owning Routes paths and explicit nested group context with nonempty, type-appropriate literal attributes; group arrays require the 'as' key rather than 'name', and middleware exclusions must leave at least one valid literal middleware (from the group or route) intact (treating bare exclusions conservatively per Laravel 13.45+ even when Laravel 13.0 retained parameterized variants). Static analysis does not expand runtime middleware groups, aliases or controller middleware; use cache:check and routes:snapshot (which boot the HTTP kernel and run route:list --json -vv) to verify resolved runtime middleware. Dynamic attribute values require runtime evidence. Deferred non-group closures cannot inherit group flags. Closure-based grouping in the same route file is required; grouping a separately included route file does not prove exclusive grouped registration. Dynamic router expressions and Artisan console registrations are outside this check."
+      "limitation": "Dune does not prescribe route groups, middleware declarations, prefixes, names or registration files. Native Laravel resolves route attributes. Route snapshots and consumer behavioral tests verify route identity, middleware and authorization; the existing cache check still verifies resolved runtime routes and is addressed separately in the runtime cutover."
     },
     {
       "id": "extensions",

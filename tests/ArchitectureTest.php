@@ -245,15 +245,15 @@ it('rejects duplicate extension registrations and test suppression shortcuts', f
     });
 });
 
-it('enforces explicit feature HTTP route groups including nested groups', function (): void {
+it('accepts grouped and ungrouped native feature routes', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["web"])->group(function (): void { Route::prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); });',
         'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => "api", "prefix" => "billing", "as" => "billing."], function (): void { Route::get("/", fn () => "ok"); });',
         'app/Features/Billing/Routes/named.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(routes: function (): void { Route::get("/", fn () => "ok"); }, attributes: ["middleware" => "api", "prefix" => "billing", "as" => "billing."]);',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
-        file_put_contents($project->root.'/app/Features/Billing/Routes/web.php', '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::get("/", fn () => "bad");');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[route-group]');
+        file_put_contents($project->root.'/app/Features/Billing/Routes/web.php', '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::get("/", fn () => "ok");');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -960,16 +960,14 @@ it('fails closed on unknown durable resource dispatch and direct PDO execution w
     });
 });
 
-it('requires feature HTTP route registration in Routes and rejects deferred ungrouped registrations', function (): void {
+it('accepts native provider and deferred route registration', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; use Illuminate\\Support\\Facades\\Route; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { parent::boot(); Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); }); } }',
         'app/Features/Billing/Routes/admin.php' => '<?php declare(strict_types=1); \\Route::get("/admin", fn () => "bad");',
         'app/Features/Billing/Routes/web.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { register_later(function (): void { Route::get("/later", fn () => "bad"); }); });',
         'app/Features/Billing/Routes/api.php' => '<?php declare(strict_types=1); \\Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { \\Route::get("/", fn () => "ok"); });',
     ]), function (Project $project): void {
-        $errors = new Architecture($project)->check();
-        expect($errors)->toHaveCount(3)
-            ->and(implode("\n", $errors))->toContain('FeatureServiceProvider.php:1 [route-group]', 'admin.php:1 [route-group]', 'web.php:1 [route-group]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1586,21 +1584,6 @@ it('rejects noncanonical source aliases and dangling symlink roots instead of si
     });
 });
 
-it('rejects explicitly empty or invalid route group attributes while retaining dynamic values', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/empty.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/invalid.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => null, "prefix" => "/", "as" => false], function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/nested.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("billing")->name("billing.")->group(function (): void { Route::name(" ")->group(function (): void { Route::get("/", fn () => "bad"); }); });',
-        'app/Features/Billing/Routes/dynamic.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(config("billing.middleware"))->prefix("billing")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); });',
-        'app/Features/Billing/Routes/root.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix("/")->name("billing.")->group(function (): void { Route::get("/", fn () => "ok"); });',
-        'app/Features/Billing/Routes/blank.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("web")->prefix(" ")->name("billing.")->group(function (): void { Route::get("/", fn () => "bad"); });',
-    ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('empty.php:1 [route-group]', 'invalid.php:1 [route-group]', 'nested.php:1 [route-group]', 'blank.php:1 [route-group]')
-            ->not->toContain('dynamic.php', 'root.php');
-    });
-});
-
 it('includes Dune evaluation and executable tooling in quality paths without expanding consumer production paths', function (): void {
     duneFixture(duneApp(['tools/evaluation/run.php' => '<?php declare(strict_types=1);', 'bin/dune' => '<?php declare(strict_types=1);', 'bin/test-discovery.php' => '<?php declare(strict_types=1);']), function (Project $project): void {
         expect($project->qualityPaths())->not->toContain('tools/evaluation', 'bin', 'bin/dune');
@@ -2026,61 +2009,6 @@ PHP,
             ->and(array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Issue.php') && str_contains($line, '[feature-private]'))))->toBe([])
             ->and($pkgHostErrors)->toHaveCount(1)
             ->and($pkgHostErrors[0])->toContain('[package-host]');
-    });
-});
-
-it('enforces Laravel array/fluent route keys, spread expansions, withoutMiddleware and all Route helpers', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/valid.php' => <<<'PHP'
-<?php
-declare(strict_types=1);
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
-use Illuminate\Support\Facades\Route;
-Route::middleware('web')->prefix('a')->as('a.')->group(function (): void {
-    Route::query('/q', fn () => 'ok');
-    Route::addRoute(['GET'], '/add', fn () => 'ok');
-    Route::softDeletableResources(['items' => 'ItemController']);
-    Route::singletons(['profile' => 'ProfileController']);
-    Route::apiSingletons(['settings' => 'SettingsController']);
-    Route::get('/csrf-exempt', fn () => 'ok')->withoutMiddleware(VerifyCsrfToken::class);
-});
-Route::group(['middleware' => [...['web']], 'excluded_middleware' => [], 'prefix' => '/', 'as' => 'root.'], function (): void {
-    Route::get('/home', fn () => 'ok');
-});
-Route::middleware(['web', 'auth'])->prefix('b')->name('b.')->group(function (): void {
-    Route::get('/keep-web', fn () => 'ok')->withoutMiddleware('auth');
-});
-PHP,
-        'app/Features/Billing/Routes/bad_name_key.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::group(["middleware" => "web", "prefix" => "x", "name" => "x."], function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/bad_variadic.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware("web", "")->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/bad_spread.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware([...[]])->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/bad_strip_literal.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::middleware("web")->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad")->withoutMiddleware("web"); });',
-        'app/Features/Billing/Routes/bad_strip_class.php' => '<?php declare(strict_types=1); use Illuminate\Auth\Middleware\Authenticate; use Illuminate\Support\Facades\Route; Route::middleware([Authenticate::class])->prefix("x")->name("x.")->group(function (): void { Route::get("/", fn () => "bad")->withoutMiddleware(Authenticate::class); });',
-        'app/Features/Billing/Routes/bad_excluded_array.php' => '<?php declare(strict_types=1); use Illuminate\Support\Facades\Route; Route::group(["middleware" => ["web"], "excluded_middleware" => ["web"], "prefix" => "x", "as" => "x."], function (): void { Route::get("/", fn () => "bad"); });',
-        'app/Features/Billing/Routes/bad_ungrouped.php' => <<<'PHP'
-<?php
-declare(strict_types=1);
-use Illuminate\Support\Facades\Route;
-Route::query('/q', fn () => 'bad');
-Route::addRoute(['GET'], '/add', fn () => 'bad');
-Route::softDeletableResources(['a' => 'B']);
-Route::singletons(['a' => 'B']);
-Route::apiSingletons(['a' => 'B']);
-PHP,
-    ]), function (Project $project): void {
-        $errors = new Architecture($project)->check();
-        $joined = implode("\n", $errors);
-        $ungrouped = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'bad_ungrouped.php') && str_contains($line, '[route-group]')));
-        expect($joined)->not->toContain('valid.php')
-            ->and($joined)->toContain(
-                'bad_name_key.php:1 [route-group]',
-                'bad_variadic.php:1 [route-group]',
-                'bad_spread.php:1 [route-group]',
-                'bad_strip_literal.php:1 [route-group]',
-                'bad_strip_class.php:1 [route-group]',
-                'bad_excluded_array.php:1 [route-group]',
-            )
-            ->and($ungrouped)->toHaveCount(5);
     });
 });
 
@@ -2623,39 +2551,6 @@ PHP,
     });
 });
 
-it('matches Laravel router semantics for repeated, variadic, keyed, spread and parameterized route middleware', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/repeated.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->middleware("second")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/a", fn () => "bad")->withoutMiddleware("second"); });',
-        'app/Features/Billing/Routes/arrayfirst.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["first"], "second")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/b", fn () => "bad")->withoutMiddleware("first"); });',
-        'app/Features/Billing/Routes/keyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "first", ...["k" => "second"]])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/c", fn () => "bad")->withoutMiddleware("second"); });',
-        'app/Features/Billing/Routes/spreadgroup.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::group(["middleware" => "first", "prefix" => "/", "as" => "billing.", ...["middleware" => []]], function (): void { Route::get("/d", fn () => "bad"); });',
-        'app/Features/Billing/Routes/paramstrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("FixtureStamp:arg")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/e", fn () => "bad")->withoutMiddleware(FixtureStamp::class); });',
-        'app/Features/Billing/Routes/emptyexclusion.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/f", fn () => "ok")->withoutMiddleware([]); });',
-        'app/Features/Billing/Routes/paramkeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("Stamp:live")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/g", fn () => "ok")->withoutMiddleware("Stamp:other"); });',
-        'app/Features/Billing/Routes/overwriteauth.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware([])->middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/h", fn () => "ok"); });',
-        'app/Features/Billing/Routes/arraykeywin.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["gate" => "", "gate" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/i", fn () => "ok"); });',
-        'app/Features/Billing/Routes/arraykeyblank.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["gate" => "auth", "gate" => ""])->prefix("billing")->name("billing.")->group(function (): void { Route::get("/j", fn () => "bad"); });',
-        'app/Features/Billing/Routes/paramexact.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("Stamp:live")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/k", fn () => "bad")->withoutMiddleware("Stamp:live"); });',
-        'app/Features/Billing/Routes/zero.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("0")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/l", fn () => "bad"); });',
-        'app/Features/Billing/Routes/registrarkeyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "auth"])->withoutMiddleware(["k" => "other"])->group(function (): void { Route::get("/m", fn () => "ok"); });',
-        'app/Features/Billing/Routes/routekeyoverwrite.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/n", fn () => "ok")->withoutMiddleware(["k" => "auth"])->withoutMiddleware(["k" => "other"]); });',
-        'app/Features/Billing/Routes/nestedgrouprecursive.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "auth"])->group(function (): void { Route::withoutMiddleware(["k" => "other"])->group(function (): void { Route::get("/o", fn () => "bad"); }); });',
-    ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'repeated.php:1 [route-group]',
-            'arrayfirst.php:1 [route-group]',
-            'keyoverwrite.php:1 [route-group]',
-            'spreadgroup.php:1 [route-group]',
-            'paramstrip.php:1 [route-group]',
-            'arraykeyblank.php:1 [route-group]',
-            'paramexact.php:1 [route-group]',
-            'zero.php:1 [route-group]',
-            'nestedgrouprecursive.php:1 [route-group]',
-        )->not->toContain('emptyexclusion.php', 'paramkeep.php', 'overwriteauth.php', 'arraykeywin.php', 'registrarkeyoverwrite.php', 'routekeyoverwrite.php');
-    });
-});
-
 it('rejects instance-forwarded retargeting, standalone unsafe callbacks, touch-relation methods/appends and validates cross-disk moveToDisk sources', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk","App\\\\Features\\\\Billing\\\\Actions\\\\MovePartialOwner"],"store:local":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk"]}}',
@@ -3002,42 +2897,6 @@ PHP,
     });
 });
 
-it('rejects nested colliding route middleware keys and pre-route, action-array, and resource exclusions', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/nestedremovedcollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "other1"])->group(function (): void { Route::withoutMiddleware(["k" => "other2"])->group(function (): void { Route::get("/a", fn () => "bad"); }); });',
-        'app/Features/Billing/Routes/nestedaddedcollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::middleware(["k" => "web"])->group(function (): void { Route::get("/b", fn () => "bad"); }); });',
-        'app/Features/Billing/Routes/preroutestrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::withoutMiddleware("auth")->get("/c", fn () => "bad"); });',
-        'app/Features/Billing/Routes/actionarraystrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/d", ["uses" => fn () => "bad", "excluded_middleware" => ["auth"]]); });',
-        'app/Features/Billing/Routes/resourcestrip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController", ["excluded_middleware" => ["auth"]]); });',
-        'app/Features/Billing/Routes/withoutmiddlewarefor.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController")->withoutMiddlewareFor(["index"], "auth"); });',
-        'app/Features/Billing/Routes/attributemiddlewareinvalid.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::attribute("middleware", "")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/e", fn () => "bad"); });',
-        'app/Features/Billing/Routes/registrarmiddlewarecollision.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("billing")->name("billing.")->group(function (): void { Route::middleware(["k" => "web"])->get("/f", fn () => "bad"); });',
-        'app/Features/Billing/Routes/controllertuple.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::get("/g", ["BillingController", "show"]); });',
-        'app/Features/Billing/Routes/collisionresolved.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->withoutMiddleware(["k" => "other1"])->group(function (): void { Route::withoutMiddleware(["k" => "other2"])->group(function (): void { Route::get("/h", fn () => "ok")->withoutMiddleware(["k" => "other3"]); }); });',
-        'app/Features/Billing/Routes/preroutekeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("billing")->name("billing.")->group(function (): void { Route::withoutMiddleware("other")->get("/i", fn () => "ok"); });',
-        'app/Features/Billing/Routes/peractionkeep.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController", ["excluded_middleware_for" => ["index" => ["auth"], "show" => ["throttle"]]]); });',
-        'app/Features/Billing/Routes/resourcewithoutforok.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("billing")->name("billing.")->group(function (): void { Route::resource("items", "BillingController")->withoutMiddlewareFor(["index"], "auth")->withoutMiddlewareFor(["show"], "throttle"); });',
-    ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'nestedremovedcollision.php:1 [route-group]',
-            'nestedaddedcollision.php:1 [route-group]',
-            'preroutestrip.php:1 [route-group]',
-            'actionarraystrip.php:1 [route-group]',
-            'resourcestrip.php:1 [route-group]',
-            'withoutmiddlewarefor.php:1 [route-group]',
-            'attributemiddlewareinvalid.php:1 [route-group]',
-            'registrarmiddlewarecollision.php:1 [route-group]',
-        )->not->toContain(
-            'controllertuple.php',
-            'collisionresolved.php',
-            'preroutekeep.php',
-            'peractionkeep.php',
-            'resourcewithoutforok.php',
-        );
-    });
-});
-
 it('discovers regular features under POSIX source paths containing literal backslashes', function (): void {
     if (DIRECTORY_SEPARATOR !== '/') {
         return;
@@ -3094,131 +2953,26 @@ PHP;
     });
 });
 
-it('matches Laravel 13 resource-route middleware precedence and option validation', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/r1.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
-        'app/Features/Billing/Routes/r4.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["auth", "throttle"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware_for" => ["index" => "auth"]])->only(["index"]); });',
-        'app/Features/Billing/Routes/r8.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->middleware(["k" => "web"]); });',
-        'app/Features/Billing/Routes/r10.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::withoutMiddleware("auth")->resource("items", "C", ["excluded_middleware" => ["other"]])->only(["index"]); });',
-        'app/Features/Billing/Routes/r13.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::withoutMiddleware(["k" => "o2"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o3"]); }); });',
-        'app/Features/Billing/Routes/r15.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->middlewareFor(["index"], ["k" => "web"]); });',
-        'app/Features/Billing/Routes/r16.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => "auth"])->only(["index"]); });',
-        'app/Features/Billing/Routes/r17.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => "other"])->only(["index"])->withoutMiddlewareFor(["index"], "other2"); });',
-        'app/Features/Billing/Routes/r2.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::withoutMiddleware(["k" => "auth"])->resource("items", "C")->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
-        'app/Features/Billing/Routes/r3.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => ["k" => "auth"]])->only(["index"])->withoutMiddleware(["k" => "o2"]); });',
-        'app/Features/Billing/Routes/r6.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->withoutMiddleware(["k" => "o1"])->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddlewareFor(["index"], ["k" => "o2"]); });',
-        'app/Features/Billing/Routes/r7.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only(["index"])->withoutMiddlewareFor(["index"], "auth")->withoutMiddlewareFor(["index"], "other"); });',
-        'app/Features/Billing/Routes/r9.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->middleware(["k" => "web"]); });',
-        'app/Features/Billing/Routes/r11.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => ["k" => "auth"]])->only(["index"])->withoutMiddlewareFor(["index"], ["k" => "other"]); });',
-        'app/Features/Billing/Routes/r14.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["k" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::middleware(["k" => "web"])->resource("items", "C", ["middleware" => ["k" => "api"]])->only(["index"])->middleware(["ok"]); });',
-    ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'r1.php:1 [route-group]',
-            'r4.php:1 [route-group]',
-            'r8.php:1 [route-group]',
-            'r10.php:1 [route-group]',
-            'r13.php:1 [route-group]',
-            'r15.php:1 [route-group]',
-            'r16.php:1 [route-group]',
-            'r17.php:1 [route-group]',
-        )->not->toContain(
-            'r2.php',
-            'r3.php',
-            'r6.php',
-            'r7.php',
-            'r9.php',
-            'r11.php',
-            'r14.php',
-        );
-    });
-});
-
-it('matches Laravel 13 apiResource and apiSingleton action filters including creatable and dynamic only', function (): void {
-    duneFixture(duneApp([
-        'app/Features/Billing/Routes/a1.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(["create"])->withoutMiddlewareFor(["create"], "auth"); });',
-        'app/Features/Billing/Routes/a2.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->only(["edit"])->withoutMiddlewareFor(["edit"], "auth"); });',
-        'app/Features/Billing/Routes/a3.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->creatable()->withoutMiddlewareFor(["store"], "auth"); });',
-        'app/Features/Billing/Routes/a8.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C", ["only" => "create"])->withoutMiddlewareFor(["create"], "auth"); });',
-        'app/Features/Billing/Routes/adyn.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(config("billing.only"))->withoutMiddlewareFor(["create"], "auth"); });',
-        'app/Features/Billing/Routes/a4.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C")->withoutMiddlewareFor(["store"], "auth"); });',
-        'app/Features/Billing/Routes/a5.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C")->only(["index"])->withoutMiddlewareFor(["create"], "auth"); });',
-        'app/Features/Billing/Routes/a6.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::apiSingleton("profile", "C", ["except" => "destroy"])->creatable()->withoutMiddlewareFor(["destroy"], "auth"); });',
-    ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'a1.php:1 [route-group]',
-            'a2.php:1 [route-group]',
-            'a3.php:1 [route-group]',
-            'a8.php:1 [route-group]',
-            'adyn.php:1 [route-group]',
-        )->not->toContain(
-            'a4.php',
-            'a5.php',
-            'a6.php',
-        );
-    });
-});
-
-it('handles post-override route middleware, constructor resource except filters, null exclusions, dynamic options and trait unguard calls', function (): void {
+it('detects model trait global unguard calls', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Concern.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait Concern { public static function reset(): void { self::unguard(); static::unguarded(static fn (): bool => true); } }',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { use Concern; protected $table = "invoices"; }',
-        'app/Features/Billing/Routes/bad_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "bad")->middleware(["slot" => "second"])->withoutMiddleware("second"); });',
-        'app/Features/Billing/Routes/ok_override_slot.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["slot" => "first"])->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->middleware(["slot" => "second"])->withoutMiddleware("first"); });',
-        'app/Features/Billing/Routes/ok_constructor_except.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::apiResource("items", "C", ["except" => ["show"]])->except(["index"])->withoutMiddlewareFor("show", "first"); Route::apiSingleton("profile", "C", ["except" => ["destroy"]])->destroyable()->withoutMiddlewareFor("destroy", "first"); });',
-        'app/Features/Billing/Routes/bad_dynamic_options.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $options = ["excluded_middleware" => ["first"]]; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", $options)->only("index"); });',
-        'app/Features/Billing/Routes/ok_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["index"]); Route::resource("other", "C", [...["middleware_for" => ["index" => ["a" => "x"]]], "middleware_for" => ["index" => ["a" => "y"]]])->only(["index"]); });',
-        'app/Features/Billing/Routes/bad_spread_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["index" => ["first"]]], "excluded_middleware_for" => ["show" => ["first"]]])->only(["show"]); });',
-        'app/Features/Billing/Routes/ok_null_exclusion.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("first")->prefix("b")->name("b.")->group(function (): void { Route::get("/n", fn () => "ok")->withoutMiddleware(null); Route::resource("nitems", "C", ["excluded_middleware" => null])->withoutMiddlewareFor("index", null); });',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'Concern.php:1 [banned-footgun]',
-            'bad_override_slot.php:1 [route-group]',
-            'bad_dynamic_options.php:1 [route-group]',
-            'bad_spread_for.php:1 [route-group]',
-        )->not->toContain(
-            'ok_override_slot.php',
-            'ok_constructor_except.php',
-            'ok_spread_for.php',
-            'ok_null_exclusion.php',
-        );
+        expect($errors)->toContain('Concern.php:1 [banned-footgun]');
     });
 });
 
-it('enforces single-arg middleware semantics, null option fallbacks, duplicate list keys, and non-model traits cleanly', function (): void {
+it('distinguishes non-model traits from orphan model helpers', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Support/HasLock.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait HasLock { private static function unguard(): string { return "ok"; } public function cleanup(): string { return self::unguard(); } }',
         'packages/ledger/src/Services/Locker.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\HasLock; final class Locker { use HasLock; }',
         'packages/ledger/src/Support/OrphanModelHelper.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OrphanModelHelper { public static function reset(): void { self::unguard(); } }',
-        'app/Features/Billing/Routes/bad_res_extra_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->middleware("guard", "extra")->withoutMiddleware(["auth", "guard"]); });',
-        'app/Features/Billing/Routes/bad_res_empty_elem.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->middleware(["guard", ""]); });',
-        'app/Features/Billing/Routes/bad_mw_null_keyed_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware(["policy" => "auth"])->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => "show", "middleware" => null])->middlewareFor("show", ["policy" => "guard"]); });',
-        'app/Features/Billing/Routes/ok_reg_extra_without.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", fn () => "ok")->withoutMiddleware("other", "auth"); });',
-        'app/Features/Billing/Routes/ok_without_for_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only("show")->withoutMiddlewareFor(null, "auth"); });',
-        'app/Features/Billing/Routes/ok_star_key.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware_for" => ["*" => ["auth"]]])->only("show"); });',
-        'app/Features/Billing/Routes/ok_mw_for_null_fallback.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["middleware" => "guard", "middleware_for" => ["show" => null], "excluded_middleware" => ["auth"]])->only("show"); });',
-        'app/Features/Billing/Routes/ok_spread_for_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", [...["excluded_middleware_for" => ["show" => ["auth"]]], ...["excluded_middleware_for" => null]])->only("show"); });',
-        'app/Features/Billing/Routes/ok_dup_key_only.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("auth")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => [0 => "show", 0 => "update"], "excluded_middleware_for" => ["show" => ["auth"]]]); });',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'OrphanModelHelper.php:1 [banned-footgun]',
-            'OrphanModelHelper.php:1 [package-host]',
-            'bad_res_extra_mw.php:1 [route-group]',
-            'bad_res_empty_elem.php:1 [route-group]',
-            'bad_mw_null_keyed_for.php:1 [route-group]',
-        )->not->toContain(
-            'HasLock.php',
-            'ok_reg_extra_without.php',
-            'ok_without_for_null.php',
-            'ok_star_key.php',
-            'ok_mw_for_null_fallback.php',
-            'ok_spread_for_null.php',
-            'ok_dup_key_only.php',
-        );
+        expect($errors)->toContain('OrphanModelHelper.php:1 [banned-footgun]', 'OrphanModelHelper.php:1 [package-host]')
+            ->not->toContain('HasLock.php');
     });
 });
 
@@ -3360,42 +3114,14 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
     });
 });
 
-it('matches Laravel 13.45 resource middleware, duplicate keys, method filters, and transitive trait reachability', function (): void {
+it('checks transitive trait reachability for model global mutations', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Support/InnerTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait InnerTrait { public static function reset(): void { self::unguard(); } }',
         'packages/ledger/src/Support/OuterUnusedTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OuterUnusedTrait { use InnerTrait; }',
-        'app/Features/Billing/Routes/bad_dyn_for_strip.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["middleware_for" => ["show" => ["spare"]], "excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["guard"]); });',
-        'app/Features/Billing/Routes/bad_scalar_mw_for.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["middleware" => "spare"])->middlewareFor("show", "other"); });',
-        'app/Features/Billing/Routes/bad_without_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor(null); });',
-        'app/Features/Billing/Routes/bad_mw_for_one_arg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->middlewareFor(null); });',
-        'app/Features/Billing/Routes/bad_regular_null_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => null]); });',
-        'app/Features/Billing/Routes/ok_dyn_for_spare.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; $methods = ["show"]; Route::middleware("guard")->prefix("b")->name("b.")->group(function () use ($methods): void { Route::resource("items", "C", ["excluded_middleware_for" => ["show" => ["guard"]]])->only("show")->middlewareFor($methods, ["spare"]); });',
-        'app/Features/Billing/Routes/ok_dup_excl_reg.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "excluded_middleware" => [[]], "excluded_middleware" => ["spare"]]); });',
-        'app/Features/Billing/Routes/ok_dup_excl_res.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["excluded_middleware" => [[]], "excluded_middleware" => ["spare"]])->only("show"); });',
-        'app/Features/Billing/Routes/ok_regular_empty_mw.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::get("/x", ["uses" => "C@show", "middleware" => []]); });',
-        'app/Features/Billing/Routes/ok_only_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("index", "guard")->only(["show"], "index"); });',
-        'app/Features/Billing/Routes/ok_except_array_extra.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only("index", "show")->except(["show"], "index"); });',
-        'app/Features/Billing/Routes/ok_only_null.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->withoutMiddlewareFor("show", "guard")->only(null); });',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain(
-            'InnerTrait.php:1 [banned-footgun]',
-            'InnerTrait.php:1 [package-host]',
-            'bad_dyn_for_strip.php:1 [route-group]',
-            'bad_scalar_mw_for.php:1 [route-group]',
-            'bad_without_for_one_arg.php:1 [route-group]',
-            'bad_mw_for_one_arg.php:1 [route-group]',
-            'bad_regular_null_mw.php:1 [route-group]',
-        )->not->toContain(
-            'ok_dyn_for_spare.php',
-            'ok_dup_excl_reg.php',
-            'ok_dup_excl_res.php',
-            'ok_regular_empty_mw.php',
-            'ok_only_array_extra.php',
-            'ok_except_array_extra.php',
-            'ok_only_null.php',
-        );
+        expect($errors)->toContain('InnerTrait.php:1 [banned-footgun]', 'InnerTrait.php:1 [package-host]');
 
         mkdir($project->root.'/packages/ledger/src/Services', 0775, true);
         file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; final class HostUser { use OuterUnusedTrait; }');
@@ -3406,7 +3132,7 @@ it('matches Laravel 13.45 resource middleware, duplicate keys, method filters, a
     });
 });
 
-it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vendor scans, numeric spread route filters, and SQL named bindings', function (): void {
+it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vendor scans, and SQL named bindings', function (): void {
     expect(SqlSafety::isProvablyReadOnly('SELECT CAST(:comment AS text) AS label'))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly('SELECT :set::text, :update, :delete, :into'))->toBeTrue()
         ->and(SqlSafety::isProvablyReadOnly('COMMENT ON TABLE invoices IS :comment'))->toBeFalse()
@@ -3423,12 +3149,7 @@ it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vend
         'app/Features/Billing/Actions/SaveSafeDyn.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\TargetInvoice; final readonly class SaveSafeDyn { public function handle(TargetInvoice $invoice, string $col): bool { $invoice->$col = "ok"; return $invoice->save(); } }',
         'app/Features/Billing/Queries/ReadNamedParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class ReadNamedParam { public function run(): void { DB::select("SELECT CAST(:comment AS text) AS label", ["comment" => "ready"]); } }',
         'app/Features/Billing/Queries/BadCommentParam.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\DB; final readonly class BadCommentParam { public function run(): void { DB::select("COMMENT ON TABLE invoices IS :comment", ["comment" => "x"]); } }',
-        'app/Features/Billing/Routes/spread_fluent.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C")->only([4 => "show", ...[4 => "index"]])->withoutMiddlewareFor("show", "guard"); });',
-        'app/Features/Billing/Routes/spread_option.php' => '<?php declare(strict_types=1); use Illuminate\\Support\\Facades\\Route; Route::middleware("guard")->prefix("b")->name("b.")->group(function (): void { Route::resource("items", "C", ["only" => [4 => "show", ...[4 => "index"]]])->withoutMiddlewareFor("show", "guard"); });',
     ]), function (Project $project): void {
-        $archErrors = implode("\n", new Architecture($project)->check());
-        expect($archErrors)->toContain('spread_fluent.php:1 [route-group]', 'spread_option.php:1 [route-group]');
-
         new Installer($project)->install();
         $stan = new Process([
             PHP_BINARY,
