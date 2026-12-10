@@ -781,7 +781,6 @@ vendor/bin/dune routes:compare before.json optimized.json
 php artisan optimize:clear
 mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
 
-# Native route parity does not require middleware on every route.
 cp routes/web.php routes/web.php.original
 printf '\n\\Illuminate\\Support\\Facades\\Route::get("/vendor-handler", \\Illuminate\\Routing\\RedirectController::class)->withoutMiddleware("web");\n' >> routes/web.php
 vendor/bin/dune cache:check > vendor-handler.json
