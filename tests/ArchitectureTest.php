@@ -971,12 +971,12 @@ it('accepts native provider and deferred route registration', function (): void 
     });
 });
 
-it('rejects conditional parent boot and disabled application model mass assignment', function (): void {
+it('checks mass assignment independently of native provider boot implementation', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { if (false) { parent::boot(); } } }',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; protected $guarded = []; }',
     ]), function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('begin with parent::boot()', 'mass-assignment protection');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('mass-assignment protection');
     });
 });
 
@@ -3927,5 +3927,26 @@ it('provides deterministic feature context using exact repository-qualified path
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'feature:context', 'app/Features/Billing'], $project->root);
         $process->mustRun();
         expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe($context);
+    });
+});
+
+it('discovers feature metadata without generated modules and accepts native provider registration', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["FeatureServiceProvider.php"]}',
+        'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Billing; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider { public function boot(): void {} }',
+        'bootstrap/providers.php' => '<?php return [\App\Features\Billing\FeatureServiceProvider::class];',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/Api/Entry.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Api; final class Entry {}',
+    ]), function (Project $project): void {
+        $catalogs = new CatalogSet($project);
+        expect($catalogs->featureContext($project, 'packages/ledger/src/Features/Ledger')['feature'])->toBe('Example\Ledger\Features\Ledger')
+            ->and(new Architecture($project)->check())->toBe([]);
+        unlink($project->root.'/app/Features/Billing/FeatureServiceProvider.php');
+        unlink($project->root.'/bootstrap/providers.php');
+        $manifest = $project->manifest('app/Features/Billing/feature.json');
+        unset($manifest['exports']);
+        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });

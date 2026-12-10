@@ -304,24 +304,6 @@ final readonly class Architecture
                 $report('namespace-path', $class->getStartLine(), 'Declaration must match its PSR-4 path: '.$declared);
             }
             if ($class instanceof Node\Stmt\Class_) {
-                if ($feature !== null && $source !== null) {
-                    $module = $source['application'] ? 'FeatureServiceProvider' : 'FeatureModule';
-                    if ($relative === 'Features/'.$feature.'/'.$module.'.php') {
-                        $base = $namespace.'\\Platform\\FeatureModule';
-                        $interfaces = array_map(static fn (Node\Name $name): string => $name->toString(), $class->implements);
-                        if ($source['application'] ? $class->extends?->toString() !== $base : ! in_array($base, $interfaces, true)) {
-                            $report('manifest', $class->getStartLine(), 'Feature module must '.($source['application'] ? 'extend ' : 'implement ').$base);
-                        }
-                        $boot = $class->getMethod('boot');
-                        if ($source['application'] && $boot !== null) {
-                            $first = $boot->stmts[0] ?? null;
-                            $call = $first instanceof Node\Stmt\Expression ? $first->expr : null;
-                            if (! $call instanceof Node\Expr\StaticCall || ! $call->class instanceof Node\Name || strtolower($call->class->toString()) !== 'parent' || ! $call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== 'boot') {
-                                $report('manifest', $boot->getStartLine(), 'Overridden feature boot must begin with parent::boot().');
-                            }
-                        }
-                    }
-                }
                 $isEloquentModel = self::isEloquentModel($declared, $classes);
                 if ($source !== null && $source['application'] && $isEloquentModel) {
                     foreach ($class->getProperties() as $property) {

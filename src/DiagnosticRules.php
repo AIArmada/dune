@@ -23,7 +23,7 @@ final readonly class DiagnosticRules
         ],
         'manifest' => [
             'risk' => 'semantic',
-            'remediation' => 'Correct the reported module, writer or extension in the owning feature manifest; verify the concrete class and all declared resources.',
+            'remediation' => 'Correct the reported feature, writer or extension in the owning manifest; verify the concrete class and all declared resources.',
             'correct_example' => 'A concrete Actions or Persistence writer declared for the existing owned resource.',
             'incorrect_example' => 'An abstract writer, foreign writer or invented owner.',
             'forbidden' => 'Do not transfer resource ownership or broaden writer privileges just to pass.',

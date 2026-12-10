@@ -67,16 +67,14 @@ final readonly class Catalog
             $prefix = $source['namespace'].'\\Features\\'.$name.'\\';
             $featureRelative = $source['path'].'/Features/'.$name;
             $manifest = $featureRelative.'/feature.json';
-            $module = $source['application'] ? 'FeatureServiceProvider.php' : 'FeatureModule.php';
-            if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name) || ! is_file($project->root.'/'.$manifest) || ! is_file($directory.'/'.$module)) {
-                throw new RuntimeException('Invalid feature directory, missing manifest or module: '.$directory);
+            if (! preg_match('/^[A-Z][A-Za-z0-9]*$/D', $name) || ! is_file($project->root.'/'.$manifest)) {
+                throw new RuntimeException('Invalid feature directory or missing manifest: '.$directory);
             }
             $realFolder = realpath($directory);
             $realFolder = $realFolder === false ? false : str_replace('\\', '/', $realFolder);
-            if ($realFolder === false || ! str_starts_with($realFolder, $project->root.'/') || $project->hasSymlink($featureRelative) || $project->hasSymlink($manifest) || $project->hasSymlink($featureRelative.'/'.$module)) {
+            if ($realFolder === false || ! str_starts_with($realFolder, $project->root.'/') || $project->hasSymlink($featureRelative) || $project->hasSymlink($manifest)) {
                 throw new RuntimeException('Feature files must reside inside the project: '.$manifest);
             }
-            self::assertClass($parser, $directory.'/'.$module, $prefix.substr($module, 0, -4));
             $data = $project->manifest($manifest);
             $owns = $data['owns'] ?? null;
             if (array_diff(array_keys($data), ['schema', 'name', 'owns', 'extensions', 'exports']) !== [] || ($data['schema'] ?? null) !== 1 || ($data['name'] ?? null) !== $name || ! is_array($owns)) {
