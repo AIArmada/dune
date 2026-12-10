@@ -72,7 +72,7 @@ final readonly class Diagnostics
                 if ($line !== null && ! str_starts_with($rule, 'phpstan.') && preg_match('/^[a-zA-Z][a-zA-Z0-9.]+$/D', $rule) === 1) {
                     $metadata = $message['metadata'] ?? [];
                     $names = is_array($metadata) ? ($metadata['resources'] ?? []) : null;
-                    if (! is_array($names) || ! array_is_list($names) || ! array_all($names, is_string(...))) {
+                    if (! is_array($names) || ! array_is_list($names) || ! array_all($names, static fn (mixed $name): bool => is_string($name))) {
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
                     $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names);
@@ -143,7 +143,7 @@ final readonly class Diagnostics
     }
 
     /**
-     * @param list<string> $names
+     * @param  list<string>  $names
      * @return array<string, mixed>
      */
     private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = []): array
