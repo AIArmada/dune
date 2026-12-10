@@ -70,6 +70,43 @@ final readonly class CatalogSet
         $this->owners = $owners;
     }
 
+    /** @return array<string, mixed> */
+    public function featureContext(Project $project, string $id): array
+    {
+        foreach ($this->catalogs as $catalog) {
+            foreach ($catalog->features as $feature) {
+                $path = $catalog->source['path'].'/Features/'.$feature;
+                if ($id !== $path) {
+                    continue;
+                }
+                $member = Project::memberForPath($path, $this->members);
+                $namespace = $catalog->source['namespace'].'\\Features\\'.$feature;
+                $resources = array_keys(array_filter($catalog->owners, static fn (string $owner): bool => $owner === $feature));
+                sort($resources, SORT_STRING);
+                $exports = array_values(array_filter(array_keys($catalog->exports), static fn (string $class): bool => str_starts_with($class, $namespace.'\\')));
+                sort($exports, SORT_STRING);
+                $files = $project->phpFiles($path);
+                $public = array_values(array_filter($files, static fn (string $file): bool => str_starts_with($file, $path.'/Api/') || in_array($namespace.'\\'.str_replace('/', '\\', substr($file, strlen($path) + 1, -4)), $exports, true)));
+                $tests = ($member === '.' ? '' : $member.'/').'tests';
+
+                return [
+                    'feature_id' => $path,
+                    'feature' => $namespace,
+                    'member' => $this->coordinates[$member],
+                    'domains' => $this->domainsForPath($path),
+                    'manifest' => $path.'/feature.json',
+                    'owns' => $resources,
+                    'exports' => $exports,
+                    'php_files' => $files,
+                    'public_files' => $public,
+                    'member_test_root' => is_dir($project->root.'/'.$tests) ? $tests : null,
+                ];
+            }
+        }
+
+        throw new RuntimeException('Unknown feature ID: '.$id.'. Run inventory and use the exact repository-relative feature path.');
+    }
+
     /** @return list<string> */
     public function domainsForPath(string $path): array
     {

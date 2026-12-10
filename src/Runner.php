@@ -58,6 +58,9 @@ final readonly class Runner
 
             return $this->output($resource);
         }
+        if (count($args) === 2 && $args[0] === 'feature:context') {
+            return $this->output(new CatalogSet($this->project)->featureContext($this->project, $args[1]));
+        }
         if (in_array($args[0], ['diagnose', 'explain'], true)) {
             return $this->diagnose($args);
         }
@@ -89,7 +92,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }

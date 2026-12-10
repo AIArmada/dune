@@ -4185,3 +4185,29 @@ it('treats native database namespaces in explicitly declared hosts as member aux
         expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Noncanonical Laravel database namespace mapping');
     });
 });
+
+it('provides deterministic feature context using exact repository-qualified paths', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Invoice.php"]}',
+        'tests/BillingTest.php' => '<?php declare(strict_types=1);',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
+        'packages/ledger/src/Features/Billing/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
+        'packages/ledger/src/Features/Billing/Api/Entry.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing\Api; final class Entry {}',
+    ]), function (Project $project): void {
+        $catalog = new CatalogSet($project);
+        $context = $catalog->featureContext($project, 'app/Features/Billing');
+        expect($context['member']['directory'])->toBe('.')
+            ->and($context['owns'])->toBe(['table:invoices'])
+            ->and($context['public_files'])->toBe(['app/Features/Billing/Api/InvoiceId.php', 'app/Features/Billing/Models/Invoice.php'])
+            ->and($context['php_files'])->toContain('app/Features/Billing/Actions/Issue.php')
+            ->and($context['member_test_root'])->toBe('tests')
+            ->and($catalog->featureContext($project, 'packages/ledger/src/Features/Billing')['member']['package'])->toBe('example/ledger')
+            ->and(fn () => $catalog->featureContext($project, 'Billing'))->toThrow(RuntimeException::class, 'Unknown feature ID')
+            ->and(fn () => $catalog->featureContext($project, '../app/Features/Billing'))->toThrow(RuntimeException::class, 'Unknown feature ID');
+
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'feature:context', 'app/Features/Billing'], $project->root);
+        $process->mustRun();
+        expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe($context);
+    });
+});

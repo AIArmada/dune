@@ -13,7 +13,7 @@ Read [adoption protocol](references/bootstrap-and-conversion.md).
 
 ## 2. Agent-first decision rule
 
-One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md`. Run `diagnose --json` and `explain <diagnostic-id>`; honor remediation and preservation requirements. Filters never hide failures; blocked checks require repair.
+One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md`. Run `inventory`, then `feature:context <repository-relative-feature-path>` to locate the exact owning feature and its public files. Run `diagnose --json` and `explain <diagnostic-id>`; honor remediation and preservation requirements. Filters never hide failures; blocked checks require repair.
 
 ## 3. Hard invariants
 

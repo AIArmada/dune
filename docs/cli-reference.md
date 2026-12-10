@@ -23,6 +23,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `ci` | — | Executes `composer test` (with root `COMPOSER` pinned and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` when an application directory exists. |
 | `ci:prepare` | — | Runs the optional project-defined `dune:prepare` Composer script before CI gates. |
 | `inventory` | Optional exact resource and deployment domain, e.g. `table:invoices storefront` | Prints source roots sorted by path, member directories, Composer package identities, deployment domains, features, explicit exports, resource owners and writers as deterministic JSON; with a resource, returns its owner, repository-qualified feature path, member directory, package identity, source path, manifest and sorted writers. Specify a domain when ownership differs across deployments. Unknown or ambiguous resource exits 2. |
+| `feature:context` | `<repository-relative-feature-path>` | Read-only feature context: exact member/package, domains, manifest, resources, explicit exports, PHP files, public files and member test root (not inferred test ownership). Short or unknown feature IDs fail. |
 | `rules` | — | Prints active architectural and static rule IDs alongside remediation summaries. |
 | `coverage` | — | Prints the machine-readable [rule coverage registry](../resources/rule-coverage.json). |
 | `verify:map` | — | Validates H2 section structure, `Preconditions:`, code fences, HTML comments, and regular-file constraints under `verify/feature-map/*.md`. |
