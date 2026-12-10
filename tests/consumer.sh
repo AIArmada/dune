@@ -18,7 +18,8 @@ cat > composer.json <<'JSON'
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
     "scripts": {
         "post-autoload-dump": ["@php artisan package:discover --ansi"],
-        "test": "pest"
+        "test": "pest",
+        "ci": ["@php vendor/bin/dune ci"]
     }
 }
 JSON
@@ -588,31 +589,9 @@ vendor/bin/dune install
 vendor/bin/dune sync
 vendor/bin/dune doctor
 sha256sum -c native-context-before.txt
-# Verify the generated consumer workflow contract; actual service version is asserted by the live PostgreSQL tests.
-grep -F 'image: postgres:19' .github/workflows/dune.yml
-grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
-grep -F "POSTGRES_DB: 'dune_consumer_test'" .github/workflows/dune.yml
-grep -F "DB_DATABASE: 'dune_consumer_test'" .github/workflows/dune.yml
-grep -F "DB_URL: ''" .github/workflows/dune.yml
-cp phpunit.xml phpunit.xml.saved
-php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</php>", "<server name=\"DB_HOST\" value=\"external.example\"/></php>", file_get_contents($file)));'
-if vendor/bin/dune install --dry-run > unsafe-database.log 2>&1; then
-    echo "Dune accepted a forced external database host" >&2
-    exit 1
-fi
-grep -F 'Forced DB_HOST conflicts' unsafe-database.log
-mv phpunit.xml.saved phpunit.xml
-grep -F 'Generate disposable application key' .github/workflows/dune.yml
-key_check="$(sed -n '/^      - name: Generate disposable application key$/{n;s/^        run: //;p;}' .github/workflows/dune.yml)"
-test -n "$key_check"
-key_file="$(mktemp)"
-GITHUB_ENV="$key_file" bash -e -c "$key_check"
-php -r '$key = trim(file_get_contents($argv[1])); if (!str_starts_with($key, "APP_KEY=base64:") || strlen((string) base64_decode(substr($key, 15), true)) !== 32) { exit(1); }' "$key_file"
-export APP_KEY="$(sed 's/^APP_KEY=//' "$key_file")"
-rm "$key_file"
-version_check="$(sed -n '/^      - name: Verify PostgreSQL major version$/{n;n;s/^          //;p;}' .github/workflows/dune.yml)"
-test -n "$version_check"
-bash -e -c "$version_check" | grep -E '^PostgreSQL 19[0-9]{4}$'
+test ! -e .github/workflows/dune.yml
+export APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')"
+php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { exit(1); }'
 find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-before.txt
 vendor/bin/dune format
 vendor/bin/dune refactor

@@ -8,9 +8,9 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 
 | Command | Arguments | Purpose |
 | --- | --- | --- |
-| `install` | `[--dry-run]` | Writes managed `.dune/*` configs, native agent resources (`AGENTS.md`, `.agents/skills/dune-development/`, and optional `extra.dune.agents` targets), Composer `test`/`ci` gates and `dune:*` aliases, and generated GitHub CI (unless `extra.dune.ci` is `"external"`). |
-| `sync` | `[--dry-run]` | Updates existing Dune-managed configuration files, agent resources (including reconciling Boost blocks and cleaning up deselected agent paths), scripts, and CI workflow after dependency or source-layout changes. |
-| `doctor` | — | Verifies zero manual drift in `.dune/*`, native/Boost agent resources, generated CI workflow, and Dune-managed Composer scripts. |
+| `install` | `[--dry-run]` | Writes Dune-managed development configuration and native agent resources; preserves Composer scripts and workflows. |
+| `sync` | `[--dry-run]` | Updates managed development configuration and agent resources; preserves Composer scripts and workflows. |
+| `doctor` | — | Verifies managed development configuration and native/Boost agent resources. |
 | `diagnose` | `[--json] [--architecture-only] [--rule=<id>] [--feature=<name>]` | Emit structured AST, feature-map and PHPStan findings without changing enforcement or source. |
 | `explain` | `<diagnostic-id> [--architecture-only]` | Recompute and select an exact current finding. |
 | `architecture` | — | Runs AST, Composer autoload, manifest and test-suppression checks. |
@@ -20,7 +20,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `analyse` | — | Runs the PHPStan analysis and distinguishes unresolved ownership evidence from confirmed violations and tool errors. |
 | `check` | — | Runs the full mandatory static gate (`architecture`, `lint`, `analyse`, and `verify:map` when present). |
 | `tests` | — | Runs Pest with strict flags (`--no-tia`, `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, `--fail-on-empty-test-suite`) and JUnit identity reconciliation. |
-| `ci` | — | Executes `composer test` (with root `COMPOSER` pinned and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` when an application directory exists. |
+| `ci` | — | Runs Dune check and reconciled tests, plus applicable Laravel cache parity. |
 | `ci:prepare` | — | Runs the optional project-defined `dune:prepare` Composer script before CI gates. |
 | `inventory` | Optional exact resource and deployment domain, e.g. `table:invoices storefront` | Prints source roots sorted by path, member directories, Composer package identities, declared local dependency candidates, deployment domains, features, explicit exports, resource owners and focused-root metadata as deterministic JSON; with a resource, returns its owner, repository-qualified feature path, member directory, package identity, source path, and manifest. Specify a domain when ownership differs across deployments. Unknown or ambiguous resource exits 2. |
 | `feature:context` | `<repository-relative-feature-path-or-file>` | Read-only feature context: exact member/package, domains, declared local dependency candidates, manifest, resources, explicit exports, PHP files, public files and member test root (not inferred test ownership). Accepts the exact feature directory, its manifest or an existing PHP file inside it. Short, noncanonical or unknown paths fail. |
@@ -37,7 +37,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `scaffold:focused` | `<source-root> <Name> [--apply]` | Previews or writes `<source-root>/<Name>ServiceProvider.php` for a focused non-modular package. |
 | `scaffold:feature` | `<source-root> <PascalName> [--apply]` | Previews or creates `Features/<Name>/feature.json` and a native `FeatureServiceProvider.php`. |
 
-Composer script aliases (`composer dune:<command>`) are installed for `check`, `tests`, `ci`, `ci:prepare`, `architecture`, `analyse`, `lint`, `format`, `refactor`, `doctor`, `sync`, `inventory`, `rules`, `coverage`, `verify:map`, `cache:check`, `routes:snapshot`, and `routes:compare`. See [README Commands](../README.md#commands).
+Define Composer aliases in your own repository if desired; Dune does not install or validate consumer scripts.
 
 
 ## Structured diagnostics

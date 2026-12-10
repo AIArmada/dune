@@ -10,18 +10,18 @@ This is the canonical post-require adoption protocol for human developers and co
 2. Preview and execute Dune installation, then read the published skill and its references; inspect rules, inventory and doctor (section 3).
 3. Preview and apply the applicable runtime scaffolds, wire their providers and create manifests (section 4). For existing repositories, migrate capabilities and delete superseded implementations (section 5).
 4. Fix confirmed violations at their root cause and verify unknown evidence; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
-5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or `composer test` alone.
+5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or a consumer's `composer test` alone.
 
 For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
 
 ## 1. Repository classification matrix
 
-| Signal | Repo type | Managed `composer.json` location | Scaffold strategy | CI template |
+| Signal | Repo type | Dune installation location | Scaffold strategy | CI ownership |
 | --- | --- | --- | --- | --- |
-| Root `artisan` regular PHP file | Laravel application | Root | `scaffold:feature app <Name>` | PostgreSQL 19 + `APP_KEY` + `cache:check` |
-| No `artisan`, or `artisan` symlink -> `vendor/bin/testbench` (non-modular) | Focused package | Package root | `scaffold:focused <src> <Name>` | PostgreSQL 19 only if `orchestra/testbench` installed |
-| Modular package (multiple capabilities / features) | Modular package | Package root | `scaffold:feature <src> <Name>` | PostgreSQL 19 only if `orchestra/testbench` installed |
-| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.application`) | Composer monorepo | Root only | `scaffold:feature <actual-source-root> <Name>` | Default generated or `extra.dune.ci="external"` |
+| Root `artisan` regular PHP file | Laravel application | Root | `scaffold:feature app <Name>` | Consumer-owned services and `cache:check` |
+| No `artisan`, or `artisan` symlink -> `vendor/bin/testbench` (non-modular) | Focused package | Package root | `scaffold:focused <src> <Name>` | Consumer-owned |
+| Modular package (multiple capabilities / features) | Modular package | Package root | `scaffold:feature <src> <Name>` | Consumer-owned |
+| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.application`) | Composer monorepo | Root only | `scaffold:feature <actual-source-root> <Name>` | Consumer-owned |
 
 Never install Dune inside sub-packages of a monorepo; install once at the root. Never replace a Testbench symlink with a fake `artisan` file.
 
@@ -40,18 +40,17 @@ Before running `vendor/bin/dune install`:
    {
      "extra": {
        "dune": {
-         "application": "demo",
-         "ci": "external"
+         "application": "demo"
        }
      }
    }
    ```
    - `extra.dune.application` directory must contain its own `composer.json` (with its own PSR-4 mappings) and real `artisan` file. Include its tests in root `phpunit.xml`.
-   - Set `"ci": "external"` ONLY if the repository keeps custom CI workflows; remove any `.github/workflows/dune.yml` before running `install` or `sync`.
+   - Configure your own CI workflow and root Composer scripts; installation does not edit them.
 4. PHPUnit configuration (`phpunit.xml` or `phpunit.xml.dist`):
    - Remove `defaultTestSuite` and `<groups>` filters.
-   - For Laravel / Testbench CI: do not set `DB_CONNECTION` other than `pgsql`, nonempty `DB_URL`, or `server`/forced `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` conflicting with disposable CI values (`127.0.0.1`/`localhost`, `5432`, `dune`, `dune-test`). `DB_DATABASE` must be consistent and safe (never `postgres`, `template0`, `template1`).
-5. Optional CI preparation hook: add `"dune:prepare": "..."` to root `composer.json` `scripts` if services/extensions need setup after `composer install` and before `doctor`/`ci`. Receives `DUNE_POSTGRES_CONTAINER` in generated PostgreSQL CI.
+   - For Laravel / Testbench CI, configure isolated disposable test services, database targets and application keys in your consumer-owned workflow. Verify the required database version and connection before destructive tests.
+5. Optionally define a `dune:prepare` Composer script and invoke `vendor/bin/dune ci:prepare` explicitly in your workflow.
 
 ## 3. Initial setup sequence & agent resource sync
 
@@ -123,9 +122,9 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
-composer ci
+vendor/bin/dune ci
 ```
 
-`composer ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
+`vendor/bin/dune ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
 
-Verify a clean, isolated production installation with `composer install --no-dev --optimize-autoloader --classmap-authoritative` and exercise the application's boot/cache commands or the package's relevant consumer integration; Dune must not be required at runtime. Review and commit generated configuration, Composer scripts, agent resources, native providers, feature manifests and tests. Report actual command results and any unverified gates; do not claim completion on skipped, failed, incomplete or unexecuted verification.
+Verify a clean, isolated production installation with `composer install --no-dev --optimize-autoloader --classmap-authoritative` and exercise the application's boot/cache commands or the package's relevant consumer integration; Dune must not be required at runtime. Review and commit generated development configuration, agent resources, native providers, feature manifests and tests. Report actual command results and any unverified gates; do not claim completion on skipped, failed, incomplete or unexecuted verification.

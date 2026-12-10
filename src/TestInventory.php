@@ -63,56 +63,6 @@ final readonly class TestInventory
         return $errors;
     }
 
-    public function ciDatabase(): string
-    {
-        $configuration = $this->configuration();
-        if ($configuration === null) {
-            return 'dune';
-        }
-        $databases = [];
-        foreach ($configuration['root']->childNodes as $php) {
-            if (! $php instanceof DOMElement || $php->localName !== 'php') {
-                continue;
-            }
-            foreach ($php->childNodes as $entry) {
-                if (! $entry instanceof DOMElement || ! in_array($entry->localName, ['env', 'server'], true)) {
-                    continue;
-                }
-                $name = $entry->getAttribute('name');
-                $value = $entry->getAttribute('value');
-                if ($name === 'DB_CONNECTION' && $value !== 'pgsql') {
-                    throw new RuntimeException('Generated Laravel CI requires DB_CONNECTION=pgsql in '.$configuration['file'].'.');
-                }
-                if ($name === 'DB_URL' && $value !== '') {
-                    throw new RuntimeException('Generated Laravel CI requires an empty DB_URL in '.$configuration['file'].'; use the disposable service connection.');
-                }
-                $serviceValues = [
-                    'DB_HOST' => ['127.0.0.1', 'localhost'],
-                    'DB_PORT' => ['5432'],
-                    'DB_USERNAME' => ['dune'],
-                    'DB_PASSWORD' => ['dune-test'],
-                ];
-                $overrides = $entry->localName === 'server' || in_array($entry->getAttribute('force'), ['true', '1'], true);
-                if ($overrides && isset($serviceValues[$name]) && ! in_array($value, $serviceValues[$name], true)) {
-                    throw new RuntimeException('Forced '.$name.' conflicts with the disposable PostgreSQL CI service in '.$configuration['file'].'. Remove the override and use the workflow environment.');
-                }
-                if ($name === 'DB_DATABASE') {
-                    $databases[] = $value;
-                }
-            }
-        }
-        $databases = array_values(array_unique($databases));
-        if (count($databases) > 1) {
-            throw new RuntimeException('Conflicting DB_DATABASE declarations in '.$configuration['file'].'.');
-        }
-        $database = $databases[0] ?? 'dune';
-        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,62}$/D', $database) !== 1 || in_array(strtolower($database), ['postgres', 'template0', 'template1'], true)) {
-            throw new RuntimeException('Use a dedicated PostgreSQL CI database with a safe identifier in '.$configuration['file'].'.');
-        }
-
-        return $database;
-    }
-
     /**
      * @param  array<string, mixed>  $pestFiles
      * @return list<string>

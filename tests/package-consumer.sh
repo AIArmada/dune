@@ -28,7 +28,7 @@ cat > composer.json <<'JSON'
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
-    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "dune:prepare": "@php -r \"file_put_contents('prepare-marker', 'ready');\"", "ci": "@php -r \"file_put_contents('ci-marker', 'done');\""}
+    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "dune:prepare": "@php -r \"file_put_contents('prepare-marker', 'ready');\"", "ci": ["@php vendor/bin/dune ci", "@php -r \"file_put_contents('ci-marker', 'done');\""]}
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
@@ -334,10 +334,9 @@ test ! -d packages/ledger/src/Platform
 vendor/bin/dune install
 test -f .agents/skills/dune-development/SKILL.md
 grep -F 'vendor/bin/dune rules' AGENTS.md
-php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["Composer\\Config::disableProcessTimeout", "@dune:check", "@dune:tests"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
-grep -F 'image: postgres:19' .github/workflows/dune.yml
+php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["@test:pest"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
+test ! -e .github/workflows/dune.yml
 grep -F '%currentWorkingDirectory%/packages/ledger/config' .dune/phpstan.neon
-grep -F 'Verify PostgreSQL major version' .github/workflows/dune.yml
 vendor/bin/dune format
 vendor/bin/dune refactor
 vendor/bin/dune format
@@ -383,8 +382,6 @@ test "$(cat ci-marker)" = done
 
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
 DUNE_TEST_PROCESSES=auto vendor/bin/dune tests
-php -r '$file = "composer.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extra"]["dune"]["ci"] = "external"; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
-rm .github/workflows/dune.yml
 vendor/bin/dune sync
 vendor/bin/dune doctor
 test ! -e .github/workflows/dune.yml

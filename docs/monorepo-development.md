@@ -1,6 +1,6 @@
 # Monorepo Development
 
-Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `vendor/bin/dune ci` and applicable behavioral/no-dev verification gates.
 
 In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`**—never run separate `dune install` passes inside individual sub-packages. Dune discovers the root workspace, every `packages/*/composer.json`, and an optional nested Laravel host app together in a single architecture graph.
 
@@ -25,8 +25,7 @@ If your monorepo contains a demo or workbench Laravel application (for example u
 {
     "extra": {
         "dune": {
-            "application": "demo",
-            "ci": "external"
+            "application": "demo"
         }
     }
 }

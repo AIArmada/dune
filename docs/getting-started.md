@@ -43,12 +43,12 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
-composer ci
+vendor/bin/dune ci
 ```
 
 Complete applicable behavioral verification and a clean `--no-dev` production installation as described in the canonical protocol. Use `composer test` for development feedback, not as the sole adoption gate.
 
-> **Note for brand-new repositories:** Strict test discovery requires at least one real test file before `composer test` can pass. Review and commit the generated `.dune/*`, `AGENTS.md`, and `.agents/skills/dune-development/` files alongside your first feature or package test.
+> **Note for brand-new repositories:** Strict test discovery requires at least one real test file before `vendor/bin/dune tests` can pass. Review and commit the generated `.dune/*`, `AGENTS.md`, and `.agents/skills/dune-development/` files alongside your first feature or package test.
 
 ---
 

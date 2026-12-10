@@ -38,12 +38,12 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
-composer ci
+vendor/bin/dune ci
 ```
 
-Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed development resources, and repeat the gate.
+Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. a consumer's `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed development resources, and repeat the gate.
 
-> Never hand-edit `.dune/*`, `.github/workflows/dune.yml`, or Dune-managed Composer scripts—use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` whenever layout or dependencies change. Custom Composer steps appended after Dune's mandatory gates in `test` / `ci` (as well as custom aliases like `arch:check` and filtered test commands) are automatically preserved.
+> Use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` for Dune-managed development configuration and agent resources. Composer scripts and CI workflows are consumer-owned; Dune never creates, rewrites or removes them.
 
 ---
 
@@ -69,7 +69,7 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 
 ## Commands
 
-Run `vendor/bin/dune diagnose --json` for deterministic, context-aware architectural and PHPStan findings. Use `vendor/bin/dune explain <diagnostic-id>` to inspect an exact live finding. Diagnostics include canonical remediation, examples, forbidden workarounds, preservation requirements and catalog-verified ownership where available. They do not replace `composer ci`.
+Run `vendor/bin/dune diagnose --json` for deterministic, context-aware architectural and PHPStan findings. Use `vendor/bin/dune explain <diagnostic-id>` to inspect an exact live finding. Diagnostics include canonical remediation, examples, forbidden workarounds, preservation requirements and catalog-verified ownership where available. They do not replace `vendor/bin/dune ci`.
 
 For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and exact repository-relative feature identity; no source-tree search or Laravel boot is required.
 
@@ -77,8 +77,8 @@ Run via `vendor/bin/dune <command>`:
 
 | Command | Purpose |
 | --- | --- |
-| `install` / `sync` `[--dry-run]` | Configure `.dune/*`, agent guidelines/skills, Composer scripts, and CI workflows cleanly |
-| `doctor` | Check managed configuration, script, and agent-resource integrity |
+| `install` / `sync` `[--dry-run]` | Configure `.dune/*` and agent guidelines/skills |
+| `doctor` | Check managed configuration and agent-resource integrity |
 | `check` / `architecture` / `analyse` | Run mandatory static gates, AST checks, or PHPStan/Larastan ownership analysis |
 | `diagnose` / `explain <diagnostic-id>` | Structured remediation and exact live finding lookup; see [diagnostic options](docs/cli-reference.md#structured-diagnostics) |
 | `lint` / `format` / `refactor` | Verify or apply Pint styling and Rector upgrades |
@@ -91,7 +91,7 @@ Run via `vendor/bin/dune <command>`:
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify Laravel route identity across architectural migrations |
 | `cache:check` | Verify isolated native `config:cache` and `route:cache` parity without modifying live `bootstrap/cache/` files |
 
-Composer aliases `composer dune:<command>` are installed for `check`, `tests`, `ci`, `ci:prepare`, `architecture`, `analyse`, `lint`, `format`, `refactor`, `doctor`, `sync`, `inventory`, `rules`, `coverage`, `verify:map`, `cache:check`, `routes:snapshot`, and `routes:compare`. Run `scaffold:*`, `verify:run`, and distributed `tests:*` commands directly via `vendor/bin/dune`.
+Invoke commands directly via `vendor/bin/dune`. Define your own Composer aliases if useful.
 
 ---
 
@@ -100,7 +100,7 @@ Composer aliases `composer dune:<command>` are installed for `check`, `tests`, `
 - **Laravel Applications:** Register ordinary feature providers in `bootstrap/providers.php` or compose them in an existing application provider. Optional `scaffold:feature app <Name> --apply` creates a native provider and feature metadata; verify route/cache parity with `vendor/bin/dune cache:check`.
 - **Focused & Modular Packages:** Recognized when `artisan` is absent or symlinked to Testbench. Compose native providers using Composer package discovery and Laravel registration. Optional `scaffold:focused` and `scaffold:feature` create source templates without a runtime catalog.
 - **Composer Monorepos:** Install Dune once at the root. Configure an optional nested Laravel host app via `"extra": { "dune": { "application": "demo" } }`, move test namespaces to `autoload-dev`, keep database factories/seeders in canonical paths, and keep resource ownership (`table:*`, `store:*`) unique across all discovered roots.
-- **Custom CI (`extra.dune.ci`):** Set `"extra": { "dune": { "ci": "external" } }` in `composer.json` and delete `.github/workflows/dune.yml` if your repository maintains its own workflow. By default, Laravel and Testbench CI provisions PostgreSQL 19, verifies the live server version, enforces a safe `DB_DATABASE`, generates an ephemeral `APP_KEY` for Laravel applications, and optionally runs your `dune:prepare` script.
+- **Consumer-owned CI:** Configure your own workflow, services, database isolation and application keys. Invoke `vendor/bin/dune ci` or explicit architecture and reconciled test commands from that workflow.
 
 ---
 

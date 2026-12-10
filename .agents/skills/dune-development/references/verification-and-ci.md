@@ -9,13 +9,13 @@ bin/dune refactor
 bin/dune format
 bin/dune sync
 bin/dune doctor
-composer ci
+bin/dune ci
 ```
-`composer test` is an intermediate development gate; full adoption additionally requires applicable route comparisons, verification maps/journeys and clean no-dev runtime proof. Report unexecuted checks rather than claiming completion.
+Consumer `composer test` is an intermediate development command; full adoption additionally requires applicable route comparisons, verification maps/journeys and clean no-dev runtime proof. Report unexecuted checks rather than claiming completion.
 
 Gate conditions:
-- Never hand-edit `.dune/phpstan.neon`, `.dune/rector.php`, `.dune/pint.json`, `.github/workflows/dune.yml`, Dune-managed Composer scripts, or reserved `dune-development/` skill files; update via `bin/dune sync` (preview with `--dry-run`). Run `bin/dune sync && bin/dune doctor` after `php artisan boost:install` or `boost:update`.
-- `Runner::ci()` executes `composer test` with `COMPOSER` pinned to the repo root `composer.json` and `COMPOSER_SKIP_SCRIPTS=false`, then runs `cache:check` when an application directory exists. `doctor` also verifies managed agent resources (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/dune-development/`, and selected `extra.dune.agents` destinations) have zero drift, duplicated blocks, or unowned files.
+- Never hand-edit `.dune/phpstan.neon`, `.dune/rector.php`, `.dune/pint.json`, or reserved `dune-development/` skill files; update via `bin/dune sync` (preview with `--dry-run`). Run `bin/dune sync && bin/dune doctor` after `php artisan boost:install` or `boost:update`.
+- `bin/dune ci` runs Dune check and reconciled tests directly, then `cache:check` when a configured application directory exists. Consumer Composer scripts and CI workflows remain untouched; invoke the appropriate Dune commands from your own workflow. `doctor` also verifies the integrity of managed agent resources.
 
 ## 2. Laravel cache parity (`dune cache:check`)
 

@@ -125,7 +125,10 @@ final readonly class Runner
         if ($drift !== []) {
             return $this->report($drift);
         }
-        $result = $this->process($this->composerCommand(['test']), $this->composerEnvironment());
+        $result = $this->check();
+        if ($result === 0) {
+            $result = $this->tests();
+        }
         if ($result === 0 && $this->project->applicationDirectory() !== null) {
             return $this->cacheCheck();
         }

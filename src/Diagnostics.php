@@ -197,7 +197,7 @@ final readonly class Diagnostics
             ...$policy,
             'auto_fixable' => false,
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
-            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and composer ci'],
+            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
     }
 }

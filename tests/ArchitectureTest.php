@@ -134,7 +134,7 @@ it('installs idempotently while preserving test commands and detecting drift', f
         $first = file_get_contents($project->root.'/composer.json');
         $installer->install();
         expect(file_get_contents($project->root.'/composer.json'))->toBe($first)
-            ->and($project->manifest()['scripts']['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests'])
+            ->and($project->manifest()['scripts']['test'])->toBe(['pest --parallel'])
             ->and($installer->drift())->toBe([]);
         file_put_contents($project->root.'/.dune/phpstan.neon', "parameters:\n    level: 0\n");
         expect(implode("\n", $installer->drift()))->toContain('.dune/phpstan.neon');
@@ -162,15 +162,20 @@ it('rejects private dependencies, suppressions and namespace violations', functi
     });
 });
 
-it('does not allow removing the mandatory test runner or managed scripts', function (): void {
+it('preserves consumer scripts byte for byte and leaves their execution to the consumer', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $installer = new Installer($project);
+        $original = file_get_contents($project->root.'/composer.json');
         $installer->install();
+        expect(file_get_contents($project->root.'/composer.json'))->toBe($original)
+            ->and($installer->drift())->toBe([]);
         $manifest = $project->manifest();
-        $manifest['scripts']['test'] = ['@dune:check'];
-        unset($manifest['scripts']['dune:analyse']);
+        $manifest['scripts']['test'] = ['php custom-test.php'];
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(implode("\n", $installer->drift()))->toContain('dune:analyse', 'full Pest suite');
+        expect($installer->drift())->toBe([]);
+        $updated = file_get_contents($project->root.'/composer.json');
+        $installer->install();
+        expect(file_get_contents($project->root.'/composer.json'))->toBe($updated);
     });
 });
 
@@ -308,18 +313,18 @@ it('refuses symlinked source entries and managed configuration before modifying 
     });
 });
 
-it('preserves custom test steps after the mandatory strict Pest gate', function (): void {
+it('preserves custom test steps without changing their order', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel","@integration"],"integration":"php verify.php"}}',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();
-        expect($project->manifest()['scripts']['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@integration'])
+        expect($project->manifest()['scripts']['test'])->toBe(['pest --parallel', '@integration'])
             ->and($installer->drift())->toBe([]);
         $manifest = $project->manifest();
         $manifest['scripts']['test'] = ['@dune:check', 'pest', '@dune:tests'];
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(implode("\n", $installer->drift()))->toContain('full Pest suite');
+        expect($installer->drift())->toBe([]);
     });
 });
 
@@ -923,23 +928,23 @@ it('rejects duplicate JSON keys including escaped equivalents without confusing 
     });
 });
 
-it('previews installer changes without writing and preserves custom CI steps after the gate', function (): void {
+it('previews installer changes without writing and preserves custom CI steps', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"ci":["@custom"],"custom":"php verify.php"}}',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $original = file_get_contents($project->root.'/composer.json');
-        expect($installer->changes())->toMatchArray(['composer.json' => 'update', '.dune/phpstan.neon' => 'create'])
+        expect($installer->changes())->toMatchArray(['.dune/phpstan.neon' => 'create'])
             ->and(file_get_contents($project->root.'/composer.json'))->toBe($original)
             ->and(is_dir($project->root.'/.dune'))->toBeFalse();
         $installer->install();
         expect($installer->changes())->toBe([])
             ->and($installer->drift())->toBe([])
-            ->and($project->manifest()['scripts']['ci'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:ci', '@custom']);
+            ->and($project->manifest()['scripts']['ci'])->toBe(['@custom']);
         $manifest = $project->manifest();
         $manifest['scripts']['ci'] = ['@custom'];
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(implode("\n", $installer->drift()))->toContain('ci must begin with the process-timeout hook and @dune:ci');
+        expect($installer->drift())->toBe([]);
     });
 });
 
@@ -1243,24 +1248,12 @@ it('accepts Laravel and PSR container injection', function (): void {
     });
 });
 
-it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', function (): void {
-    duneFixture(duneApp(), function (Project $project): void {
+it('does not generate CI workflows or change consumer CI choices', function (): void {
+    duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
         $installer = new Installer($project);
-        expect($installer->managedFiles()['.github/workflows/dune.yml'])->not->toContain('postgres:19');
-        file_put_contents($project->root.'/artisan', '<?php declare(strict_types=1);');
-        $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain('php vendor/bin/dune ci:prepare', 'DUNE_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}', 'DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES', 'image: postgres:19', 'DB_CONNECTION: pgsql', 'extensions: pdo_pgsql', 'SHOW server_version_num', '!== 19', "php-version: '8.6'", 'php vendor/bin/dune doctor', 'run: composer ci', 'Generate disposable application key', "DB_DATABASE: 'dune'")
-            ->and($workflow)->not->toContain('postgres:18');
-        expect(strpos($workflow, 'php vendor/bin/dune ci:prepare'))->toBeLessThan(strpos($workflow, 'php vendor/bin/dune doctor'))
-            ->and(strpos($workflow, 'php vendor/bin/dune doctor'))->toBeLessThan(strpos($workflow, 'run: composer ci'));
-        file_put_contents($project->root.'/phpunit.xml', '<phpunit><php><env name="DB_DATABASE" value="ilmu360_test" force="true"/></php></phpunit>');
-        $workflow = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain("DB_DATABASE: 'ilmu360_test'", "POSTGRES_DB: 'ilmu360_test'", 'pg_isready -U dune -d ilmu360_test');
-    });
-    duneFixture(duneApp([
-        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"require-dev":{"orchestra/testbench":"^11.0"}}',
-    ]), function (Project $project): void {
-        expect(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('image: postgres:19', 'Verify PostgreSQL major version');
+        expect($installer->managedFiles())->not->toHaveKey('.github/workflows/dune.yml');
+        $installer->install();
+        expect(is_file($project->root.'/.github/workflows/dune.yml'))->toBeFalse();
     });
 });
 
@@ -1319,14 +1312,14 @@ it('requires test namespaces to be development autoload mappings', function (): 
     });
 });
 
-it('removes redundant full Pest aliases without dropping filtered runs or custom steps', function (): void {
+it('preserves all consumer Pest aliases, filtered runs and custom steps', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["@test:pest","@nested","@filtered","@wrapper","@custom","@cycle-a"],"test:pest":"pest --parallel --no-tia","nested":["@test:pest"],"filtered":"./pest --parallel --exclude-group=real-driver","wrapper":"./pest --parallel","custom":["pest","php verify.php"],"cycle-a":"@cycle-b","cycle-b":"@cycle-a"}}',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();
         $scripts = $project->manifest()['scripts'];
-        expect($scripts['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@filtered', '@wrapper', '@custom', '@cycle-a'])
+        expect($scripts['test'])->toBe(['@test:pest', '@nested', '@filtered', '@wrapper', '@custom', '@cycle-a'])
             ->and($scripts['test:pest'])->toBe('pest --parallel --no-tia')
             ->and($scripts['custom'])->toBe(['pest', 'php verify.php'])
             ->and($installer->changes())->toBe([]);
@@ -1409,8 +1402,7 @@ it('preserves project-owned architecture scripts without generating an unnamespa
         $scripts = $project->manifest()['scripts'];
         expect($scripts['arch:check'])->toBe(['@arch:boundaries', '@arch:writes'])
             ->and($scripts['arch:boundaries'])->toBe('@php tools/architecture-check.php')
-            ->and($scripts['test'])->toBe(['Composer\\Config::disableProcessTimeout', '@dune:check', '@dune:tests', '@arch:check'])
-            ->and($installer->managedScripts())->not->toHaveKey('arch:check')
+            ->and($scripts['test'])->toBe(['pest', '@arch:check'])
             ->and($installer->drift())->toBe([]);
     });
 });
@@ -1571,49 +1563,13 @@ it('accepts contract annotations and manifest-backed feature configuration witho
     });
 });
 
-it('deduplicates repository CI triggers without changing consumer branch coverage', function (): void {
-    $events = <<<'YAML'
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-YAML;
-    duneFixture(duneApp(), function (Project $project) use ($events): void {
-        $installer = new Installer($project);
-        $consumer = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($consumer)->toStartWith("name: Dune\non: [push, pull_request]\npermissions:\n")
-            ->not->toContain('workflow_dispatch:', 'macos:', 'cancel-in-progress:');
-
-        $manifest = $project->manifest();
-        $manifest['name'] = 'aiarmada/dune';
-        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        $repository = $installer->managedFiles()['.github/workflows/dune.yml'];
-        expect($repository)->toStartWith("name: Dune\n".$events."\npermissions:\n")
-            ->toContain("  macos:\n    runs-on: macos-latest", 'tests/ArchitectureTest.php --filter=', 'run: composer ci')
-            ->not->toContain('cancel-in-progress:', 'max-parallel:');
-    });
-
+it('keeps repository-owned workflows without duplicate trigger or worker limits', function (): void {
     $root = dirname(__DIR__);
-    $generated = new Installer(new Project($root))->managedFiles()['.github/workflows/dune.yml'];
-    expect(file_get_contents($root.'/.github/workflows/dune.yml'))->toBe($generated);
     foreach (['dune.yml', 'consumer.yml', 'evaluation-smoke.yml'] as $workflow) {
         $contents = (string) file_get_contents($root.'/.github/workflows/'.$workflow);
-        expect($contents)->toContain("\n".$events."\npermissions:\n")
-            ->not->toContain('cancel-in-progress:', 'max-parallel:');
+        expect($contents)->toContain("on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:", 'persist-credentials: false')
+            ->not->toContain('cancel-in-progress:', 'max-parallel:', 'fetch-depth: 0');
     }
-});
-
-it('generates shallow event checkout with credentials disabled', function (): void {
-    duneFixture(duneApp(), function (Project $project): void {
-        $workflow = new Installer($project)->managedFiles()['.github/workflows/dune.yml'];
-        expect($workflow)->toContain(
-            'timeout-minutes: 20',
-            "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false",
-            'uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2',
-        )
-            ->not->toContain('head.repo.full_name', 'head.ref', 'fetch-depth: 0', 'git checkout --detach');
-    });
 });
 
 it('keeps read-through cache and unresolved pivot mutations subject to resource ownership', function (): void {
@@ -1683,28 +1639,24 @@ it('distinguishes a Testbench artisan symlink from a Laravel application', funct
     ], function (Project $project): void {
         symlink('vendor/bin/testbench', $project->root.'/artisan');
         expect($project->isLaravelApplication())->toBeFalse()
-            ->and($project->sources())->toHaveCount(1)
-            ->and(new Installer($project)->managedFiles()['.github/workflows/dune.yml'])->toContain('postgres:19')
-            ->not->toContain('Generate disposable application key');
+            ->and($project->sources())->toHaveCount(1);
         unlink($project->root.'/artisan');
         symlink('untrusted.php', $project->root.'/artisan');
         expect(fn () => $project->isLaravelApplication())->toThrow(RuntimeException::class, 'Unsupported artisan symlink');
     });
 });
 
-it('supports externally orchestrated CI without modifying consumer workflows', function (): void {
+it('preserves existing consumer workflows, including a workflow named dune.yml', function (): void {
     duneFixture(duneApp([
-        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"ci":"external"}}}',
         '.github/workflows/quality.yml' => 'consumer-owned',
+        '.github/workflows/dune.yml' => 'also-consumer-owned',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         expect($installer->managedFiles())->not->toHaveKey('.github/workflows/dune.yml');
         $installer->install();
         expect($installer->drift())->toBe([])
             ->and(file_get_contents($project->root.'/.github/workflows/quality.yml'))->toBe('consumer-owned')
-            ->and(is_file($project->root.'/.github/workflows/dune.yml'))->toBeFalse();
-        file_put_contents($project->root.'/.github/workflows/dune.yml', 'obsolete');
-        expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'External CI mode');
+            ->and(file_get_contents($project->root.'/.github/workflows/dune.yml'))->toBe('also-consumer-owned');
     });
 });
 
@@ -1992,9 +1944,11 @@ it('rejects unsafe SQL fragments, modifying CTEs, REPLACE and stacked statements
         ->and(SqlSafety::isProvablyReadOnly(''))->toBeFalse();
 });
 
-it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during Runner ci execution', function (): void {
+it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during an explicitly requested consumer preparation hook', function (): void {
     duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
-        new Installer($project)->install();
+        $manifest = $project->manifest();
+        $manifest['scripts']['dune:prepare'] = 'php prepare.php';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         $executor = new class implements ProcessExecutor
         {
             /** @var list<array{command: list<string>, env: array<string, string|false>}> */
@@ -2023,15 +1977,15 @@ it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during Runner ci execution', 
         try {
             unset($_SERVER['COMPOSER_BINARY']);
             putenv('COMPOSER_BINARY');
-            expect(new Runner($project->root, $executor)->run(['ci']))->toBe(0)
-                ->and($executor->calls[0]['command'])->toBe(['composer', 'test'])
+            expect(new Runner($project->root, $executor)->run(['ci:prepare']))->toBe(0)
+                ->and($executor->calls[0]['command'])->toBe(['composer', 'run-script', 'dune:prepare'])
                 ->and($executor->calls[0]['env'])->toBe([
                     'COMPOSER' => $project->root.'/composer.json',
                     'COMPOSER_SKIP_SCRIPTS' => false,
                 ]);
             $_SERVER['COMPOSER_BINARY'] = $phar;
-            expect(new Runner($project->root, $executor)->run(['ci']))->toBe(0)
-                ->and($executor->calls[2]['command'])->toBe([PHP_BINARY, $phar, 'test']);
+            expect(new Runner($project->root, $executor)->run(['ci:prepare']))->toBe(0)
+                ->and($executor->calls[1]['command'])->toBe([PHP_BINARY, $phar, 'run-script', 'dune:prepare']);
         } finally {
             if ($hadServer) {
                 $_SERVER['COMPOSER_BINARY'] = $prevServer;

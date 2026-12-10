@@ -355,19 +355,6 @@ final readonly class Project
         return $byManifest;
     }
 
-    public function usesExternalCi(): bool
-    {
-        $manifest = $this->manifest();
-        $extra = $manifest['extra'] ?? [];
-        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
-        $mode = is_array($dune) ? ($dune['ci'] ?? 'managed') : null;
-        if (! in_array($mode, ['managed', 'external'], true)) {
-            throw new RuntimeException('Composer extra.dune.ci must be managed or external.');
-        }
-
-        return $mode === 'external';
-    }
-
     /** @return list<string> */
     public function developmentDependencyErrors(): array
     {

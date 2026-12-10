@@ -50,7 +50,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
    vendor/bin/dune format
    vendor/bin/dune sync
    vendor/bin/dune doctor
-   composer ci
+   vendor/bin/dune ci
    ```
    Complete applicable verification maps and journeys; do not treat route parity alone as behavioral proof. Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan optimize`.
 

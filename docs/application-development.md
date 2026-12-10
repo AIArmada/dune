@@ -1,6 +1,6 @@
 # Application Development
 
-Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `vendor/bin/dune ci` and applicable behavioral/no-dev verification gates.
 
 For standard Laravel applications (`artisan` is a regular file in the repository root), Dune scaffolds a lightweight modular layout under `app/` so features stay decoupled while using standard Laravel routing, Eloquent, service providers, and Artisan caching.
 
@@ -108,7 +108,7 @@ Use Laravel's native `php artisan optimize` and `php artisan optimize:clear`. Du
 
 Before deploying or finishing significant refactors, verify:
 1. Feature route and cache parity (`vendor/bin/dune cache:check`).
-2. Strict checks and test suite (`composer ci`).
+2. Strict checks and test suite (`vendor/bin/dune ci`).
 3. Production install without dev packages (`composer install --no-dev --optimize-autoloader --classmap-authoritative`).
 
 Next: [Resource ownership](resource-ownership.md) · [Scaffolding](scaffolding.md) · [Testing and CI](testing-and-ci.md)
