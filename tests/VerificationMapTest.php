@@ -41,9 +41,8 @@ it('rejects symlinked feature maps rather than reading outside the designated pa
 it('fails the mandatory check for a dangling feature-map symlink', function (): void {
     duneFixture(duneApp([
         'verify/placeholder' => '',
-        'vendor/bin/pint' => '',
-        'vendor/bin/rector' => '',
-        'vendor/bin/phpstan' => '',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '',
     ]), function (Project $project): void {
         new Installer($project)->install();
         symlink($project->root.'/missing', $project->root.'/verify/feature-map');
@@ -56,7 +55,7 @@ it('fails the mandatory check for a dangling feature-map symlink', function (): 
 
             public function capture(array $command, string $directory, array $environment): string
             {
-                return '';
+                return '{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}';
             }
         };
         expect(new Runner($project->root, $executor)->run(['check']))->toBe(1);

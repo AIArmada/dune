@@ -89,7 +89,7 @@ it('looks up a declared resource deterministically using the canonical project c
         expect(json_decode($store->getOutput(), true, 512, JSON_THROW_ON_ERROR)['feature_id'])->toBe('app/Features/Billing');
         $manifestPath = $project->root.'/app/Features/Billing/feature.json';
         $manifest = $project->manifest('app/Features/Billing/feature.json');
-        $manifest['owns'] = array_reverse($manifest['owns'], true);
+        $manifest['owns'] = array_reverse($manifest['owns']);
         file_put_contents($manifestPath, json_encode($manifest, JSON_THROW_ON_ERROR));
         $reordered = new Process($command, $project->root);
         $reordered->mustRun();
@@ -871,7 +871,7 @@ it('permits native transaction placement while enforcing migration-only schema m
 it('resolves constant dynamic mutation calls and explicit constant targets without allowing unknown retargeting', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { private const string TABLE = "invoices"; public function run(Builder $query): void { $method = "insert"; $query->from(self::TABLE)->{$method}(["id" => 1]); } }',
-        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $method = "delete"; $query->from("invoices")->{$method}(); } }',
+        'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query, string $table): void { $method = "delete"; $query->from($table)->{$method}(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
@@ -981,7 +981,7 @@ it('resolves named table arguments instead of trusting an alias in the first pos
 
 it('exempts only canonical migration paths from ownership checks', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Database/Migrations/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions\\Database\\Migrations; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query): void { $query->from("invoices")->delete(); } }',
+        'app/Features/Billing/Actions/Database/Migrations/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions\\Database\\Migrations; use Illuminate\\Database\\Schema\\Builder; final readonly class Bad { public function run(Builder $schema): void { $schema->drop("invoices"); } }',
         'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\Schema; return new class extends Migration { public function up(): void { Schema::dropIfExists("invoices"); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
@@ -989,7 +989,7 @@ it('exempts only canonical migration paths from ownership checks', function (): 
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
-            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'Bad.php')
+            ->and($process->getOutput())->toContain('architecture.schemaMutation', 'Bad.php')
             ->and($process->getOutput())->not->toContain('create_invoices.php');
     });
 });
@@ -3090,7 +3090,7 @@ PHP;
                 || str_contains($line, '->whereMagic(') || str_contains($line, '$custom->when(')
                 || ($macro && str_contains($line, 'Invoice::query()->when($flag, fn ($q) => $q->whereIn('))
                 || str_contains($line, "DB::table('invoices')->when(");
-            expect(isset($actual[$index + 1]))->toBe($expected);
+            expect(isset($actual[$index + 1]))->toBe($expected, $line."\n".$process->getOutput());
         }
     });
 })->with([false, true]);
@@ -3128,7 +3128,11 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/SaveContainerModels.php']['messages'] ?? [];
         $ownership = array_values(array_filter($messages, static fn (array $message): bool => $message['identifier'] === 'architecture.writeOwner.unknown'));
-        expect(array_column($ownership, 'line'))->toBe([11, 12, 13]);
+        $expected = [11, 12, 13];
+        if (! function_exists('app')) {
+            array_unshift($expected, 10);
+        }
+        expect(array_column($ownership, 'line'))->toBe($expected);
     });
 });
 

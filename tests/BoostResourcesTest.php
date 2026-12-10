@@ -17,7 +17,7 @@ it('ships Dune guidance and the source comment review in the official Boost disc
         ->and(substr_count($guideline, 'vendor/bin/dune rules'))->toBe(1)
         ->and($guideline)->toContain('no-comments review')
         ->and($skill)->toBeString()->toStartWith("---\nname: dune-development\n")
-        ->and($skill)->toContain('install --dry-run', 'vendor/bin/dune ci', 'bootstrap-and-conversion.md', 'Agent-first decision rule', 'fail-closed proof')
+        ->and($skill)->toContain('install --dry-run', 'vendor/bin/dune ci', 'bootstrap-and-conversion.md', 'Agent-first decision rule', 'confirmed foreign mutations block', 'Unknown targets remain visible')
         ->and($skill)->toContain('references/rules-and-remediation.md#source-comment-review');
 
     expect($review)->toContain('### Allowed exceptions', '### Independent review', 'report it as pending', '`no-suppression`')

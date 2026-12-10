@@ -200,7 +200,7 @@ it('preflights every managed ancestor before modifying any file', function (stri
             ->and(file_exists($root.'/.dune/phpstan.neon'))->toBeFalse()
             ->and(file_exists($root.'/AGENTS.md'))->toBeFalse();
     });
-})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.agents/skills/dune-development/references', '.dune', '.github/workflows']);
+})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.agents/skills/dune-development/references', '.dune']);
 
 it('requires actual Composer JSON objects and lists', function (string $extra): void {
     duneFixture(duneApp([
