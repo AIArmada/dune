@@ -25,7 +25,7 @@ Every run of `vendor/bin/dune tests` applies strict rules automatically:
 - **Strict failure flags:** `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, and `--fail-on-empty-test-suite` are always active.
 - **Zero hidden exclusions:** `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters, and Pest `->only()`, `->skip*()`, `->todo()`, and PHPUnit skips fail architecture checks.
 - **Full inventory reconciliation:** Every conventional `*Test.php` in root and package `tests/` directories (excluding pure abstract declaration-only base test files) must be selected, and dataset counts must match Pest's runtime execution metadata. Keep tests run via Dune in `*Test.php` files: on Pest 5.4, unsharded `vendor/bin/dune tests` throws `Not an instance of TestMethod` in Pest's JUnit subscriber for `.phpt` files, whereas `tests:shard` exits `0` while omitting `.phpt` tests from JUnit so `tests:reconcile` reports zero executions.
-- **Optional parallelism:** Serial execution is the default. Once worker database isolation is safe, opt in with `DUNE_TEST_PROCESSES=auto` or `1`–`32` (or set the `DUNE_TEST_PROCESSES` GitHub Actions variable for generated CI).
+- **Optional parallelism:** Serial execution is the default. Once worker database isolation is safe, opt in with `DUNE_TEST_PROCESSES=auto` or any positive integer supported by PHP (or set the `DUNE_TEST_PROCESSES` GitHub Actions variable for generated CI).
 
 ---
 

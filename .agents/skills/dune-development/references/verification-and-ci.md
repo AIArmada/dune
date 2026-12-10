@@ -72,7 +72,7 @@ Strict test enforcement (`bin/dune tests`):
 - Test impact analysis is explicitly disabled (`--no-tia`). Strict failure flags (`--fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite`) are always active.
 - Every `*Test.php` in root/package `tests/` MUST be discovered by Pest, except pure abstract declaration-only `*Test.php` base classes (any concrete class or top-level Pest calls like `it()`/`test()` removes the exemption). Keep suites run via Dune in `*Test.php` files (on Pest 5.4, unsharded `bin/dune tests` throws `Not an instance of TestMethod` in JUnit on `.phpt` files, while sharded `tests:shard` exits `0` omitting them from JUnit so `tests:reconcile` reports zero executions).
 - Empty discovery fails (`Discovery selected no test identities.`).
-- Worker parallelism: serial default; opt in via `DUNE_TEST_PROCESSES=auto` or `1`..`32`.
+- Worker parallelism: serial default; opt in via `DUNE_TEST_PROCESSES=auto` or a positive integer supported by PHP; worker capacity and isolation are consumer-owned.
 
 Distributed shard pipeline (parent directories like `artifacts/` must exist before creating new shard/discovery output subdirectories; keep suites run via Dune in `*Test.php` files because on Pest 5.4, sharded `tests:shard` exits `0` while omitting `.phpt` tests from JUnit and `tests:reconcile` then reports zero executions, whereas unsharded `bin/dune tests` fails with `Not an instance of TestMethod`):
 1. Discovery job (full suite checkout):

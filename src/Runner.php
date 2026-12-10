@@ -422,8 +422,8 @@ final readonly class Runner
     private function testArguments(): array
     {
         $workers = getenv('DUNE_TEST_PROCESSES');
-        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]?$/D', $workers) || (int) $workers > 32)) {
-            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer from 1 to 32 or auto.');
+        if ($workers !== false && $workers !== 'auto' && (! preg_match('/^[1-9][0-9]*$/D', $workers) || filter_var($workers, FILTER_VALIDATE_INT) === false)) {
+            throw new RuntimeException('DUNE_TEST_PROCESSES must be an integer greater than zero or auto.');
         }
         $arguments = ['--no-tia', '--fail-on-skipped', '--fail-on-incomplete', '--fail-on-risky', '--fail-on-empty-test-suite'];
         if ($workers === 'auto') {

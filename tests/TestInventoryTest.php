@@ -450,3 +450,44 @@ it('reconciles a generated Pest test class even when a native PHPUnit class shar
         ))->toBe([]);
     });
 });
+
+it('lets consumers select parallel worker counts beyond the previous ceiling', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/pest' => '',
+        'discovery/discovery.xml' => '<testSuite><testMethod id="one"/></testSuite>',
+        'discovery/metadata.json' => '{"files":{},"identities":{"one":"Example::one"}}',
+    ]), function (Project $project): void {
+        $executor = new class implements ProcessExecutor
+        {
+            /** @var list<string> */
+            public array $command = [];
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->command = $command;
+
+                return 1;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                throw new LogicException('Unexpected capture.');
+            }
+        };
+        $previous = getenv('DUNE_TEST_PROCESSES');
+        try {
+            putenv('DUNE_TEST_PROCESSES=128');
+            $runner = new Runner($project->root, $executor);
+            expect($runner->run(['tests:shard', $project->root.'/discovery', '1/1', $project->root.'/shard']))->toBe(1)
+                ->and($executor->command)->toContain('--parallel', '--processes=128');
+
+            foreach (['0', '-1', '1.5', '01', (string) PHP_INT_MAX.'0'] as $invalid) {
+                putenv('DUNE_TEST_PROCESSES='.$invalid);
+                expect(fn () => $runner->run(['tests:shard', $project->root.'/discovery', '1/1', $project->root.'/invalid-'.$invalid]))
+                    ->toThrow(RuntimeException::class, 'DUNE_TEST_PROCESSES must be an integer');
+            }
+        } finally {
+            putenv($previous === false ? 'DUNE_TEST_PROCESSES' : 'DUNE_TEST_PROCESSES='.$previous);
+        }
+    });
+});
