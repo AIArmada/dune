@@ -23,40 +23,67 @@ final readonly class Installer
     /** @return array<string, string> */
     public function managedFiles(): array
     {
-        $manifest = $this->project->manifest();
+        $sources = $this->project->sources();
+        $coordinates = $this->project->memberCoordinates($this->project->memberDirectories());
+        $contexts = new WorkspaceContexts($this->project, $sources, $coordinates);
+
+        return ['.dune/phpstan.neon' => $this->analysisProfile('.', $contexts->observed['.'])];
+    }
+
+    /** @param list<string> $members */
+    public function analysisProfile(string $member, array $members, bool $temporary = false): string
+    {
+        $manifestPath = $member === '.' ? 'composer.json' : $member.'/composer.json';
+        $manifest = $this->project->manifest($manifestPath);
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
-        $laravel = $this->project->applicationDirectories() !== [] || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
-        $automatic = $laravel && $this->larastanAutomaticallyIncluded();
-        $larastan = $laravel && ($automatic || is_file($this->project->root.'/vendor/larastan/larastan/extension.neon'));
+        $laravel = in_array($member, $this->project->applicationDirectories(), true)
+            || (is_array($dev) && isset($dev['orchestra/testbench']))
+            || (is_array($requirements) && isset($requirements['laravel/framework']));
+        $vendor = ComposerInstallation::vendorDirectory($manifest);
+        $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
+        $vendorPath = $vendor === null ? null : $directory.'/'.$vendor;
+        $automatic = $laravel && $vendorPath !== null && $this->larastanAutomaticallyIncluded($vendorPath);
+        $larastan = $laravel && $vendorPath !== null && ($automatic || is_file($vendorPath.'/larastan/larastan/extension.neon'));
+        $root = '%currentWorkingDirectory%'.($member === '.' ? '' : str_repeat('/..', count(explode('/', $member))));
         $stan = $larastan && ! $automatic
-            ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
+            ? "includes:\n    - ".($temporary ? json_encode($vendorPath.'/larastan/larastan/extension.neon', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) : '../'.$vendor.'/larastan/larastan/extension.neon')."\n\n"
             : '';
         $stan .= "parameters:\n    customRulesetUsed: true\n";
+        if ($temporary) {
+            $stan .= "    tmpDir: cache\n";
+        }
         if ($larastan) {
-            $configDirectories = $this->configurationDirectories($this->project->qualityPaths());
+            $configDirectories = $this->configurationDirectories($this->project->qualityPaths(), $members);
             if ($configDirectories !== []) {
                 $stan .= "    configDirectories:\n";
                 foreach ($configDirectories as $path) {
-                    $stan .= '        - '.json_encode('%currentWorkingDirectory%/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+                    $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
                 }
             }
         }
-        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.rules.rule\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
+        $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.rules.rule\n";
+        $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        return ['.dune/phpstan.neon' => $stan];
+
+        return $stan;
     }
 
     /**
      * @param  list<string>  $projectPaths
+     * @param  list<string>  $members
      * @return list<string>
      */
-    private function configurationDirectories(array $projectPaths): array
+    private function configurationDirectories(array $projectPaths, array $members): array
     {
-        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^config$~D', $this->project->auxiliaryPath($path)) === 1));
+        $allMembers = $this->project->memberDirectories();
+        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => in_array(Project::memberForPath($path, $allMembers), $members, true) && preg_match('~^config$~D', $this->project->auxiliaryPath($path)) === 1));
         foreach ($this->project->sources() as $source) {
+            if (! in_array(Project::memberForPath($source['path'], $allMembers), $members, true)) {
+                continue;
+            }
             $featuresRoot = $this->project->root.'/'.$source['path'].'/Features';
             if (! is_dir($featuresRoot)) {
                 continue;
@@ -86,9 +113,9 @@ final readonly class Installer
         return $directories;
     }
 
-    private function larastanAutomaticallyIncluded(): bool
+    private function larastanAutomaticallyIncluded(string $vendor): bool
     {
-        $file = $this->project->root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php';
+        $file = $vendor.'/phpstan/extension-installer/src/GeneratedConfig.php';
         if (! is_file($file)) {
             return false;
         }

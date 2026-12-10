@@ -11,13 +11,20 @@ use RuntimeException;
 
 final class BuilderMacroInventory
 {
-    /** @return array<string, true> */
-    public static function names(Project $project): array
+    /**
+     * @param  list<string>|null  $contextMembers
+     * @return array<string, true>
+     */
+    public static function names(Project $project, ?array $contextMembers = null): array
     {
         $names = [];
         $parser = new ParserFactory()->createForNewestSupportedVersion();
         $finder = new NodeFinder;
+        $members = $project->memberDirectories();
         foreach ($project->paths() as $path) {
+            if ($contextMembers !== null && ! in_array(Project::memberForPath($path, $members), $contextMembers, true)) {
+                continue;
+            }
             if (preg_match('~(^|/)tests$~D', $path) === 1) {
                 continue;
             }

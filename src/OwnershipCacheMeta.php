@@ -9,7 +9,8 @@ use PhpToken;
 
 final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
 {
-    public function __construct(private string $projectRoot) {}
+    /** @param list<string>|null $contextMembers */
+    public function __construct(private string $projectRoot, private ?array $contextMembers = null) {}
 
     public function getKey(): string
     {
@@ -20,7 +21,7 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
     {
         $project = new Project($this->projectRoot);
         $catalogs = new CatalogSet($project);
-        $state = [$catalogs->coordinates, $catalogs->domains, $catalogs->installedDependencies];
+        $state = [$catalogs->coordinates, $catalogs->domains, $catalogs->installedDependencies, $this->contextMembers];
         foreach ($catalogs->catalogs as $catalog) {
             $state[] = [$catalog->source, $catalog->features, $catalog->owners, $catalog->rootFeature, $catalog->exports];
         }
@@ -42,7 +43,7 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
         }
         ksort($fileState, SORT_STRING);
         $state[] = $fileState;
-        $state[] = BuilderMacroInventory::names($project);
+        $state[] = BuilderMacroInventory::names($project, $this->contextMembers);
 
         return hash('sha256', serialize($state));
     }

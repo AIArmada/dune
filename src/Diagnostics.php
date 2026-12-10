@@ -39,7 +39,7 @@ final readonly class Diagnostics
     }
 
     /** @return array{findings: list<array<string, mixed>>, blockers: list<string>} */
-    public function phpstan(string $json, int $exit): array
+    public function phpstan(string $json, int $exit, ?string $context = null): array
     {
         $report = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         if (! is_array($report) || ! is_array($report['files'] ?? null) || ! is_array($report['errors'] ?? null) || ! is_array($report['totals'] ?? null)) {
@@ -70,7 +70,12 @@ final readonly class Diagnostics
                     throw new RuntimeException('Invalid PHPStan diagnostic identity.');
                 }
                 if (in_array($rule, ['architecture.schemaMutation', 'architecture.writeOwner', 'architecture.writeOwner.unknown'], true)) {
-                    $findings[] = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                    if ($context !== null) {
+                        $finding['context'] = $context;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.$context);
+                    }
+                    $findings[] = $finding;
                 } else {
                     $blockers[] = $file.':'.($line ?? 0).' ['.$rule.'] '.$message['message'];
                 }

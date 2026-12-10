@@ -6,12 +6,14 @@ services:
         class: AIArmada\Dune\OwnershipRule
         arguments:
             projectRoot: %currentWorkingDirectory%
+            contextMembers: ["."]
         tags:
             - phpstan.rules.rule
     -
         class: AIArmada\Dune\OwnershipCacheMeta
         arguments:
             projectRoot: %currentWorkingDirectory%
+            contextMembers: ["."]
         tags:
             - phpstan.resultCacheMetaExtension
     -

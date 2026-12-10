@@ -12,7 +12,8 @@ it('runs the architecture gate without consumer formatting or refactoring tools'
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
-        'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\';',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\';',
     ], function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();

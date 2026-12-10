@@ -201,7 +201,8 @@ final class OwnershipRule implements Rule
     /** @var array<string, list<string>> */
     private array $tables = [];
 
-    public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
+    /** @param list<string> $contextMembers */
+    public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot, private readonly array $contextMembers)
     {
         $project = new Project($projectRoot);
         $this->projectRoot = $project->root;
@@ -1369,7 +1370,7 @@ final class OwnershipRule implements Rule
                     return false;
                 }
             }
-            $macros = $this->builderMacros ??= BuilderMacroInventory::names(new Project($this->projectRoot));
+            $macros = $this->builderMacros ??= BuilderMacroInventory::names(new Project($this->projectRoot), $this->contextMembers);
             if (isset($macros['*']) || isset($macros[$method])) {
                 return false;
             }
@@ -1466,15 +1467,7 @@ final class OwnershipRule implements Rule
             }
             $getter = $class->getMethod('getTable');
             if ($getter !== null && $getterOwner === $model) {
-                foreach ($this->catalogs->catalogs as $catalog) {
-                    if ($catalog->source['application'] || ! str_starts_with($model, $catalog->source['namespace'].'\\')) {
-                        continue;
-                    }
-
-                    return $this->tables[$model] = ConfiguredTable::resources($getter);
-                }
-
-                return [];
+                return $this->tables[$model] = ConfiguredTable::resources($getter);
             }
             if ($getter !== null || $getterOwner !== Model::class) {
                 return [];

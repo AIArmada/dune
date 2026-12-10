@@ -1428,6 +1428,7 @@ it('preserves project-owned architecture scripts without generating an unnamespa
 
 it('discovers canonical Larastan configuration directories without importing consumer PHPStan configuration', function (): void {
     duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Example\\\\Ledger\\\\":"packages/ledger/src/"}}}',
         'artisan' => '<?php declare(strict_types=1);',
         'vendor/larastan/larastan/extension.neon' => '',
         'pint.json' => '{"preset":"psr12"}',
@@ -1734,7 +1735,7 @@ it('accepts native configurable table targets in modular packages before write a
 
 it('scans an explicitly configured nested Laravel host alongside monorepo packages', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"workspace":{"members":["host"]}}}}',
+        'composer.json' => '{"name":"example/monorepo","autoload":{"psr-4":{"App\\\\":"host/app/"}},"require-dev":{"orchestra/testbench":"^11.0"},"extra":{"dune":{"workspace":{"members":["host"]}}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
         'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',

@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Throwable;
 
 final readonly class Runner
@@ -187,7 +190,7 @@ final readonly class Runner
     }
 
     /** @return list<string> */
-    private function analysisArguments(): array
+    private function analysisPaths(): array
     {
         $paths = [];
         foreach ($this->project->qualityPaths() as $path) {
@@ -202,7 +205,7 @@ final readonly class Runner
             $paths[] = $path;
         }
 
-        return ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths];
+        return array_values(array_unique($paths));
     }
 
     /** @param list<string> $args */
@@ -306,37 +309,91 @@ final readonly class Runner
     /** @return array{findings: list<array<string, mixed>>, blockers: list<string>} */
     private function captureAnalysis(Diagnostics $diagnostics): array
     {
-        $binary = $this->project->root.'/vendor/bin/phpstan';
-        if (! is_file($binary)) {
-            throw new RuntimeException('Missing tool: phpstan. Run composer install.');
+        $sources = $this->project->sources();
+        $coordinates = $this->project->memberCoordinates($this->project->memberDirectories());
+        $contexts = new WorkspaceContexts($this->project, $sources, $coordinates);
+        $plan = $contexts->analysisPlan($this->project, $this->analysisPaths());
+        $findings = [];
+        $blockers = [];
+        foreach ($plan['missing'] as $path) {
+            $blockers[] = 'No observed Composer autoload context for '.$path.'. Install the member dependencies or compose the local source in an owning host.';
         }
-        $exit = 0;
-        $failure = null;
-        try {
-            $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
-        } catch (ProcessFailure $exception) {
-            $failure = $exception;
-            $output = $exception->output;
-            $exit = $exception->exitStatus;
+        $vendor = ComposerInstallation::vendorDirectory($this->project->manifest());
+        $binary = $vendor === null ? null : $this->project->root.'/'.$vendor.'/phpstan/phpstan/phpstan.phar';
+        if ($binary === null || ! is_file($binary)) {
+            return ['findings' => [], 'blockers' => [...$blockers, 'Missing tool: PHPStan PHAR in the root Composer installation. Run composer install.']];
+        }
+        foreach ($plan['contexts'] as $member => $context) {
+            try {
+                $analysis = $this->captureContextAnalysis($diagnostics, $binary, $member, $context);
+                array_push($findings, ...$analysis['findings']);
+                array_push($blockers, ...$analysis['blockers']);
+            } catch (Throwable $exception) {
+                $blockers[] = 'Composer context '.$member.': '.$exception->getMessage();
+            }
+        }
+
+        return ['findings' => $findings, 'blockers' => $blockers];
+    }
+
+    /**
+     * @param  array{members: list<string>, paths: list<string>}  $context
+     * @return array{findings: list<array<string, mixed>>, blockers: list<string>}
+     */
+    private function captureContextAnalysis(Diagnostics $diagnostics, string $binary, string $member, array $context): array
+    {
+        $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
+        $temp = sys_get_temp_dir().'/dune-analysis-'.bin2hex(random_bytes(16));
+        if (! mkdir($temp, 0700)) {
+            throw new RuntimeException('Cannot create isolated PHPStan configuration directory.');
         }
         try {
-            $analysis = $diagnostics->phpstan($output, $exit);
-        } catch (Throwable $exception) {
+            $config = $temp.'/phpstan.neon';
+            if (file_put_contents($config, $this->installer->analysisProfile($member, $context['members'], true)) === false) {
+                throw new RuntimeException('Cannot write isolated PHPStan configuration.');
+            }
+            $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=json'];
+            foreach ($context['paths'] as $path) {
+                $command[] = $this->project->root.'/'.$path;
+            }
+            $exit = 0;
+            $failure = null;
+            try {
+                $output = $this->executor->capture($command, $directory, []);
+            } catch (ProcessFailure $exception) {
+                $failure = $exception;
+                $output = $exception->output;
+                $exit = $exception->exitStatus;
+            }
+            try {
+                $analysis = $diagnostics->phpstan($output, $exit, $member);
+            } catch (Throwable $exception) {
+                if ($failure !== null) {
+                    throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
+                }
+
+                throw $exception;
+            }
             if ($failure !== null) {
-                throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
+                if ($analysis['blockers'] !== []) {
+                    $analysis['blockers'][] = $failure->diagnosticDetail();
+                } elseif ($failure->errorOutput !== '') {
+                    fwrite(STDERR, $failure->errorOutput);
+                }
             }
+            $analysis['blockers'] = array_map(static fn (string $message): string => 'Composer context '.$member.': '.$message, $analysis['blockers']);
 
-            throw $exception;
-        }
-        if ($failure !== null) {
-            if ($analysis['blockers'] !== []) {
-                $analysis['blockers'][] = $failure->diagnosticDetail();
-            } elseif ($failure->errorOutput !== '') {
-                fwrite(STDERR, $failure->errorOutput);
+            return $analysis;
+        } finally {
+            $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($temp, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $entry) {
+                if (! $entry instanceof SplFileInfo) {
+                    continue;
+                }
+                $entry->isDir() && ! $entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
             }
+            rmdir($temp);
         }
-
-        return $analysis;
     }
 
     private function tests(): int
@@ -745,13 +802,11 @@ final readonly class Runner
 
     private function routeSnapshotAutoload(string $root): ?string
     {
-        foreach ([$root.'/vendor/autoload.php', $this->project->root.'/vendor/autoload.php'] as $candidate) {
-            if (is_file($candidate)) {
-                return $candidate;
-            }
-        }
+        $manifest = new Project($root)->manifest();
+        $vendor = ComposerInstallation::vendorDirectory($manifest);
+        $candidate = $vendor === null ? null : $root.'/'.$vendor.'/autoload.php';
 
-        return null;
+        return $candidate !== null && is_file($candidate) ? $candidate : null;
     }
 
     /** @return list<string> */
