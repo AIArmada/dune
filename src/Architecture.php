@@ -39,7 +39,6 @@ final readonly class Architecture
 {
     public const array RULES = [
         'development-only' => 'Dune must remain a development dependency and must not be imported by consumer runtime source.',
-        'strict-types' => 'Require strict scalar types in production PHP files.',
         'feature-map' => 'Validate the four required user-facing verification map sections.',
         'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
@@ -304,12 +303,6 @@ final readonly class Architecture
             }
         }
         $inModelScope = $feature !== null || ($source !== null && ! $source['application']);
-        if ($runtime) {
-            $strict = $finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Declare_ && array_any($node->declares, static fn (Node\DeclareItem $item): bool => $item->key->toString() === 'strict_types' && $item->value instanceof Node\Scalar\Int_ && $item->value->value === 1));
-            if ($strict === null) {
-                $report('strict-types', 1, 'Add declare(strict_types=1) to the production file.');
-            }
-        }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassLike::class) as $class) {
             if ($class->name === null) {
                 continue;

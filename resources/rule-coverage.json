@@ -189,14 +189,12 @@
       "id": "php-strict",
       "source": ".ai/skills/laravel-dune/assets/starter/tests/Arch/ArchitectureTest.php",
       "requirement": "Strict scalar types across production source",
-      "status": "enforced",
-      "enforcement": [
-        "strict-types"
-      ],
+      "status": "retired",
+      "enforcement": [],
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Strict scalar types are required in scanned production source, including root/package configuration, routes, bootstrap and database files and feature migrations. Tests are excluded from this check."
+      "limitation": "Scalar typing is a consumer PHP policy, not a Dune architecture boundary. Existing consumer quality tools may independently require strict typing."
     },
     {
       "id": "footguns",

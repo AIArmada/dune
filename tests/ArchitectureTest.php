@@ -224,14 +224,14 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
     });
 });
 
-it('rejects weak types, package models without explicit tables and hidden source in cache directories', function (): void {
+it('rejects package models without explicit tables and debug helpers without mandating strict types', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record extends \\Illuminate\\Database\\Eloquent\\Model {}',
         'src/Cache/Bad.php' => '<?php namespace Example\\Library\\Cache; final class Bad { public function run(): void { var_dump("debug"); } }',
     ], function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[model-table]', '[strict-types]', '[banned-footgun]');
+        expect($result)->toContain('[model-table]', '[banned-footgun]');
     });
 });
 
@@ -1559,7 +1559,7 @@ it('rejects raw SQL schema mutations and opaque durable calls outside migrations
     });
 });
 
-it('enforces strict scalar types and prohibited debug helpers throughout auxiliary production files', function (): void {
+it('permits consumer scalar typing choices while inspecting auxiliary production files', function (): void {
     duneFixture(duneApp([
         'config/bad.php' => '<?php return [];',
         'routes/web.php' => '<?php declare(strict_types=1); dd("debug");',
@@ -1572,8 +1572,8 @@ it('enforces strict scalar types and prohibited debug helpers throughout auxilia
         'tests/ExampleTest.php' => '<?php it("a fixture", function (): void {});',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('config/bad.php:1 [strict-types]', 'routes/web.php:1 [banned-footgun]', 'bootstrap/app.php:1 [strict-types]', 'bootstrap/app.php:1 [banned-footgun]', 'database/migrations/2026_01_01_000000_create_invoices.php:1 [strict-types]', 'Billing/Database/Migrations/2026_01_01_000000_create_lines.php:1 [strict-types]', 'packages/ledger/config/bad.php:1 [strict-types]')
-            ->not->toContain('ExampleTest.php', 'Ledger.php');
+        expect($errors)->toContain('routes/web.php:1 [banned-footgun]', 'bootstrap/app.php:1 [banned-footgun]')
+            ->not->toContain('ExampleTest.php', 'Ledger.php', 'config/bad.php', 'create_invoices.php', 'create_lines.php');
     });
 });
 
@@ -1894,7 +1894,7 @@ it('scans an explicitly configured nested Laravel host alongside monorepo packag
             ->and(new Architecture($project)->check())->toBe([])
             ->and(new Installer($project)->managedFiles()['.dune/phpstan.neon'])->toContain('host/config');
         file_put_contents($project->root.'/host/config/example.php', '<?php return [];');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('host/config/example.php:1 [strict-types]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -3473,9 +3473,9 @@ it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vend
 
     duneFixture([
         'composer.json' => '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"}}}',
-        'src/vendor/Mapped.php' => "<?php\nnamespace Probe\\Vendor;\nfinal class Mapped {}\n",
+        'src/vendor/Mapped.php' => "<?php\nnamespace Probe\\vendor;\nfinal class Wrong {}\n",
     ], function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('src/vendor/Mapped.php:1 [strict-types]');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('src/vendor/Mapped.php:3 [namespace-path]');
 
         file_put_contents($project->root.'/composer.json', '{"name":"example/lib","autoload":{"psr-4":{"Probe\\\\":"src/"},"classmap":["src/"]}}');
         expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Excluded directory in production autoload classmap');
@@ -4150,7 +4150,7 @@ it('applies runtime rules to explicitly declared workspace member auxiliary file
         'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
     ]), function (Project $project): void {
         expect($project->auxiliaryPath('modules/ledger/config/bad.php'))->toBe('config/bad.php')
-            ->and(implode("\n", new Architecture($project)->check()))->toContain('[strict-types]', '[package-host]', '[feature-private]');
+            ->and(implode("\n", new Architecture($project)->check()))->toContain('[package-host]', '[feature-private]');
 
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);

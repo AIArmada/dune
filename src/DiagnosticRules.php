@@ -14,13 +14,6 @@ final readonly class DiagnosticRules
             'incorrect_example' => 'Runtime imports AIArmada\\Dune or production require.',
             'forbidden' => 'Do not move runtime dependencies into require-dev to disguise a production dependency.',
         ],
-        'strict-types' => [
-            'risk' => 'structural',
-            'remediation' => 'Add declare(strict_types=1) and check callers for scalar coercion changes.',
-            'correct_example' => 'declare(strict_types=1);',
-            'incorrect_example' => 'Implicit weak scalar coercion.',
-            'forbidden' => 'Do not change public parameter types to mask coercion failures.',
-        ],
         'feature-map' => [
             'risk' => 'structural',
             'remediation' => 'Populate the required four sections, concrete Preconditions: and driving instructions; verify the actual journey.',
