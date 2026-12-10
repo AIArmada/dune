@@ -98,6 +98,10 @@ final readonly class Architecture
         $application = $this->project->applicationDirectory();
         $catalogs = new CatalogSet($this->project);
         $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
+        $exports = [];
+        foreach ($catalogs->catalogs as $catalog) {
+            $exports += $catalog->exports;
+        }
         usort($sources, static fn (array $left, array $right): int => strlen($right['namespace']) <=> strlen($left['namespace']));
         foreach ($catalogs->catalogs as $catalog) {
             foreach ($this->project->phpFiles($catalog->source['path']) as $file) {
@@ -255,7 +259,7 @@ final readonly class Architecture
             foreach ($alwaysLoadedByPrefix[$manifestPrefix] ?? [] as $functionName => $present) {
                 $localFunctions[$functionName] = $present;
             }
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $exports, $application, $classes, $localFunctions, $modelTraits, $traitHasUsers));
             $detachParentTraverser->traverse($ast);
             unset($ast, $code);
         }
@@ -266,13 +270,14 @@ final readonly class Architecture
     /**
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
+     * @param  array<string, true>  $exports
      * @param  array<string, array{parent: ?string, relative: string}>  $classes
      * @param  array<string, true>  $functions
      * @param  array<string, true>  $modelTraits
      * @param  array<string, true>  $traitHasUsers
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, ?string $application, array $classes, array $functions, array $modelTraits, array $traitHasUsers): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $exports, ?string $application, array $classes, array $functions, array $modelTraits, array $traitHasUsers): array
     {
         $errors = [];
         $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
@@ -398,6 +403,7 @@ final readonly class Architecture
                 $report('banned-footgun', $line, 'Actions must inject their actual dependencies, not a service container: '.$target);
             }
             $targetNamespace = null;
+            $exported = isset($exports[$target]);
             foreach ($sources as $other) {
                 if (! str_starts_with($target, $other['namespace'].'\\')) {
                     continue;
@@ -408,7 +414,7 @@ final readonly class Architecture
                 }
                 $otherLocal = substr($target, strlen($targetNamespace) + 1);
                 if ($source === null) {
-                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\')) {
+                    if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
                         $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
                     }
 
@@ -420,7 +426,7 @@ final readonly class Architecture
                 if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1) {
                     if (preg_match('~^(Platform|Host|Drivers|Shared)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on another package feature: '.$target);
-                    } elseif (! str_starts_with($match[1], 'Api\\')) {
+                    } elseif (! str_starts_with($match[1], 'Api\\') && ! $exported) {
                         $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
                     }
                 }
@@ -440,7 +446,7 @@ final readonly class Architecture
                     }
                     if (preg_match('~^(Platform|Host|Drivers|Shared|Contracts|Data)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
-                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\')) {
+                    } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\') && ! $exported) {
                         $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
                     }
                 }
