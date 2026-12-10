@@ -8,7 +8,7 @@ description: Apply Dune's Laravel architecture, ownership and testing rules.
 Read [adoption protocol](references/bootstrap-and-conversion.md).
 1. Classify app, focused/modular package or monorepo; normalize config; snapshot routes before conversion.
 2. Run `install --dry-run`, then `install`. Run `rules`, `inventory`, `doctor`; sync after Boost.
-3. Preview/apply `scaffold:app`, `scaffold:focused <src> <Name>` or `scaffold:package <src>`; wire providers and manifests.
+3. Preserve native Laravel providers; optionally preview/apply `scaffold:focused <src> <Name>` or `scaffold:feature <src> <Name>` and create development metadata.
 4. Hard cutover; remove obsolete code, fix violations, test and sync on upgrades.
 
 ## 2. Agent-first decision rule

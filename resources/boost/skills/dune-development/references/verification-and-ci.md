@@ -23,7 +23,7 @@ Behavior & invariants:
 - Isolates native Laravel `APP_ROUTES_CACHE`, `APP_CONFIG_CACHE`, `APP_SERVICES_CACHE`, and `APP_PACKAGES_CACHE` into a temporary `0700` directory without altering live caches.
 - Runs `config:cache`; zero-route apps skip `route:cache`. Non-empty apps require a verified route cache artifact and `routesCached: true`.
 - Resolves the HTTP kernel during artisan route capture so expanded middleware can be compared. Compare route identity, middleware order and multiplicity; unchanged empty middleware is valid. Verify authorization and behavior using consumer integration tests.
-- Feature console commands and schedules MUST be loaded cleanly once by `App\Platform\FeatureModule::boot()` under `$this->app->runningInConsole()` (`require $root.'/Routes/console.php'`)—never re-`require` it in `FeatureServiceProvider::boot()` and never call `loadRoutesFrom()`. Use non-static `Artisan::command(..., function (): int { ... })` closures so `php artisan optimize` preserves commands and schedules without duplication.
+- Register console commands and schedules once through native Laravel mechanisms. When using feature-local console files, load them from an ordinary provider under `$this->app->runningInConsole()` or retain the application's existing registration. Non-static Artisan closure commands can bind `$this`. Verify command and schedule parity through native `php artisan optimize`.
 
 ## 3. Verification maps (`verify/feature-map/*.md` + `dune verify:map`)
 

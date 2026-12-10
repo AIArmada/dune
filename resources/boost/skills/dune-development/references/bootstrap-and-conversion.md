@@ -12,16 +12,16 @@ This is the canonical post-require adoption protocol for human developers and co
 4. Fix all ownership and architecture diagnostics at their root cause; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
 5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or `composer test` alone.
 
-For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, preview/apply applicable `scaffold:sync` changes, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
+For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
 
 ## 1. Repository classification matrix
 
 | Signal | Repo type | Managed `composer.json` location | Scaffold strategy | CI template |
 | --- | --- | --- | --- | --- |
-| Root `artisan` regular PHP file | Laravel application | Root | `scaffold:app`, `scaffold:feature app <Name>` | PostgreSQL 19 + `APP_KEY` + `cache:check` |
+| Root `artisan` regular PHP file | Laravel application | Root | `scaffold:feature app <Name>` | PostgreSQL 19 + `APP_KEY` + `cache:check` |
 | No `artisan`, or `artisan` symlink -> `vendor/bin/testbench` (non-modular) | Focused package | Package root | `scaffold:focused <src> <Name>` | PostgreSQL 19 only if `orchestra/testbench` installed |
-| Modular package (multiple capabilities / features) | Modular package | Package root | `scaffold:package <src>`, `scaffold:feature <src> <Name>` | PostgreSQL 19 only if `orchestra/testbench` installed |
-| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.application`) | Composer monorepo | Root only | `scaffold:package <pkg-src>`, optional `scaffold:app` in nested app | Default generated or `extra.dune.ci="external"` |
+| Modular package (multiple capabilities / features) | Modular package | Package root | `scaffold:feature <src> <Name>` | PostgreSQL 19 only if `orchestra/testbench` installed |
+| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.application`) | Composer monorepo | Root only | `scaffold:feature <actual-source-root> <Name>` | Default generated or `extra.dune.ci="external"` |
 
 Never install Dune inside sub-packages of a monorepo; install once at the root. Never replace a Testbench symlink with a fake `artisan` file.
 
@@ -81,31 +81,12 @@ vendor/bin/dune doctor
 
 ## 4. Scaffolding and wiring runtime components
 
-Always preview without `--apply` first, inspect collisions, then apply:
-- **Laravel application**:
-  1. `vendor/bin/dune scaffold:app --apply`
-  2. Add `App\Platform\PlatformServiceProvider::class` once in `bootstrap/providers.php`. Never manually list `App\Features\*\FeatureServiceProvider` in `bootstrap/providers.php`.
-  3. Create features: `vendor/bin/dune scaffold:feature app <PascalCaseName> --apply`.
-  4. Reformat scaffold output if package tooling ran before editing: `vendor/bin/dune format`.
-- **Focused package** (non-modular):
-  1. `vendor/bin/dune scaffold:focused <source-root> <ProviderPrefix> --apply`.
-  2. Expose provider via Composer `extra.laravel.providers` if auto-discovered.
-- **Modular package**:
-  1. `vendor/bin/dune scaffold:package <source-root> --apply`.
-  2. In the package service provider:
-     - Load catalog via `FeatureCatalog::load($packageRoot, '<PackageRootNamespace>', '<source-dir>')` using the package's root PSR-4 namespace (pass `__NAMESPACE__` only if the provider lives directly at that root namespace rather than under `Providers\`; 3rd parameter defaults to `'src'`, or e.g. `'lib'`).
-     - Bind `ExtensionRegistry` with `$catalog['extensions']`.
-     - Validate every `Features\<Name>\FeatureModule` implements `<PkgNamespace>\Platform\FeatureModule` before `register($this->app)` and `boot($this->app)`.
-     - Do not import host application classes. Verify any host-wide configuration effects through consumer tests.
-- **Synchronizing Platform templates after Dune updates**:
-  ```sh
-  vendor/bin/dune scaffold:sync <source-root>
-  vendor/bin/dune scaffold:sync <source-root> --apply
-  vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format
-  vendor/bin/dune sync && vendor/bin/dune doctor
-  composer ci
-  ```
-  `scaffold:sync` replaces ONLY canonical `Platform/` template files (`FeatureCatalog`, `CatalogScanner`, `ExtensionRegistry`, `FeatureModule`, `PlatformServiceProvider`, `CacheCommand`, `ClearCommand`), leaving `feature.json`, `FeatureServiceProvider`/`FeatureModule`, and `bootstrap/providers.php` untouched.
+Scaffolding is optional. Preserve native consumer providers and code. Preview without the apply flag and inspect any collisions before generating files.
+
+- Laravel app: optionally use `vendor/bin/dune scaffold:feature app <Name> --apply`. Register feature providers through `bootstrap/providers.php` or an existing application provider. Preserve host safeguards such as production destructive-command protection in the consumer provider.
+- Focused package: optionally use `vendor/bin/dune scaffold:focused <source-root> <Name> --apply`. Use Composer Laravel discovery where appropriate.
+- Modular package: optionally use `vendor/bin/dune scaffold:feature <source-root> <Name> --apply`. Register the feature provider from the package's existing native provider. Use native container bindings, tags, events and configuration for extension composition.
+- Feature manifests are development metadata. Runtime boot, routing, caching, migrations and package discovery must not read them or depend on Dune. Do not generate a custom runtime framework or replace existing differing files. Verify native route parity and consumer behavior.
 
 ## 5. Hard-cutover migration procedure (existing projects)
 
@@ -147,4 +128,4 @@ composer ci
 
 `composer ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
 
-Verify a clean, isolated production installation with `composer install --no-dev --optimize-autoloader --classmap-authoritative` and exercise the application's boot/cache commands or the package's relevant consumer integration; Dune must not be required at runtime. Review and commit generated configuration, Composer scripts, agent resources, runtime templates, feature manifests and tests. Report actual command results and any unverified gates; do not claim completion on skipped, failed, incomplete or unexecuted verification.
+Verify a clean, isolated production installation with `composer install --no-dev --optimize-autoloader --classmap-authoritative` and exercise the application's boot/cache commands or the package's relevant consumer integration; Dune must not be required at runtime. Review and commit generated configuration, Composer scripts, agent resources, native providers, feature manifests and tests. Report actual command results and any unverified gates; do not claim completion on skipped, failed, incomplete or unexecuted verification.
