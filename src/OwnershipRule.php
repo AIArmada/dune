@@ -13,6 +13,7 @@ use Illuminate\Contracts\Redis\Connection as RedisConnection;
 use Illuminate\Database\Capsule\Manager as CapsuleManager;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -183,7 +184,7 @@ final class OwnershipRule implements Rule
             }
             $table = $sql === null ? null : SqlSafety::literalMutationTable($sql);
 
-            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true, ! $this->hasExplicitConnection($node, $scope));
+            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true, ! $this->requiresConnectionEvidence($node, $scope));
         }
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
@@ -196,7 +197,9 @@ final class OwnershipRule implements Rule
                 $resource ??= $model['resource'] ?? null;
             }
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, confirmedTarget: ($model['exact'] ?? true) && ! $this->hasExplicitConnection($node, $scope));
+            $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope);
+
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, requiresRuntimeEvidence: $unresolvedConnection, confirmedTarget: ($model['exact'] ?? true) && ! $unresolvedConnection);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -313,21 +316,31 @@ final class OwnershipRule implements Rule
         return array_any($this->catalogs->catalogs, fn ($catalog) => str_starts_with($relative, $catalog->source['path'].'/'));
     }
 
-    private function hasExplicitConnection(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    private function requiresConnectionEvidence(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
     {
         while (true) {
-            if ($this->methodName($node, $scope) === 'connection'
-                && $node->args !== []
-                && $this->nativeReceiver($this->receiverType($node, $scope), [DB::class, DatabaseManager::class, CapsuleManager::class], 'connection')) {
-                return true;
+            $method = $this->methodName($node, $scope);
+            $type = $this->receiverType($node, $scope);
+            $resolver = $method === 'connection' && $this->nativeReceiver($type, [DB::class, DatabaseManager::class, CapsuleManager::class, ConnectionResolverInterface::class], 'connection');
+            $model = $method === 'on' && $node instanceof Node\Expr\StaticCall && $this->nativeReceiver($type, [Model::class], 'on');
+            if ($resolver || $model) {
+                if ($node->args !== []) {
+                    $argument = $this->targetArgument($node, $model ? 'connection' : 'name');
+                    if ($argument === null || ! $scope->getNativeType($argument->value)->isNull()->yes()) {
+                        return true;
+                    }
+                }
+
+                return $resolver && ! $this->isA($type, [DB::class, DatabaseManager::class, CapsuleManager::class]);
             }
-            if ($node instanceof Node\Expr\StaticCall || (! $node->var instanceof Node\Expr\MethodCall && ! $node->var instanceof Node\Expr\NullsafeMethodCall && ! $node->var instanceof Node\Expr\StaticCall)) {
-                break;
+            if ($node instanceof Node\Expr\StaticCall) {
+                return false;
+            }
+            if (! $node->var instanceof Node\Expr\MethodCall && ! $node->var instanceof Node\Expr\NullsafeMethodCall && ! $node->var instanceof Node\Expr\StaticCall) {
+                return $this->isA($type, [ConnectionInterface::class]);
             }
             $node = $node->var;
         }
-
-        return false;
     }
 
     private function literalResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, bool $database, Scope $scope): ?string
@@ -422,7 +435,7 @@ final class OwnershipRule implements Rule
         if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
             $exact = true;
         }
-        if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\StaticCall && $node->var->class instanceof Node\Name && $this->methodName($node->var, $scope) === 'query' && $this->isA($receiver, [EloquentBuilder::class])) {
+        if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\StaticCall && $node->var->class instanceof Node\Name && in_array($this->methodName($node->var, $scope), ['query', 'on'], true) && $this->isA($receiver, [EloquentBuilder::class])) {
             $class = $scope->resolveName($node->var->class);
             $exact = ! in_array($node->var->class->toLowerString(), ['static', 'parent', 'self'], true);
         }

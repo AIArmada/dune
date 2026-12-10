@@ -163,6 +163,9 @@ final readonly class AnalysisEvidence
         }
         $normalized = implode('/', $parts);
         $prefix = $this->project->root.'/';
+        if ($normalized === $this->project->root) {
+            return '.';
+        }
         if (! str_starts_with($normalized, $prefix)) {
             throw new RuntimeException('PHPStan evidence path outside workspace: '.$path);
         }
