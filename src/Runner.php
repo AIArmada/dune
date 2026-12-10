@@ -64,6 +64,11 @@ final readonly class Runner
         if (in_array($args[0], ['diagnose', 'explain'], true)) {
             return $this->diagnose($args);
         }
+        if (count($args) === 2 && in_array($args[0], ['routes:snapshot', 'cache:check'], true)) {
+            $root = $this->project->applicationPath($args[1]);
+
+            return $args[0] === 'routes:snapshot' ? $this->routesSnapshot($root) : $this->cacheCheck($root);
+        }
         if (count($args) !== 1) {
             return $this->usage(2);
         }
@@ -81,8 +86,8 @@ final readonly class Runner
             'tests' => $this->tests(),
             'test', 'ci' => $this->ci(),
             'ci:prepare' => $this->prepareCi(),
-            'routes:snapshot' => $this->routesSnapshot(),
-            'cache:check' => $this->cacheCheck(),
+            'routes:snapshot' => $this->routesSnapshot($this->project->applicationPath()),
+            'cache:check' => $this->cacheCheck($this->project->applicationPath()),
             'inventory' => $this->output($this->inventory()),
             'rules' => $this->output(Architecture::RULES),
             'coverage' => $this->output(json_decode((string) file_get_contents(dirname(__DIR__).'/resources/rule-coverage.json'), true, 512, JSON_THROW_ON_ERROR)),
@@ -92,7 +97,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map\n       dune routes:snapshot|cache:check [workspace-member]\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -129,8 +134,10 @@ final readonly class Runner
         if ($result === 0) {
             $result = $this->tests();
         }
-        if ($result === 0 && $this->project->applicationDirectory() !== null) {
-            return $this->cacheCheck();
+        if ($result === 0) {
+            foreach ($this->project->applicationDirectories() as $member) {
+                $result = max($result, $this->cacheCheck($this->project->applicationPath($member)));
+            }
         }
 
         return $result;
@@ -617,9 +624,8 @@ final readonly class Runner
         return $result;
     }
 
-    private function cacheCheck(): int
+    private function cacheCheck(string $root): int
     {
-        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
         $tempDir = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
         if (! mkdir($tempDir, 0700)) {
             throw new RuntimeException('Cannot create temporary cache verification directory.');
@@ -639,21 +645,21 @@ final readonly class Runner
         $result = 0;
         try {
             $routeCommand = $this->routeSnapshotCommand($root);
-            $before = RouteSnapshot::decode($this->captureRawRoutes($beforeEnvironment, $routeCommand));
-            $result = $this->artisan(['config:cache'], $environment);
+            $before = RouteSnapshot::decode($this->captureRawRoutes($root, $beforeEnvironment, $routeCommand));
+            $result = $this->artisan($root, ['config:cache'], $environment);
             if ($result === 0 && (! is_file($environment['APP_CONFIG_CACHE']) || is_link($environment['APP_CONFIG_CACHE']))) {
                 throw new RuntimeException('Config cache verification did not write the isolated config cache.');
             }
             $routesCached = false;
             if ($result === 0 && $before !== []) {
-                $result = $this->artisan(['route:cache'], $environment);
+                $result = $this->artisan($root, ['route:cache'], $environment);
                 if ($result === 0 && (! is_file($environment['APP_ROUTES_CACHE']) || is_link($environment['APP_ROUTES_CACHE']))) {
                     throw new RuntimeException('Route cache verification did not write the isolated route cache.');
                 }
                 $routesCached = $result === 0;
             }
             if ($result === 0) {
-                $after = RouteSnapshot::decode($this->captureRawRoutes($environment, $routeCommand));
+                $after = RouteSnapshot::decode($this->captureRawRoutes($root, $environment, $routeCommand));
                 $comparison = RouteSnapshot::compare($before, $after);
                 $this->output([...$comparison, 'routesCached' => $routesCached]);
                 $result = $comparison['same'] ? 0 : 1;
@@ -708,9 +714,8 @@ final readonly class Runner
         ];
     }
 
-    private function routesSnapshot(): int
+    private function routesSnapshot(string $root): int
     {
-        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
         $environment = ['APP_ROUTES_CACHE' => sys_get_temp_dir().'/dune-routes-'.bin2hex(random_bytes(16)).'.php'];
         $autoload = $this->routeSnapshotAutoload($root);
         if ($autoload !== null) {
@@ -728,9 +733,8 @@ final readonly class Runner
      * @param  array<string, string|false>  $environment
      * @param  list<string>  $command
      */
-    private function captureRawRoutes(array $environment, array $command): string
+    private function captureRawRoutes(string $root, array $environment, array $command): string
     {
-        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
         $autoload = $this->routeSnapshotAutoload($root);
         if ($autoload !== null) {
             $environment['DUNE_ROUTE_SNAPSHOT_AUTOLOAD'] = $autoload;
@@ -764,9 +768,8 @@ final readonly class Runner
      * @param  list<string>  $args
      * @param  array<string, string|false>  $environment
      */
-    private function artisan(array $args, array $environment): int
+    private function artisan(string $root, array $args, array $environment): int
     {
-        $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
 
         return $this->executor->execute([PHP_BINARY, 'artisan', ...$args], $root, $environment);
     }

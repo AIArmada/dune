@@ -65,27 +65,35 @@ final readonly class Project
         return is_file($artisan);
     }
 
-    public function applicationDirectory(): ?string
+    /** @return list<string> */
+    public function applicationDirectories(): array
     {
-        $manifest = $this->manifest();
-        $extra = $manifest['extra'] ?? [];
-        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
-        $directory = is_array($dune) ? ($dune['application'] ?? null) : null;
-        if ($directory === null) {
-            return $this->isLaravelApplication() ? '' : null;
-        }
-        if (! is_string($directory) || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $directory) !== 1 || in_array(strtolower($directory), ['app', 'src', 'packages', 'tests', 'vendor', 'node_modules', 'bootstrap', 'database', 'config', 'routes', 'storage'], true) || $this->isLaravelApplication() || $this->hasSymlink($directory.'/artisan') || $this->hasSymlink($directory.'/composer.json') || ! is_file($this->root.'/'.$directory.'/artisan') || ! is_file($this->root.'/'.$directory.'/composer.json')) {
-            throw new RuntimeException('Invalid nested Laravel application directory in Composer extra.dune.application.');
+        $applications = [];
+        foreach ($this->memberCoordinates($this->memberDirectories()) as $member => $coordinate) {
+            if ($coordinate['application']) {
+                $applications[] = $member;
+            }
         }
 
-        return $directory;
+        return $applications;
     }
 
-    public function applicationPath(): ?string
+    public function applicationPath(?string $member = null): string
     {
-        $directory = $this->applicationDirectory();
+        $applications = $this->applicationDirectories();
+        if ($member === null) {
+            if (count($applications) !== 1) {
+                throw new RuntimeException($applications === []
+                    ? 'This verification command requires a Laravel application.'
+                    : 'Multiple Laravel applications: specify a workspace member ('.implode(', ', $applications).').');
+            }
+            $member = $applications[0];
+        }
+        if (! in_array($member, $applications, true)) {
+            throw new RuntimeException('Unknown Laravel application member: '.$member);
+        }
 
-        return $directory === null ? null : rtrim($this->root.'/'.$directory, '/');
+        return $member === '.' ? $this->root : $this->root.'/'.$member;
     }
 
     public function auxiliaryPath(string $relative): string
@@ -127,13 +135,11 @@ final readonly class Project
             sort($packageManifests, SORT_STRING);
             array_push($manifests, ...$packageManifests);
         }
-        $application = $this->applicationDirectory();
-        if ($application !== null && $application !== '') {
-            $manifests[] = $application.'/composer.json';
-        }
-
         $extra = $this->manifestObject()->extra ?? null;
         $dune = $extra instanceof stdClass ? ($extra->dune ?? null) : null;
+        if ($dune instanceof stdClass && property_exists($dune, 'application')) {
+            throw new RuntimeException('Declare Laravel hosts in extra.dune.workspace.members, not extra.dune.application.');
+        }
         if ($dune instanceof stdClass && property_exists($dune, 'workspace')) {
             $workspace = $dune->workspace;
             if (! $workspace instanceof stdClass) {
@@ -390,7 +396,7 @@ final readonly class Project
     {
         $manifests = $this->manifestPaths();
         $members = array_map(dirname(...), $manifests);
-        $application = $this->applicationDirectory();
+        $coordinates = $this->memberCoordinates($members);
         $sources = [];
         $entries = [];
         $databaseMappings = [];
@@ -425,8 +431,12 @@ final readonly class Project
                 if (in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
                     $allowed = [$expected, $expected.'/'];
-                    if ($file === 'composer.json' && $application !== null && $application !== '') {
-                        array_push($allowed, $application.'/'.$expected, $application.'/'.$expected.'/');
+                    if ($file === 'composer.json') {
+                        foreach ($coordinates as $member => $coordinate) {
+                            if ($member !== '.' && $coordinate['application']) {
+                                array_push($allowed, $member.'/'.$expected, $member.'/'.$expected.'/');
+                            }
+                        }
                     }
                     if (! is_string($paths) || ! in_array($paths, $allowed, true) || $this->hasSymlink($prefix.rtrim($paths, '/'))) {
                         throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
@@ -510,10 +520,6 @@ final readonly class Project
                     throw new RuntimeException('Ambiguous PSR-4 namespace across source roots: '.$namespace);
                 }
             }
-        }
-        $applicationSource = $application === null ? null : ltrim($application.'/app', '/');
-        if ($applicationSource !== null && ($namespaces[$applicationSource] ?? null) !== 'App') {
-            throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
         }
         foreach ($entries as $entry) {
             $path = $entry['path'];

@@ -2,7 +2,7 @@
 
 Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `vendor/bin/dune ci` and applicable behavioral/no-dev verification gates.
 
-In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`**—never run separate `dune install` passes inside individual sub-packages. Dune discovers the root workspace, every `packages/*/composer.json`, explicit members in `extra.dune.workspace.members`, and an optional nested Laravel host. Current architecture analysis still requires unambiguous source namespaces across the workspace; separate host autoload contexts are not yet isolated.
+In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`**—never run separate `dune install` passes inside individual sub-packages. Dune discovers the root workspace, every `packages/*/composer.json`, explicit members in `extra.dune.workspace.members`, including nested Laravel hosts. Current architecture analysis still requires unambiguous source namespaces across the workspace; separate host autoload contexts are not yet isolated.
 
 ---
 
@@ -25,15 +25,16 @@ If your monorepo contains a demo or workbench Laravel application (for example u
 {
     "extra": {
         "dune": {
-            "application": "demo"
+            "workspace": {"members": ["demo"]}
         }
     }
 }
 ```
 
-Requirements for `extra.dune.application`:
+Requirements for `extra.dune.workspace.members`:
 
-- The directory must contain its own `composer.json` with valid PSR-4 mappings **and** a real `artisan` entrypoint (not a `vendor/bin/testbench` symlink).
+- Each host directory must contain its own `composer.json` with valid PSR-4 mappings **and** a real `artisan` entrypoint (not a `vendor/bin/testbench` symlink).
+- `routes:snapshot [workspace-member]` and `cache:check [workspace-member]` select an exact member (use `.` for the root). Omit the member only when exactly one application exists; `dune ci` checks every discovered application.
 - You remain responsible for installing the nested host's dependencies, including its tests in your root `phpunit.xml` test suite, and starting its runtime services.
 - Dune does not write or remove CI workflows or Composer scripts. Your root workflow invokes the structural gate and reconciled tests; ordinary quality gates and runtime services remain consumer-owned.
 

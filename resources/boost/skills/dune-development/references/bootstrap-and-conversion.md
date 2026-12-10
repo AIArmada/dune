@@ -21,7 +21,7 @@ For updates to an already adopted project, read the updated bundled skill, previ
 | Root `artisan` regular PHP file | Laravel application | Root | `scaffold:feature app <Name>` | Consumer-owned services and `cache:check` |
 | No `artisan`, or `artisan` symlink -> `vendor/bin/testbench` (non-modular) | Focused package | Package root | `scaffold:focused <src> <Name>` | Consumer-owned |
 | Modular package (multiple capabilities / features) | Modular package | Package root | `scaffold:feature <src> <Name>` | Consumer-owned |
-| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.application`) | Composer monorepo | Root only | `scaffold:feature <actual-source-root> <Name>` | Consumer-owned |
+| Root Composer + `packages/*/composer.json` (plus optional `extra.dune.workspace.members`) | Composer monorepo | Root only | `scaffold:feature <actual-source-root> <Name>` | Consumer-owned |
 
 Never install Dune inside sub-packages of a monorepo; install once at the root. Never replace a Testbench symlink with a fake `artisan` file.
 
@@ -40,12 +40,12 @@ Before running `vendor/bin/dune install`:
    {
      "extra": {
        "dune": {
-         "application": "demo"
+         "workspace": {"members": ["demo"]}
        }
      }
    }
    ```
-   - `extra.dune.application` directory must contain its own `composer.json` (with its own PSR-4 mappings) and real `artisan` file. Include its tests in root `phpunit.xml`.
+   - `extra.dune.workspace.members` host directory must contain its own `composer.json` (with its own PSR-4 mappings) and real `artisan` file. Include its tests in root `phpunit.xml`.
    - Configure your own CI workflow and root Composer scripts; installation does not edit them.
 4. PHPUnit configuration (`phpunit.xml` or `phpunit.xml.dist`):
    - Remove `defaultTestSuite` and `<groups>` filters.
@@ -90,7 +90,7 @@ Scaffolding is optional. Preserve native consumer providers and code. Preview wi
 ## 5. Hard-cutover migration procedure (existing projects)
 
 Do NOT create compatibility shims, legacy aliases, or dual code paths:
-1. Pin git baseline, require `aiarmada/dune` in root `--dev` (configuring `extra.dune.application` first in nested-host monorepos), and snapshot current routes (`Laravel` app):
+1. Pin git baseline, require `aiarmada/dune` in root `--dev` (configuring `extra.dune.workspace.members` first in nested-host monorepos), and snapshot current routes (`Laravel` app):
    ```sh
    composer config repositories.dune vcs https://github.com/AIArmada/dune
    composer require aiarmada/dune:dev-main --dev

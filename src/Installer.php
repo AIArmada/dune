@@ -26,7 +26,7 @@ final readonly class Installer
         $manifest = $this->project->manifest();
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
-        $laravel = $this->project->applicationDirectory() !== null || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
+        $laravel = $this->project->applicationDirectories() !== [] || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
         $automatic = $laravel && $this->larastanAutomaticallyIncluded();
         $larastan = $laravel && ($automatic || is_file($this->project->root.'/vendor/larastan/larastan/extension.neon'));
         $stan = $larastan && ! $automatic

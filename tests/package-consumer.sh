@@ -533,7 +533,7 @@ PHP
 printf '<?php\n\ndeclare(strict_types=1);\n' > host/routes/web.php
 printf '%s\n' '<?php declare(strict_types=1); return [App\Features\Greeting\FeatureServiceProvider::class];' > host/bootstrap/providers.php
 ln -s ../vendor host/vendor
-php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; $data["autoload"]["psr-4"]["Database\\Factories\\"] = "host/database/factories/"; $data["autoload"]["psr-4"]["Database\\Seeders\\"] = "host/database/seeders/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
+php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["workspace"]["members"] = ["host"]; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; $data["autoload"]["psr-4"]["Database\\Factories\\"] = "host/database/factories/"; $data["autoload"]["psr-4"]["Database\\Seeders\\"] = "host/database/seeders/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
 vendor/bin/dune scaffold:feature host/app Greeting --apply
 cat > host/app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
 <?php

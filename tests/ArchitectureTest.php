@@ -1723,7 +1723,7 @@ it('accepts native configurable table targets in modular packages before write a
 
 it('scans an explicitly configured nested Laravel host alongside monorepo packages', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host"}}}',
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"workspace":{"members":["host"]}}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
         'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',
@@ -1734,7 +1734,8 @@ it('scans an explicitly configured nested Laravel host alongside monorepo packag
         'host/bootstrap/cache/services.php' => '<?php return [];',
         'host/tests/HostTest.php' => '<?php declare(strict_types=1);',
     ], function (Project $project): void {
-        expect($project->applicationDirectory())->toBe('host')
+        expect($project->applicationDirectories())->toBe(['host'])
+            ->and($project->applicationPath())->toBe($project->root.'/host')
             ->and(array_column($project->sources(), 'path'))->toContain('host/app', 'packages/ledger/src')
             ->and($project->paths())->toContain('host/config', 'host/bootstrap', 'host/tests')
             ->and($project->phpFiles('host/bootstrap'))->toBe([])
@@ -1794,7 +1795,7 @@ it('scaffolds a focused package provider without introducing a modular platform'
 
 it('accepts canonical nested host database mappings and rejects unrelated or symlinked targets', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host"}},"autoload":{"psr-4":{"Database\\\\Factories\\\\":"host/database/factories/","Database\\\\Seeders\\\\":"host/database/seeders"}}}',
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"workspace":{"members":["host"]}}},"autoload":{"psr-4":{"Database\\\\Factories\\\\":"host/database/factories/","Database\\\\Seeders\\\\":"host/database/seeders"}}}',
         'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/","Database\\\\Seeders\\\\":"database/seeders/"}}}',
         'host/artisan' => '',
         'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
@@ -2495,7 +2496,7 @@ it('accepts namespace helper functions across Composer layouts', function (): vo
     });
 
     duneFixture([
-        'composer.json' => '{"name":"example/mono","autoload":{"psr-4":{"Example\\\\Core\\\\":"src/"},"files":["src/Helpers.php"]},"extra":{"dune":{"application":"demo"}}}',
+        'composer.json' => '{"name":"example/mono","autoload":{"psr-4":{"Example\\\\Core\\\\":"src/"},"files":["src/Helpers.php"]},"extra":{"dune":{"workspace":{"members":["demo"]}}}}',
         'src/Helpers.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {}',
         'demo/composer.json' => '{"name":"example/demo","autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'demo/artisan' => '#!/usr/bin/env php',
