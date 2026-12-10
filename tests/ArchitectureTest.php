@@ -2187,13 +2187,13 @@ final class Archive
 PHP,
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Archive.php', 'app/Features/Shipping/Actions/Archive.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['errors'])->toBe([]);
         $own = $report['files'][$project->root.'/app/Features/Billing/Actions/Archive.php']['messages'] ?? [];
         $foreign = $report['files'][$project->root.'/app/Features/Shipping/Actions/Archive.php']['messages'] ?? [];
-        expect(array_column($own, 'line'))->toBe([13, 14, 16, 17, 18, 19], $process->getOutput())
+        expect(array_column($own, 'line'))->toBe([12, 13, 15, 16, 17, 18], $process->getOutput())
             ->and(array_column($own, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
             ->and(array_column($foreign, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner', 'architecture.writeOwner'], $process->getOutput());
         foreach ([...$own, ...$foreign] as $message) {
