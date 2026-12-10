@@ -17,13 +17,17 @@ final readonly class CatalogSet
     /** @var array<string, list<string>> */
     public array $domains;
 
-    /** @var array<string, array<string, array{resource: string, path: string, feature: string, manifest: string, writers: list<string>}>> */
+    /** @var array<string, array{directory: string, manifest: string, package: ?string, application: bool}> */
+    public array $coordinates;
+
+    /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}>> */
     private array $owners;
 
     public function __construct(Project $project)
     {
         $sources = $project->sources();
         $this->members = $project->memberDirectories();
+        $this->coordinates = $project->memberCoordinates($this->members);
         $this->domains = $project->workspaceDomains($sources);
         $catalogs = [];
         $owners = [];
@@ -33,6 +37,7 @@ final readonly class CatalogSet
         foreach ($sources as $source) {
             $catalog = new Catalog($project, $source);
             $domains = $this->domainsForPath($source['path']);
+            $member = Project::memberForPath($source['path'], $this->members);
             $writersByResource = [];
             foreach ($catalog->writers as $writer => $resources) {
                 foreach ($resources as $resource) {
@@ -46,6 +51,9 @@ final readonly class CatalogSet
                     'resource' => $resource,
                     'path' => $source['path'],
                     'feature' => $source['namespace'].'\\Features\\'.$feature,
+                    'feature_id' => $source['path'].'/Features/'.$feature,
+                    'member' => $member,
+                    'package' => $this->coordinates[$member]['package'],
                     'manifest' => $source['path'].'/Features/'.$feature.'/feature.json',
                     'writers' => $writers,
                 ];
@@ -77,7 +85,7 @@ final readonly class CatalogSet
     }
 
     /**
-     * @return array<string, array{resource: string, path: string, feature: string, manifest: string, writers: list<string>}|null>
+     * @return array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}|null>
      */
     public function resourcesForPath(string $resource, string $path): array
     {
@@ -90,7 +98,7 @@ final readonly class CatalogSet
     }
 
     /**
-     * @return array{resource: string, path: string, feature: string, manifest: string, writers: list<string>}|null
+     * @return array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}|null
      */
     public function resource(string $resource, ?string $domain = null): ?array
     {

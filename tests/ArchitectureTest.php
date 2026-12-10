@@ -82,13 +82,18 @@ it('looks up a declared resource deterministically using the canonical project c
         $all = new Process($command, $project->root);
         $all->mustRun();
         $inventory = json_decode($all->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        expect($inventory[0]['owners']['table:invoices'])->toBe('Billing');
+        expect($inventory[0]['owners']['table:invoices'])->toBe('Billing')
+            ->and($inventory[0]['member'])->toBe('.')
+            ->and($inventory[0]['package'])->toBe('example/app');
         $lookup = new Process([...$command, 'table:invoices'], $project->root);
         $lookup->mustRun();
         expect(json_decode($lookup->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([
             'resource' => 'table:invoices',
             'path' => 'app',
             'feature' => 'App\Features\Billing',
+            'feature_id' => 'app/Features/Billing',
+            'member' => '.',
+            'package' => 'example/app',
             'manifest' => 'app/Features/Billing/feature.json',
             'writers' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Actions\Second'],
         ]);
@@ -4115,6 +4120,8 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
             ->and($catalog->resource('table:audit')['feature'])->toBe('Example\Common\Features\Audit')
             ->and(array_keys($catalog->resourcesForPath('table:invoices', 'packages/common/src/Features/Audit/Actions/Write.php')))->toBe(['app', 'ledger'])
             ->and(array_keys($catalog->resourcesForPath('table:invoices', 'packages/ledger/src/Features/Ledger/Actions/Write.php')))->toBe(['ledger']);
+        expect($catalog->resource('table:invoices', 'ledger')['feature_id'])->toBe('packages/ledger/src/Features/Ledger')
+            ->and($catalog->resource('table:invoices', 'ledger')['package'])->toBe('example/ledger');
         expect(fn () => $catalog->resource('table:invoices'))->toThrow(RuntimeException::class, 'different owners across deployment domains');
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'inventory', 'table:invoices', 'ledger'], $project->root);
         $process->mustRun();

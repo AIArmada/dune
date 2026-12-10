@@ -586,7 +586,8 @@ final readonly class Runner
             unset($resources);
             $exports = array_keys($catalog->exports);
             sort($exports, SORT_STRING);
-            $result[] = [...$catalog->source, 'member' => Project::memberForPath($catalog->source['path'], $catalogs->members), 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'writers' => $writers];
+            $member = Project::memberForPath($catalog->source['path'], $catalogs->members);
+            $result[] = [...$catalog->source, 'member' => $member, 'package' => $catalogs->coordinates[$member]['package'], 'member_application' => $catalogs->coordinates[$member]['application'], 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'writers' => $writers];
         }
         usort($result, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
 

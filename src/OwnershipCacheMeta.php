@@ -20,7 +20,7 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
     {
         $project = new Project($this->projectRoot);
         $catalogs = new CatalogSet($project);
-        $state = [$catalogs->members, $catalogs->domains];
+        $state = [$catalogs->coordinates, $catalogs->domains];
         foreach ($catalogs->catalogs as $catalog) {
             $state[] = [$catalog->source, $catalog->features, $catalog->owners, $catalog->writers, $catalog->exports];
         }

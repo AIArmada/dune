@@ -176,6 +176,38 @@ final readonly class Project
         return array_map(dirname(...), $this->manifestPaths());
     }
 
+    /**
+     * @param  list<string>  $members
+     * @return array<string, array{directory: string, manifest: string, package: ?string, application: bool}>
+     */
+    public function memberCoordinates(array $members): array
+    {
+        $coordinates = [];
+        foreach ($members as $member) {
+            $prefix = $member === '.' ? '' : $member.'/';
+            $manifest = $prefix.'composer.json';
+            $name = $this->manifest($manifest)['name'] ?? null;
+            if ($name !== null && (! is_string($name) || preg_match('~^[a-z0-9_.-]+/[a-z0-9_.-]+$~D', $name) !== 1)) {
+                throw new RuntimeException('Invalid Composer package identity: '.$manifest);
+            }
+            if ($member !== '.' && $name === null) {
+                throw new RuntimeException('Workspace member requires a Composer package name: '.$manifest);
+            }
+            $artisan = $this->root.'/'.$prefix.'artisan';
+            if (is_link($artisan) && readlink($artisan) !== 'vendor/bin/testbench') {
+                throw new RuntimeException('Unsupported artisan symlink in workspace member: '.$member);
+            }
+            $coordinates[$member] = [
+                'directory' => $member,
+                'manifest' => $manifest,
+                'package' => $name,
+                'application' => is_file($artisan) && ! is_link($artisan),
+            ];
+        }
+
+        return $coordinates;
+    }
+
     /** @param list<string> $members */
     public static function memberForPath(string $path, array $members): string
     {

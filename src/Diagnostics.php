@@ -94,7 +94,7 @@ final readonly class Diagnostics
     {
         usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
         $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
-            && ($feature === null || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
+            && ($feature === null || $finding['feature_id'] === $feature || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
             && ($id === null || $finding['id'] === $id)));
 
         return [
@@ -128,6 +128,8 @@ final readonly class Diagnostics
             $file = substr($file, strlen($root));
         }
         $feature = null;
+        $featureId = null;
+        $member = $this->catalogs === null ? null : Project::memberForPath($file, $this->catalogs->members);
         $manifest = null;
         $resources = [];
         foreach ($this->catalogs->catalogs ?? [] as $catalog) {
@@ -136,7 +138,8 @@ final readonly class Diagnostics
                 $name = explode('/', substr($file, strlen($prefix)), 2)[0];
                 if (in_array($name, $catalog->features, true)) {
                     $feature = $catalog->source['namespace'].'\\Features\\'.$name;
-                    $manifest = $prefix.$name.'/feature.json';
+                    $featureId = $prefix.$name;
+                    $manifest = $featureId.'/feature.json';
                 }
                 break;
             }
@@ -155,7 +158,7 @@ final readonly class Diagnostics
                             'domain' => $domain,
                             'status' => 'declared',
                             'owner' => $owner,
-                            'relationship' => $feature === null ? 'outside_feature' : ($feature === $owner['feature'] ? 'same_feature' : 'foreign_feature'),
+                            'relationship' => $feature === null ? 'outside_feature' : ($featureId === $owner['feature_id'] ? 'same_feature' : 'foreign_feature'),
                         ];
                 }
             }
@@ -181,6 +184,9 @@ final readonly class Diagnostics
             'message' => $message,
             'principle' => Architecture::RULES[$rule] ?? 'Resolve the original analysis diagnostic.',
             'feature' => $feature,
+            'feature_id' => $featureId,
+            'member' => $member,
+            'package' => $member === null ? null : ($this->catalogs?->coordinates[$member]['package'] ?? null),
             'manifest' => $manifest,
             'resources' => $resources,
             'resolution' => $resolution,
