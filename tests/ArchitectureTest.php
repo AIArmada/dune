@@ -16,6 +16,7 @@ use AIArmada\Dune\Project;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
 use AIArmada\Dune\VerificationMap;
+use AIArmada\Dune\WorkspaceContexts;
 use Symfony\Component\Process\Process;
 
 function duneFixture(array $files, Closure $test): void
@@ -38,6 +39,16 @@ function duneFixture(array $files, Closure $test): void
         }
         rmdir($root);
     }
+}
+
+function duneOwnershipConfig(Project $project): string
+{
+    $coordinates = $project->memberCoordinates($project->memberDirectories());
+    $contexts = new WorkspaceContexts($project, $project->sources(), $coordinates);
+    $path = $project->root.'/.dune/ownership-test.neon';
+    file_put_contents($path, new Installer($project)->analysisProfile('.', $contexts->observed['.'], typeCheck: false));
+
+    return $path;
 }
 
 function duneApp(array $extra = []): array
@@ -207,7 +218,7 @@ PHP,
         'app/Features/Billing/Queries/Record.php' => '<?php namespace App\Features\Billing\Queries; use Illuminate\Database\Query\Builder; class Record { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $file = $project->root.'/app/Features/Billing/Actions/Issue.php';
@@ -324,7 +335,7 @@ it('distinguishes known foreign package writes from unassociated root configurat
         'config/bad.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Query\\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'config/bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'config/bad.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'Manifest: app/Features/Billing/feature.json', 'architecture.writeOwner.unknown', 'config/bad.php');
@@ -338,7 +349,7 @@ it('directs a same-root foreign writer to the existing owning feature and its pu
         'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Database\Connection; final readonly class Record { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Record.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Record.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $file = array_first($report['files']);
@@ -355,7 +366,7 @@ it('accepts quiet native writes in any owning feature class and abstract model d
         'app/Features/Billing/Persistence/GuardedInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Persistence; abstract class GuardedInvoice extends \Illuminate\Database\Eloquent\Model { public function save(array $options = []): bool { return parent::save($options); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput())
             ->and(new Architecture($project)->check())->toBe([]);
@@ -406,7 +417,7 @@ PHP;
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
@@ -500,7 +511,7 @@ it('permits native transaction placement while enforcing migration-only schema m
         'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Schema\\Builder; function seed_schema(Builder $schema): void { $schema->drop("invoices"); }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'database/seeders/BadSeeder.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'database/seeders/BadSeeder.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
@@ -515,7 +526,7 @@ it('resolves constant dynamic mutation calls and explicit constant targets witho
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query, string $table): void { $method = "delete"; $query->from($table)->{$method}(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
@@ -543,7 +554,7 @@ it('reports direct PDO execution without interpreting opaque dispatch or reads',
         'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; use Illuminate\\Contracts\\Cache\\Repository; final readonly class Read { public function run(Builder $query, Repository $cache): void { $query->from("invoices")->get(); $cache->get("key"); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Queries/Read.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Queries/Read.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
@@ -592,7 +603,7 @@ it('resolves named table arguments instead of trusting an alias in the first pos
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from(as: "alias", table: "invoices")->delete(); $query->from(as: "invoices", table: "foreign")->delete(); $query->from("invoices", "alias")->delete(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
@@ -607,7 +618,7 @@ it('exempts only canonical migration paths from ownership checks', function (): 
         'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\Schema; return new class extends Migration { public function up(): void { Schema::dropIfExists("invoices"); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Database/Migrations/Bad.php', 'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Database/Migrations/Bad.php', 'app/Features/Billing/Database/Migrations/2026_01_01_000000_create_invoices.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
@@ -642,7 +653,7 @@ it('recognizes unresolved full SQL execution without prescribing read fragments'
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { /** @param literal-string $fragment */ public function run(ConnectionInterface $db, Builder $query, string $input, string $fragment): void { $db->select("select * from invoices where id = ".$input); $query->whereRaw($fragment)->get(); $db->select("/* read? */ DELETE FROM invoices RETURNING id"); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(2)
@@ -657,7 +668,7 @@ it('recognizes direct class-string mutations without diagnosing callable constru
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; use Illuminate\\Support\\Facades\\DB; final readonly class Bad { public function run(Builder $query): void { ($query->from("invoices")->delete(...))(); $db = DB::class; $db::delete("delete from invoices"); ($db::delete(...))("delete from invoices"); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Queries/Read.php', 'app/Features/Billing/Queries/Bad.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
@@ -689,7 +700,7 @@ final readonly class CapsuleCalls {
 PHP,
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database/migrations/2026_01_01_000000_capsule.php', 'database/migrations/2026_01_01_000001_capsule_forward.php', 'app/Features/Billing/Queries/CapsuleCalls.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database/migrations/2026_01_01_000000_capsule.php', 'database/migrations/2026_01_01_000001_capsule_forward.php', 'app/Features/Billing/Queries/CapsuleCalls.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Queries/CapsuleCalls.php']['messages'] ?? [];
@@ -857,7 +868,8 @@ it('discovers canonical Larastan configuration directories without importing con
         $stan = $installer->managedFiles()['.dune/phpstan.neon'];
         expect($stan)->toContain("    configDirectories:\n        - \"%currentWorkingDirectory%/app/Features/Billing/Config\"\n        - \"%currentWorkingDirectory%/config\"\n        - \"%currentWorkingDirectory%/packages/ledger/config\"\n")
             ->toContain('customRulesetUsed: true', OwnershipRule::class)
-            ->not->toContain('level:', 'ignoreErrors:', '#.*#', 'app/Support/Config', '../phpstan.neon');
+            ->toContain('level: 8', "identifier: 'missingType.generics'")
+            ->not->toContain('#.*#', 'app/Support/Config', '../phpstan.neon');
         $quality = [];
         foreach (['phpstan.neon', 'pint.json', 'rector.php', 'composer.json'] as $path) {
             $quality[$path] = file_get_contents($project->root.'/'.$path);
@@ -885,7 +897,7 @@ it('rejects direct SQL schema mutations outside migrations including auxiliary f
         'database/migrations/2026_01_01_000000_create_state.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\DB; return new class extends Migration { public function up(): void { DB::statement("CREATE TYPE state AS ENUM (\'active\')"); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'database/seeders/BadSeeder.php', 'database/migrations/2026_01_01_000000_create_state.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'database/seeders/BadSeeder.php', 'database/migrations/2026_01_01_000000_create_state.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(4)
@@ -981,7 +993,7 @@ it('keeps read-through cache and unresolved pivot mutations subject to resource 
         'app/Features/Billing/Persistence/Pivot.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Persistence; use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany; final readonly class Pivot { public function run(BelongsToMany $relation): void { $relation->sync([1, 2]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Persistence/Pivot.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Persistence/Pivot.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(3)
@@ -1002,7 +1014,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\{Invoice,InheritedInvoice,TraitInvoice,SetterInvoice}; final readonly class Issue { public function run(Invoice $valid, InheritedInvoice $inherited, TraitInvoice $trait, SetterInvoice $setter): void { $valid->save(); $inherited->save(); $trait->save(); $setter->save(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
@@ -1022,7 +1034,7 @@ it('checks recognized auxiliary writes without imposing transaction placement', 
         'database/migrations/2026_01_01_000000_seed_initial.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\DB; return new class extends Migration { public function up(): void { DB::table("invoices")->insert(["id" => 1]); } };',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database', 'packages/ledger/database'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'database', 'packages/ledger/database'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
@@ -1223,59 +1235,6 @@ it('generates Pint-clean native scaffolds in each source root and validates meta
     });
 });
 
-it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during an explicitly requested consumer preparation hook', function (): void {
-    duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
-        $manifest = $project->manifest();
-        $manifest['scripts']['dune:prepare'] = 'php prepare.php';
-        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        $executor = new class implements ProcessExecutor
-        {
-            /** @var list<array{command: list<string>, env: array<string, string|false>}> */
-            public array $calls = [];
-
-            public function execute(array $command, string $directory, array $environment): int
-            {
-                $this->calls[] = ['command' => $command, 'env' => $environment];
-                if (isset($environment['APP_CONFIG_CACHE'])) {
-                    file_put_contents($environment['APP_CONFIG_CACHE'], 'ok');
-                }
-
-                return 0;
-            }
-
-            public function capture(array $command, string $directory, array $environment): string
-            {
-                return '[]';
-            }
-        };
-        $hadServer = array_key_exists('COMPOSER_BINARY', $_SERVER);
-        $prevServer = $_SERVER['COMPOSER_BINARY'] ?? null;
-        $prevEnv = getenv('COMPOSER_BINARY');
-        $phar = $project->root.'/composer.phar';
-        file_put_contents($phar, "<?php\n");
-        try {
-            unset($_SERVER['COMPOSER_BINARY']);
-            putenv('COMPOSER_BINARY');
-            expect(new Runner($project->root, $executor)->run(['ci:prepare']))->toBe(0)
-                ->and($executor->calls[0]['command'])->toBe(['composer', 'run-script', 'dune:prepare'])
-                ->and($executor->calls[0]['env'])->toBe([
-                    'COMPOSER' => $project->root.'/composer.json',
-                    'COMPOSER_SKIP_SCRIPTS' => false,
-                ]);
-            $_SERVER['COMPOSER_BINARY'] = $phar;
-            expect(new Runner($project->root, $executor)->run(['ci:prepare']))->toBe(0)
-                ->and($executor->calls[1]['command'])->toBe([PHP_BINARY, $phar, 'run-script', 'dune:prepare']);
-        } finally {
-            if ($hadServer) {
-                $_SERVER['COMPOSER_BINARY'] = $prevServer;
-            } else {
-                unset($_SERVER['COMPOSER_BINARY']);
-            }
-            putenv($prevEnv === false ? 'COMPOSER_BINARY' : 'COMPOSER_BINARY='.$prevEnv);
-        }
-    });
-});
-
 it('enforces focused-package SQL boundaries, non-Migration exclusions in migrations dir and conservative SQL read checks', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
@@ -1306,7 +1265,7 @@ PHP,
         new Installer($project)->install();
         $process = new Process([
             PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
-            '--configuration=.dune/phpstan.neon',
+            '--configuration='.duneOwnershipConfig($project),
             '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
             '--error-format=json', '--no-progress',
             'packages/ledger/src/Actions/LedgerWrite.php',
@@ -1697,7 +1656,7 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
         expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR)['feature'])->toBe('Example\Ledger\Features\Ledger');
 
         new Installer($project)->install();
-        $analysis = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'packages/ledger/src/Features/Ledger/Actions/Write.php', 'packages/common/src/Features/Audit/Actions/Write.php'], $project->root);
+        $analysis = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'packages/ledger/src/Features/Ledger/Actions/Write.php', 'packages/common/src/Features/Audit/Actions/Write.php'], $project->root);
         $analysis->run();
         $report = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($analysis->isSuccessful())->toBeFalse()
@@ -1722,7 +1681,7 @@ it('applies runtime rules to explicitly declared workspace member auxiliary file
             ->and(implode("\n", new Architecture($project)->check()))->toContain('[package-host]', '[feature-private]');
 
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
             ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to a different declared owner');
@@ -1887,7 +1846,7 @@ final class Write
 PHP,
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Orders/Actions/Write.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Orders/Actions/Write.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Orders/Actions/Write.php']['messages'] ?? [];
@@ -1964,7 +1923,7 @@ PHP,
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Native.php']['messages'] ?? [];
@@ -2007,7 +1966,7 @@ PHP,
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Orders/Actions/Write.php']['messages'] ?? [];
@@ -2023,7 +1982,7 @@ it('invalidates cached direct model evidence when the model declaration or resou
     ]), function (Project $project): void {
         new Installer($project)->install();
         $run = static function () use ($project): array {
-            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
             $process->run();
             $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             expect($report['errors'])->toBe([]);

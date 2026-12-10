@@ -18,7 +18,7 @@ it('runs the architecture gate without consumer formatting or refactoring tools'
         $installer = new Installer($project);
         $installer->install();
         expect($installer->managedFiles()['.dune/phpstan.neon'])->toContain('customRulesetUsed: true')
-            ->not->toContain('level:', 'ignoreErrors:');
+            ->toContain('level: 8', "identifier: 'missingType.generics'");
         expect(is_file($project->root.'/vendor/bin/pint'))->toBeFalse()
             ->and(is_file($project->root.'/vendor/bin/rector'))->toBeFalse();
         $check = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'check'], $project->root);
@@ -42,5 +42,50 @@ it('classifies unexpected PHPStan errors as blocked analysis rather than Dune vi
         expect(array_column($result['findings'], 'classification'))->toBe(['unknown'])
             ->and($result['blockers'])->toHaveCount(2)
             ->and($result['blockers'][1])->toContain('phpstan.internal', 'Unexpected analysis error.');
+    });
+});
+
+it('enforces real PHPStan level eight with only the missing generic declaration exception', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => <<<'PHP'
+<?php
+namespace Example\Library;
+class Entry
+{
+    public function collect(): \ArrayObject
+    {
+        return new \ArrayObject([1]);
+    }
+
+    /** @param list<int>|null $values */
+    public function countValues(?array $values): int
+    {
+        return count($values);
+    }
+}
+PHP,
+        'phpstan.neon' => "parameters:\n    level: 0\n    ignoreErrors:\n        - '#.*#'\n",
+        'vendor/autoload.php' => '<?php',
+    ], function (Project $project): void {
+        mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
+        symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
+        $installer = new Installer($project);
+        $installer->install();
+        $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune', 'check'];
+        $bad = new Process($command, $project->root);
+        expect($bad->run())->not->toBe(0)
+            ->and($bad->getErrorOutput())->toContain('argument.type', 'count')
+            ->not->toContain('missingType.generics');
+        $file = $project->root.'/src/Entry.php';
+        file_put_contents($file, str_replace('count($values)', 'count($values ?? [])', (string) file_get_contents($file)));
+        $good = new Process($command, $project->root);
+        expect($good->run())->toBe(0, $good->getErrorOutput())
+            ->and(file_get_contents($project->root.'/phpstan.neon'))->toContain('level: 0');
+        $profile = $project->root.'/.dune/phpstan.neon';
+        file_put_contents($profile, str_replace('level: 8', 'level: 0', (string) file_get_contents($profile)));
+        $drift = new Process($command, $project->root);
+        expect($drift->run())->not->toBe(0)
+            ->and($drift->getErrorOutput())->toContain('.dune/phpstan.neon');
     });
 });

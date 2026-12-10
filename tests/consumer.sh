@@ -611,9 +611,9 @@ test ! -e .github/workflows/dune.yml
 export APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')"
 php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { exit(1); }'
 find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-before.txt
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
+vendor/bin/pint
+vendor/bin/rector process
+vendor/bin/pint
 find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-after.txt
 diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync

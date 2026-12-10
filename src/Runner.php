@@ -81,14 +81,10 @@ final readonly class Runner
             'doctor' => $this->report($this->installer->drift()),
             'verify:map' => $this->report(VerificationMap::check($this->project)),
             'architecture' => $this->architecture(),
-            'lint' => $this->lint(),
-            'format' => $this->tool('pint', []),
             'analyse' => $this->analyse(),
-            'refactor' => $this->tool('rector', ['process']),
             'check' => $this->check(),
             'tests' => $this->tests(),
-            'test', 'ci' => $this->ci(),
-            'ci:prepare' => $this->prepareCi(),
+            'ci' => $this->ci(),
             'routes:snapshot' => $this->routesSnapshot($this->project->applicationPath()),
             'cache:check' => $this->cacheCheck($this->project->applicationPath()),
             'inventory' => $this->output($this->inventory()),
@@ -100,7 +96,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map\n       dune routes:snapshot|cache:check [workspace-member]\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|analyse|architecture|tests|ci|inventory|rules|coverage|verify:map\n       dune routes:snapshot|cache:check [workspace-member]\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -111,19 +107,6 @@ final readonly class Runner
         fwrite(STDOUT, "Dune configured. Review and commit the managed files.\n");
 
         return 0;
-    }
-
-    private function prepareCi(): int
-    {
-        $scripts = $this->project->manifest()['scripts'] ?? [];
-        if (! is_array($scripts)) {
-            throw new RuntimeException('Invalid Composer scripts.');
-        }
-        if (! array_key_exists('dune:prepare', $scripts)) {
-            return 0;
-        }
-
-        return $this->process($this->composerCommand(['run-script', 'dune:prepare']), $this->composerEnvironment());
     }
 
     private function ci(): int
@@ -176,11 +159,6 @@ final readonly class Runner
         }
 
         return $this->report($errors);
-    }
-
-    private function lint(): int
-    {
-        return max($this->tool('pint', ['--test', '-v']), $this->tool('rector', ['process', '--dry-run']));
     }
 
     private function analyse(): int
@@ -758,33 +736,6 @@ final readonly class Runner
         }
 
         return $result;
-    }
-
-    /**
-     * @param  list<string>  $arguments
-     * @return list<string>
-     */
-    private function composerCommand(array $arguments): array
-    {
-        $binary = $_SERVER['COMPOSER_BINARY'] ?? getenv('COMPOSER_BINARY');
-        if (! is_string($binary) || $binary === '') {
-            return ['composer', ...$arguments];
-        }
-        $header = is_file($binary) ? file_get_contents($binary, false, null, 0, 32) : false;
-        if (is_string($header) && str_starts_with($header, '<?php')) {
-            return [PHP_BINARY, $binary, ...$arguments];
-        }
-
-        return is_executable($binary) ? [$binary, ...$arguments] : [PHP_BINARY, $binary, ...$arguments];
-    }
-
-    /** @return array<string, string|false> */
-    private function composerEnvironment(): array
-    {
-        return [
-            'COMPOSER' => $this->project->root.'/composer.json',
-            'COMPOSER_SKIP_SCRIPTS' => false,
-        ];
     }
 
     private function routesSnapshot(string $root): int
