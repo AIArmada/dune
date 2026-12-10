@@ -117,13 +117,12 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
 From the consumer repository root, with the project's disposable test services configured, run:
 
 ```sh
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune ci
 ```
+
+Install Pest explicitly for reconciled tests; optional Larastan supports Laravel inference. Run the consumer's own ordinary PHPStan, formatting and refactoring checks separately using its native configuration.
 
 `vendor/bin/dune ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
 

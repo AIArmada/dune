@@ -24,4 +24,4 @@ One canonical path; explicit resource ownership and honest evidence. Preserve be
 
 ## 4. Gate & references
 
-Run `bin/dune format && bin/dune refactor && bin/dune format && bin/dune sync && bin/dune doctor && bin/dune ci`. Complete route comparison, maps/journeys and no-dev proof as applicable. Report unverified gates. References: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
+Run `bin/dune sync && bin/dune doctor && bin/dune ci`. Run the consumer's ordinary quality checks separately. Install Pest for reconciled test commands; Larastan is optional. Complete route comparison, maps/journeys and no-dev proof as applicable. Report unverified gates. References: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.

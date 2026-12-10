@@ -254,11 +254,10 @@ it('accepts grouped and ungrouped native feature routes', function (): void {
     });
 });
 
-it('protects generated Laravel cache files in managed tooling configurations', function (): void {
+it('excludes generated Laravel cache files from architecture scanning without managing consumer quality configuration', function (): void {
     duneFixture(duneApp(['bootstrap/cache/services.php' => '<?php return array();']), function (Project $project): void {
         $files = new Installer($project)->managedFiles();
-        expect($files['.dune/pint.json'])->toContain('bootstrap/cache')
-            ->and($files['.dune/rector.php'])->toContain('bootstrap/cache/*');
+        expect(array_keys($files))->toBe(['.dune/phpstan.neon']);
         expect($project->phpFiles('bootstrap'))->toBe([]);
     });
 });
@@ -989,8 +988,7 @@ it('scans package bootstrap without generated cache and rejects private imports 
         expect($project->paths())->toContain('packages/ledger/bootstrap')
             ->and($project->phpFiles('packages/ledger/bootstrap'))->toBe(['packages/ledger/bootstrap/providers.php']);
         $managed = new Installer($project)->managedFiles();
-        expect($managed['.dune/rector.php'])->toContain('packages/ledger/bootstrap/cache/*')
-            ->and($managed['.dune/pint.json'])->toContain('packages/ledger/bootstrap/cache');
+        expect(array_keys($managed))->toBe(['.dune/phpstan.neon']);
         $errors = new Architecture($project)->check();
         expect($errors)->toHaveCount(2)
             ->and(implode("\n", $errors))->toContain('config/ledger.php:1 [feature-private]', 'bootstrap/providers.php:1 [feature-private]')
@@ -1334,8 +1332,11 @@ it('keeps cache exclusions stable and does not mistake a PHPStan extension stub 
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $before = $installer->managedFiles();
-        expect($before['.dune/phpstan.neon'])->toContain('../vendor/larastan/larastan/extension.neon')
-            ->and($before['.dune/rector.php'])->toContain('bootstrap/cache/*');
+        expect($before['.dune/phpstan.neon'])->not->toContain('../vendor/larastan/larastan/extension.neon');
+        mkdir($project->root.'/vendor/larastan/larastan', 0775, true);
+        file_put_contents($project->root.'/vendor/larastan/larastan/extension.neon', '');
+        $before = $installer->managedFiles();
+        expect($before['.dune/phpstan.neon'])->toContain('../vendor/larastan/larastan/extension.neon');
         mkdir($project->root.'/bootstrap/cache');
         file_put_contents($project->root.'/bootstrap/cache/generated.php', '<?php return [];');
         expect($installer->managedFiles())->toBe($before);
@@ -1410,6 +1411,9 @@ it('preserves project-owned architecture scripts without generating an unnamespa
 it('discovers canonical Larastan configuration directories without importing consumer PHPStan configuration', function (): void {
     duneFixture(duneApp([
         'artisan' => '<?php declare(strict_types=1);',
+        'vendor/larastan/larastan/extension.neon' => '',
+        'pint.json' => '{"preset":"psr12"}',
+        'rector.php' => '<?php return [];',
         'config/app.php' => '<?php declare(strict_types=1); return [];',
         'app/Features/Billing/Config/billing.php' => '<?php declare(strict_types=1); return [];',
         'app/Support/Config/hidden.php' => '<?php declare(strict_types=1); return [];',
@@ -1421,10 +1425,19 @@ it('discovers canonical Larastan configuration directories without importing con
         $installer = new Installer($project);
         $stan = $installer->managedFiles()['.dune/phpstan.neon'];
         expect($stan)->toContain("    configDirectories:\n        - \"%currentWorkingDirectory%/app/Features/Billing/Config\"\n        - \"%currentWorkingDirectory%/config\"\n        - \"%currentWorkingDirectory%/packages/ledger/config\"\n")
-            ->toContain('level: 8', 'identifier: missingType.generics', OwnershipRule::class)
-            ->not->toContain('level: 0', '#.*#', 'app/Support/Config', '../phpstan.neon');
+            ->toContain('customRulesetUsed: true', OwnershipRule::class)
+            ->not->toContain('level:', 'ignoreErrors:', '#.*#', 'app/Support/Config', '../phpstan.neon');
+        $quality = [];
+        foreach (['phpstan.neon', 'pint.json', 'rector.php', 'composer.json'] as $path) {
+            $quality[$path] = file_get_contents($project->root.'/'.$path);
+        }
         $installer->install();
-        expect($installer->drift())->toBe([]);
+        $installer->install();
+        expect($installer->drift())->toBe([])
+            ->and(array_keys($installer->managedFiles()))->toBe(['.dune/phpstan.neon']);
+        foreach ($quality as $path => $content) {
+            expect(file_get_contents($project->root.'/'.$path))->toBe($content);
+        }
         mkdir($project->root.'/app/Features/Billing/Config/nested');
         expect($installer->drift())->toBe([]);
         expect(new Architecture($project)->check())->toBe([]);
@@ -1498,8 +1511,7 @@ it('includes Dune evaluation and executable tooling in quality paths without exp
         $manifest['name'] = 'aiarmada/dune';
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         expect($project->qualityPaths())->toContain('tools/evaluation', 'bin', 'bin/dune')
-            ->and($project->paths())->not->toContain('tools/evaluation', 'bin', 'bin/dune')
-            ->and(new Installer($project)->managedFiles()['.dune/rector.php'])->toContain('/../tools/evaluation', '/../bin', '/../bin/dune');
+            ->and($project->paths())->not->toContain('tools/evaluation', 'bin', 'bin/dune');
     });
 });
 
@@ -1709,6 +1721,7 @@ it('scans an explicitly configured nested Laravel host alongside monorepo packag
         'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
         'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',
         'host/artisan' => '<?php declare(strict_types=1);',
+        'vendor/larastan/larastan/extension.neon' => '',
         'host/app/Platform/Thing.php' => '<?php declare(strict_types=1); namespace App\Platform; final class Thing {}',
         'host/config/example.php' => '<?php declare(strict_types=1); return ["name" => env("EXAMPLE")];',
         'host/bootstrap/cache/services.php' => '<?php return [];',
@@ -1906,7 +1919,7 @@ it('generates Pint-clean native scaffolds in each source root and validates meta
 
         expect(new Architecture($project)->check())->toBe([]);
 
-        $pint = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/pint', '--test', '-v', '--config=.dune/pint.json'], $project->root);
+        $pint = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/pint', '--test', '-v', '--preset=laravel'], $project->root);
         $pint->mustRun();
 
         $path = $project->root.'/app/Features/Orders/feature.json';

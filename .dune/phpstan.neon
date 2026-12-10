@@ -1,10 +1,5 @@
 parameters:
-    level: 8
-    reportUnmatchedIgnoredErrors: true
-    ignoreErrors:
-        -
-            identifier: missingType.generics
-            reportUnmatched: false
+    customRulesetUsed: true
 
 services:
     -

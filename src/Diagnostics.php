@@ -53,6 +53,8 @@ final readonly class Diagnostics
             }
             $blockers[] = $error;
         }
+        $globalCount = count($blockers);
+        $fileCount = 0;
         foreach ($report['files'] as $file => $entry) {
             if (! is_string($file) || ! is_array($entry) || ! is_array($entry['messages'] ?? null)) {
                 throw new RuntimeException('Invalid PHPStan file report.');
@@ -67,14 +69,19 @@ final readonly class Diagnostics
                 if (! is_string($rule) || ($line !== null && ! is_int($line))) {
                     throw new RuntimeException('Invalid PHPStan diagnostic identity.');
                 }
-                $findings[] = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                if (in_array($rule, ['architecture.schemaMutation', 'architecture.writeOwner', 'architecture.writeOwner.unknown'], true)) {
+                    $findings[] = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                } else {
+                    $blockers[] = $file.':'.($line ?? 0).' ['.$rule.'] '.$message['message'];
+                }
                 $count++;
+                $fileCount++;
             }
             if (($entry['errors'] ?? null) !== $count) {
                 throw new RuntimeException('PHPStan file diagnostic count mismatch.');
             }
         }
-        if (($report['totals']['file_errors'] ?? null) !== count($findings) || ($report['totals']['errors'] ?? null) !== count($blockers)) {
+        if (($report['totals']['file_errors'] ?? null) !== $fileCount || ($report['totals']['errors'] ?? null) !== $globalCount) {
             throw new RuntimeException('PHPStan diagnostic count mismatch.');
         }
         if (! in_array($exit, [0, 1], true) || ($exit === 0 && ($findings !== [] || $blockers !== [])) || ($exit === 1 && $findings === [] && $blockers === [])) {

@@ -12,18 +12,36 @@ cat > composer.json <<'JSON'
 {
     "name": "dune/consumer",
     "require": {"php": "^8.6", "laravel/framework": "^13.0"},
-    "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*"},
+    "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*", "larastan/larastan": "^3.16.0", "laravel/pint": "^1.32.3", "pestphp/pest": "^5.4.0", "rector/rector": "^2.9.3"},
     "autoload": {"psr-4": {"App\\": "app/"}},
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
     "scripts": {
         "post-autoload-dump": ["@php artisan package:discover --ansi"],
         "test": "pest",
-        "ci": ["@php vendor/bin/dune ci"]
+        "ci": ["pint --test", "rector process --dry-run", "@php vendor/bin/dune ci"]
     }
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
+
+cat > pint.json <<'JSON'
+{"preset":"laravel","exclude":["bootstrap/cache","host/bootstrap/cache","packages/ledger/bootstrap/cache","storage/framework"]}
+JSON
+cat > rector.php <<'PHP'
+<?php
+
+use Rector\Config\RectorConfig;
+
+return RectorConfig::configure()
+    ->withPaths(array_values(array_filter([
+        __DIR__.'/app', __DIR__.'/src', __DIR__.'/routes', __DIR__.'/database', __DIR__.'/tests', __DIR__.'/config', __DIR__.'/bootstrap',
+        __DIR__.'/packages/ledger/src', __DIR__.'/packages/ledger/config', __DIR__.'/packages/ledger/database', __DIR__.'/packages/ledger/tests',
+        __DIR__.'/host/app', __DIR__.'/host/tests', __DIR__.'/host/config', __DIR__.'/host/bootstrap', __DIR__.'/host/routes', __DIR__.'/host/database',
+    ], is_dir(...))))
+    ->withSkip([__DIR__.'/bootstrap/cache/*', __DIR__.'/host/bootstrap/cache/*', __DIR__.'/packages/ledger/bootstrap/cache/*'])
+    ->withPhpSets();
+PHP
 
 cat > artisan <<'PHP'
 #!/usr/bin/env php

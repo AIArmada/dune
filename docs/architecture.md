@@ -16,7 +16,7 @@ The measure of a rule is whether it reduces agent decision space while preservin
 2. **Make cross-feature communication explicit.** Features call each other through the owning public `Api/` or exact class files declared in `feature.json` `exports`; native Laravel types and domain values are valid. Direct imports of another feature's private classes remain prohibited.
 3. **Give every durable resource a single owning feature.** Every database table (`table:<name>`) and cache/filesystem store (`store:<name>`) is declared in one `feature.json` manifest with a unique list of logical resource identities.
 4. **Isolate new capabilities inside new feature folders.** Add features cleanly instead of cluttering global shared infrastructure.
-5. **Prove invariants statically and business logic with tests.** Rely on PHPStan level 8, AST rules, and real integration tests rather than suppressions or runtime guesswork.
+5. **Prove invariants statically and business logic with tests.** Rely on Dune custom PHPStan and AST rules, consumer-owned ordinary analysis, and real integration tests rather than suppressions or runtime guesswork.
 
 ---
 

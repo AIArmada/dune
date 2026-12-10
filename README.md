@@ -7,7 +7,7 @@ Dune is **agent-first**: minimize architectural ambiguity through one canonical 
 Dune verifies Laravel applications, standalone packages, modular packages, and Composer monorepos against strict architectural boundaries without adding any runtime dependency to production.
 
 - **Targets:** PHP `^8.6`, Laravel 13, Orchestra Testbench 11
-- **Bundled governance stack:** Pest, PHPStan (level 8), Larastan, Laravel Pint, Rector, PostgreSQL 19 (for generated CI). Exact dependency constraints are maintained in [composer.json](composer.json)
+- **Architecture engine:** PHPStan custom rules and AST checks. Consumer-owned PHPStan levels, Pest, Larastan, Pint, Rector and CI services are independent; install the optional tools your workflow actually uses. Dune's own integration CI exercises PostgreSQL 19.
 - **Zero production footprint:** Feature metadata is development-only; optional scaffolds use ordinary Laravel service providers. No Dune runtime provider or runtime catalog is required.
 
 ---
@@ -33,15 +33,12 @@ vendor/bin/dune install
 Next, read the published skill and all references, inspect `vendor/bin/dune rules`, `vendor/bin/dune inventory` and `vendor/bin/dune doctor`, then preview/apply the appropriate scaffolds, wire providers, convert existing code and add tests. Finish with the full adoption gate:
 
 ```sh
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune ci
 ```
 
-Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. a consumer's `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed development resources, and repeat the gate.
+Run the project's own formatting, refactoring and ordinary static analysis independently. Install Pest in the consumer before running Dune's reconciled tests; Larastan is optional for Laravel-aware inference. Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. A consumer's `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed development resources, and repeat the gate.
 
 > Use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` for Dune-managed development configuration and agent resources. Composer scripts and CI workflows are consumer-owned; Dune never creates, rewrites or removes them.
 
@@ -81,7 +78,7 @@ Run via `vendor/bin/dune <command>`:
 | `doctor` | Check managed configuration and agent-resource integrity |
 | `check` / `architecture` / `analyse` | Run mandatory static gates, AST checks, or PHPStan/Larastan ownership analysis |
 | `diagnose` / `explain <diagnostic-id>` | Structured remediation and exact live finding lookup; see [diagnostic options](docs/cli-reference.md#structured-diagnostics) |
-| `lint` / `format` / `refactor` | Verify or apply Pint styling and Rector upgrades |
+| `lint` / `format` / `refactor` | Optional convenience commands for consumer-installed Pint and Rector; use consumer configuration |
 | `tests` / `ci` | Execute strict Pest suite (no skips, TIA disabled) / full CI including Laravel `cache:check` |
 | `ci:prepare` | Invoke optional project-owned `dune:prepare` CI hook |
 | `inventory` / `rules` / `coverage` | Inspect discovered roots/owners, rule summaries, and the [coverage registry](resources/rule-coverage.json) |

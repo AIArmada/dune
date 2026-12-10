@@ -1,12 +1,12 @@
 # Getting Started
 
-Dune is a **development-only** architecture and verification toolkit for PHP 8.6 Laravel applications, modular packages, focused packages, and monorepos. It combines structural AST rules, PHPStan/Larastan ownership analysis, Pint formatting, Rector refactoring, strict Pest test discovery, and isolated route/cache parity checks—without shipping any runtime dependency in production.
+Dune is a **development-only** architecture and verification toolkit for PHP 8.6 Laravel applications, modular packages, focused packages, and monorepos. It combines structural AST rules, PHPStan custom-rule ownership analysis, optional Larastan inference, strict Pest test discovery, and isolated route/cache parity checks—without shipping any runtime dependency in production.
 
 Verified targets:
 - **PHP**: `^8.6`
 - **Frameworks**: Laravel 13, Orchestra Testbench 11
-- **Tooling**: Pest `^5.3.7`, PHPStan `^2.3.5` (level 8), Larastan 3, Laravel Pint, Rector 2
-- **Generated CI database**: PostgreSQL 19 (with disposable credentials)
+- **Architecture tooling**: PHPStan and PHP-Parser, installed with Dune. Consumer selects its ordinary analysis level and optional Larastan, Pest, Pint and Rector dependencies.
+- **Integration CI**: Dune's own workflows exercise PostgreSQL 19; consumer CI services remain consumer-owned.
 
 ---
 
@@ -38,15 +38,12 @@ vendor/bin/dune doctor
 Read the published skill and all references; inspect `vendor/bin/dune rules` and `vendor/bin/dune inventory`. Preview/apply the appropriate runtime scaffolds, wire providers, create manifests and migrate existing capabilities by hard cutover. Add real tests, then execute the full completion gate:
 
 ```sh
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune ci
 ```
 
-Complete applicable behavioral verification and a clean `--no-dev` production installation as described in the canonical protocol. Use `composer test` for development feedback, not as the sole adoption gate.
+Install Pest explicitly for reconciled test commands. Run the consumer's ordinary PHPStan and quality commands separately. Complete applicable behavioral verification and a clean `--no-dev` production installation as described in the canonical protocol. Use `composer test` for development feedback, not as the sole adoption gate.
 
 > **Note for brand-new repositories:** Strict test discovery requires at least one real test file before `vendor/bin/dune tests` can pass. Review and commit the generated `.dune/*`, `AGENTS.md`, and `.agents/skills/dune-development/` files alongside your first feature or package test.
 

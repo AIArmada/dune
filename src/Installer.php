@@ -27,13 +27,14 @@ final readonly class Installer
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
         $laravel = $this->project->applicationDirectory() !== null || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
-        $stan = $laravel && ! $this->larastanAutomaticallyIncluded()
+        $automatic = $laravel && $this->larastanAutomaticallyIncluded();
+        $larastan = $laravel && ($automatic || is_file($this->project->root.'/vendor/larastan/larastan/extension.neon'));
+        $stan = $larastan && ! $automatic
             ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
             : '';
-        $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
-        $projectPaths = $this->project->qualityPaths();
-        if ($laravel) {
-            $configDirectories = $this->configurationDirectories($projectPaths);
+        $stan .= "parameters:\n    customRulesetUsed: true\n";
+        if ($larastan) {
+            $configDirectories = $this->configurationDirectories($this->project->qualityPaths());
             if ($configDirectories !== []) {
                 $stan .= "    configDirectories:\n";
                 foreach ($configDirectories as $path) {
@@ -45,20 +46,7 @@ final readonly class Installer
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $projectPaths);
-        $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
-        $cachePaths = [];
-        foreach ($projectPaths as $path) {
-            if (preg_match('~(^|/)bootstrap$~D', $path)) {
-                $cachePaths[] = $path.'/cache';
-            }
-        }
-        if ($cachePaths !== []) {
-            $skip = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path.'/*', true), $cachePaths);
-            $rector = str_replace('    ->withPhpSets();', '    ->withSkip(['.implode(', ', $skip)."])\n    ->withPhpSets();", $rector);
-        }
-        $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
-        return ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint];
+        return ['.dune/phpstan.neon' => $stan];
     }
 
     /**

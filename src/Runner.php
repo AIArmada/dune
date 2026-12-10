@@ -74,9 +74,9 @@ final readonly class Runner
             'verify:map' => $this->report(VerificationMap::check($this->project)),
             'architecture' => $this->report(new Architecture($this->project)->check()),
             'lint' => $this->lint(),
-            'format' => $this->tool('pint', ['--config=.dune/pint.json']),
+            'format' => $this->tool('pint', []),
             'analyse' => $this->analyse(),
-            'refactor' => $this->tool('rector', ['process', '--config=.dune/rector.php']),
+            'refactor' => $this->tool('rector', ['process']),
             'check' => $this->check(),
             'tests' => $this->tests(),
             'test', 'ci' => $this->ci(),
@@ -143,7 +143,7 @@ final readonly class Runner
             return $this->report($drift);
         }
 
-        $results = [$this->report(new Architecture($this->project)->check()), $this->lint(), $this->analyse()];
+        $results = [$this->report(new Architecture($this->project)->check()), $this->analyse()];
 
         if (file_exists($this->project->root.'/verify/feature-map') || $this->project->hasSymlink('verify/feature-map')) {
             $results[] = $this->report(VerificationMap::check($this->project));
@@ -154,7 +154,7 @@ final readonly class Runner
 
     private function lint(): int
     {
-        return max($this->tool('pint', ['--test', '-v', '--config=.dune/pint.json']), $this->tool('rector', ['process', '--dry-run', '--config=.dune/rector.php']));
+        return max($this->tool('pint', ['--test', '-v']), $this->tool('rector', ['process', '--dry-run']));
     }
 
     private function analyse(): int

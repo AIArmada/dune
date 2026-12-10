@@ -14,11 +14,11 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `diagnose` | `[--json] [--architecture-only] [--rule=<id>] [--feature=<name>]` | Emit structured AST, feature-map and PHPStan findings without changing enforcement or source. |
 | `explain` | `<diagnostic-id> [--architecture-only]` | Recompute and select an exact current finding. |
 | `architecture` | — | Runs AST, Composer autoload, manifest and test-suppression checks. |
-| `lint` | — | Checks code formatting with Pint (`--test`) and runs Rector (`--dry-run`). |
-| `format` | — | Applies Pint code style formatting across project and quality paths. |
-| `refactor` | — | Applies automated Rector upgrades configured in `.dune/rector.php`. |
-| `analyse` | — | Runs the PHPStan analysis and distinguishes unresolved ownership evidence from confirmed violations and tool errors. |
-| `check` | — | Runs the full mandatory static gate (`architecture`, `lint`, `analyse`, and `verify:map` when present). |
+| `lint` | — | Optional: checks consumer-installed Pint (`--test`) and Rector (`--dry-run`) using native configuration. |
+| `format` | — | Optional: applies consumer-installed Pint using the consumer's configuration. |
+| `refactor` | — | Optional: applies consumer-installed Rector using its native configuration. |
+| `analyse` | — | Runs the dedicated Dune PHPStan custom-rule profile and distinguishes unresolved ownership evidence from confirmed violations and tool errors. |
+| `check` | — | Runs the full mandatory static gate (`architecture`, `analyse`, and `verify:map` when present). |
 | `tests` | — | Runs Pest with strict flags (`--no-tia`, `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, `--fail-on-empty-test-suite`) and JUnit identity reconciliation. |
 | `ci` | — | Runs Dune check and reconciled tests, plus applicable Laravel cache parity. |
 | `ci:prepare` | — | Runs the optional project-defined `dune:prepare` Composer script before CI gates. |
@@ -44,4 +44,4 @@ Define Composer aliases in your own repository if desired; Dune does not install
 
 A valid `diagnose` or `explain` invocation emits schema-versioned JSON; invalid arguments print usage to stderr. Its default scope is architecture, feature-map when applicable, managed configuration integrity (doctor) and PHPStan; `--architecture-only` deliberately omits doctor and PHPStan and cannot establish full static or CI acceptance. Exit 0 means the requested checks found no violations; exit 1 means findings exist even if a filter selects none; exit 2 means a check was blocked, arguments were invalid, or an explanation ID no longer exists. The report identifies completed checks, blockers, total and selected counts. Filters select output, not analysis inputs. Feature names match the exact feature FQCN or its short name across roots.
 
-Each finding preserves its rule, source location, deterministic content-derived ID, classification, member, caller feature and manifest when known, remediation, and verification obligations. `architecture.writeOwner` is a confirmed foreign mutation; `architecture.writeOwner.unknown` is unresolved evidence. The report exposes separate `violations` and `unknowns` counts. Unknown-only analysis exits zero but reports `status: unknown`, not `clean`. Filters do not change the overall status. A blocked tool or invalid report is never a successful check. Generic PHPStan diagnostics remain blocking. Resource context is catalog-enriched from producer descriptions; classification is determined from the producer identifier, not message text. No automatic edits are performed.
+Each finding preserves its rule, source location, deterministic content-derived ID, classification, member, caller feature and manifest when known, remediation, and verification obligations. `architecture.writeOwner` is a confirmed foreign mutation; `architecture.writeOwner.unknown` is unresolved evidence. The report exposes separate `violations` and `unknowns` counts. Unknown-only analysis exits zero but reports `status: unknown`, not `clean`. Filters do not change the overall status. A blocked tool or invalid report is never a successful check. Unexpected non-Dune PHPStan diagnostics block analysis rather than becoming architectural violations. Ordinary PHPStan analysis and levels are consumer-owned. Resource context is catalog-enriched from producer descriptions; classification is determined from the producer identifier, not message text. No automatic edits are performed.

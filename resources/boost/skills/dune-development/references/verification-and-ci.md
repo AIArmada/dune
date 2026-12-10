@@ -4,9 +4,6 @@
 
 The authoritative post-require sequence and completion gate are in [bootstrap-and-conversion.md](bootstrap-and-conversion.md). Run after implementation changes and before declaring adoption complete:
 ```sh
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune ci
@@ -14,7 +11,8 @@ vendor/bin/dune ci
 Consumer `composer test` is an intermediate development command; full adoption additionally requires applicable route comparisons, verification maps/journeys and clean no-dev runtime proof. Report unexecuted checks rather than claiming completion.
 
 Gate conditions:
-- Never hand-edit `.dune/phpstan.neon`, `.dune/rector.php`, `.dune/pint.json`, or reserved `dune-development/` skill files; update via `vendor/bin/dune sync` (preview with `--dry-run`). Run `vendor/bin/dune sync && vendor/bin/dune doctor` after `php artisan boost:install` or `boost:update`.
+- The dedicated `.dune/phpstan.neon` profile loads Dune custom rules without a prescribed ordinary PHPStan level or ignore list. Consumer quality profiles and dependencies remain consumer-owned. Run the project's ordinary analysis, formatting and refactoring commands independently; install Pest explicitly for Dune's reconciled tests.
+- Never hand-edit `.dune/phpstan.neon` or reserved `dune-development/` skill files; update via `vendor/bin/dune sync` (preview with `--dry-run`). Run `vendor/bin/dune sync && vendor/bin/dune doctor` after `php artisan boost:install` or `boost:update`.
 - `vendor/bin/dune ci` runs Dune check and reconciled tests directly, then `cache:check` when a configured application directory exists. Consumer Composer scripts and CI workflows remain untouched; invoke the appropriate Dune commands from your own workflow. `doctor` also verifies the integrity of managed agent resources.
 
 ## 2. Laravel cache parity (`dune cache:check`)

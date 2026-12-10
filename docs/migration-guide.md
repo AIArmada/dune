@@ -45,9 +45,6 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
    ```sh
    vendor/bin/dune routes:snapshot > /tmp/routes-after.json
    vendor/bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
-   vendor/bin/dune format
-   vendor/bin/dune refactor
-   vendor/bin/dune format
    vendor/bin/dune sync
    vendor/bin/dune doctor
    vendor/bin/dune ci

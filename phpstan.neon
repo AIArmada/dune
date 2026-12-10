@@ -1,0 +1,12 @@
+parameters:
+    level: 8
+    reportUnmatchedIgnoredErrors: true
+    ignoreErrors:
+        -
+            identifier: missingType.generics
+            reportUnmatched: false
+    paths:
+        - src
+        - tools/evaluation
+        - bin
+        - bin/dune

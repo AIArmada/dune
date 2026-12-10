@@ -10,9 +10,9 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | --- | --- |
 | `vendor/bin/dune doctor` | Verifies Dune-managed development configuration and agent resources. |
 | `vendor/bin/dune architecture` | AST rules across source, auxiliary files and manifests, plus checks for known suppression directives. |
-| `vendor/bin/dune lint` | Runs Pint `--test` and Rector `--dry-run`. |
-| `vendor/bin/dune analyse` | Runs PHPStan/Larastan and classifies Dune ownership and schema evidence. Unknown ownership alone does not block; tool failures and other analysis errors do. |
-| `vendor/bin/dune check` | Combines `architecture`, `lint`, `analyse`, and `verify:map` (when feature maps exist). |
+| `vendor/bin/dune lint` | Optional: runs consumer-installed Pint `--test` and Rector `--dry-run` using native configuration. |
+| `vendor/bin/dune analyse` | Runs the dedicated PHPStan custom-rule profile (with optional installed Larastan inference) and classifies Dune ownership and schema evidence. Unknown ownership alone does not block; tool failures and other analysis errors do. |
+| `vendor/bin/dune check` | Combines `architecture`, `analyse`, and `verify:map` (when feature maps exist). |
 | `vendor/bin/dune tests` | Runs Pest with strict flags and reconciles JUnit identities against discovered tests. |
 | `vendor/bin/dune ci` | Runs the explicit Dune check and fully reconciled test suite, then `cache:check` for a configured Laravel app. |
 
@@ -20,7 +20,7 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 
 ## Strict Pest execution
 
-Every run of `vendor/bin/dune tests` applies strict rules automatically:
+Install Pest explicitly in the consumer to use Dune's reconciled test commands. Every run of `vendor/bin/dune tests` applies strict rules automatically:
 - **No test impact analysis (`--no-tia`).**
 - **Strict failure flags:** `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, and `--fail-on-empty-test-suite` are always active.
 - **Zero hidden exclusions:** `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters, and Pest `->only()`, `->skip*()`, `->todo()`, and PHPUnit skips fail architecture checks.
@@ -31,7 +31,7 @@ Every run of `vendor/bin/dune tests` applies strict rules automatically:
 
 ## Consumer-owned CI and test services
 
-Dune does not create, edit or remove Composer scripts or CI workflows. The consumer controls dependency installation, test services, database credentials and isolation, application keys, worker allocation and workflow execution. Its workflow can run `vendor/bin/dune ci` directly or invoke `check`, `tests` and applicable cache checks explicitly. Use a disposable test database and verify the server version your project requires. Dune's own integration workflow exercises PostgreSQL 19.
+Dune does not create, edit or remove Composer scripts, CI workflows, ordinary PHPStan, Pint or Rector configuration. Run your chosen quality tools independently; they are not Dune architecture gates. The consumer controls dependency installation, test services, database credentials and isolation, application keys, worker allocation and workflow execution. Its workflow can run `vendor/bin/dune ci` directly or invoke `check`, `tests` and applicable cache checks explicitly. Use a disposable test database and verify the server version your project requires. Dune's own integration workflow exercises PostgreSQL 19.
 
 The optional `vendor/bin/dune ci:prepare` command invokes an explicitly defined `dune:prepare` Composer script; it does not provision infrastructure automatically.
 
