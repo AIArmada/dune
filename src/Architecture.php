@@ -43,7 +43,7 @@ final readonly class Architecture
         'feature-map' => 'Validate the four required user-facing verification map sections.',
         'route-group' => 'Feature HTTP routes must declare explicit middleware, prefix and name groups.',
         'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
-        'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
+        'feature-private' => 'Cross-feature dependencies must target the owning feature public Api or explicit export.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
         'package-host' => 'Packages cannot import App or mutate Laravel host globals.',
         'model-table' => 'Concrete feature models need a literal owned logical table; modular package models may use a finite fail-closed match over declared tables.',
@@ -415,7 +415,7 @@ final readonly class Architecture
                 $otherLocal = substr($target, strlen($targetNamespace) + 1);
                 if ($source === null) {
                     if (preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
-                        $report('feature-private', $line, 'Use the feature public Api instead of '.$target);
+                        $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
                     }
 
                     break;
@@ -427,7 +427,7 @@ final readonly class Architecture
                     if (preg_match('~^(Platform|Host|Drivers|Shared)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on another package feature: '.$target);
                     } elseif (! str_starts_with($match[1], 'Api\\') && ! $exported) {
-                        $report('feature-private', $line, 'Cross-package feature access must use the public Api: '.$target);
+                        $report('feature-private', $line, 'Cross-package feature access must use the public Api or explicit export: '.$target);
                     }
                 }
                 break;
@@ -447,7 +447,7 @@ final readonly class Architecture
                     if (preg_match('~^(Platform|Host|Drivers|Shared|Contracts|Data)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
                     } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\') && ! $exported) {
-                        $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
+                        $report('feature-private', $line, 'Use the owning feature public Api or explicit export instead of '.$target);
                     }
                 }
                 if (str_starts_with($relative, 'Platform/') && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
