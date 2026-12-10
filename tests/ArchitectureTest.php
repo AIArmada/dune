@@ -3,11 +3,16 @@
 declare(strict_types=1);
 
 use AIArmada\Dune\Architecture;
+use AIArmada\Dune\CatalogSet;
 use AIArmada\Dune\Contracts\ProcessExecutor;
+use AIArmada\Dune\DiagnosticRules;
+use AIArmada\Dune\Diagnostics;
+use AIArmada\Dune\Drivers\ProcessRunner;
 use AIArmada\Dune\Installer;
 use AIArmada\Dune\JsonDocument;
 use AIArmada\Dune\OwnershipCacheMeta;
 use AIArmada\Dune\OwnershipRule;
+use AIArmada\Dune\ProcessFailure;
 use AIArmada\Dune\Project;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
@@ -3708,8 +3713,8 @@ PHP;
 })->with([false, true]);
 
 it('publishes remediation guidance for every active Dune rule', function (): void {
-    expect(array_keys(\AIArmada\Dune\DiagnosticRules::POLICIES))->toEqualCanonicalizing(array_keys(Architecture::RULES));
-    foreach (\AIArmada\Dune\DiagnosticRules::POLICIES as $policy) {
+    expect(array_keys(DiagnosticRules::POLICIES))->toEqualCanonicalizing(array_keys(Architecture::RULES));
+    foreach (DiagnosticRules::POLICIES as $policy) {
         expect($policy['remediation'])->not->toBeEmpty()
             ->and($policy['correct_example'])->not->toBeEmpty()
             ->and($policy['incorrect_example'])->not->toBeEmpty()
@@ -3746,7 +3751,7 @@ it('reports structured architecture findings and does not let filters hide failu
 
 it('enriches PHPStan ownership findings from the catalog without inventing owners', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
-        $diagnostics = new \AIArmada\Dune\Diagnostics($project, new \AIArmada\Dune\CatalogSet($project));
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
         $json = json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
@@ -3797,7 +3802,7 @@ it('distinguishes foreign resource ownership from local writers and undeclared t
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
     ]), function (Project $project): void {
-        $diagnostics = new \AIArmada\Dune\Diagnostics($project, new \AIArmada\Dune\CatalogSet($project));
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Features/Shipping/Actions/Dispatch.php';
         $messages = [
             ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner'],
@@ -3813,4 +3818,20 @@ it('distinguishes foreign resource ownership from local writers and undeclared t
             ->and($report['findings'][1]['resolution'])->toBe('ownership_proof_required')
             ->and($report['findings'][1]['resources'][0]['owner'])->toBeNull();
     });
+});
+
+it('retains unsuccessful process output and exit status behind the process driver boundary', function (): void {
+    $driver = new ProcessRunner;
+    expect($driver->capture([PHP_BINARY, '-r', 'echo "ok";'], dirname(__DIR__), []))->toBe('ok');
+
+    try {
+        $driver->capture([PHP_BINARY, '-r', 'echo "diagnostic"; exit(1);'], dirname(__DIR__), []);
+    } catch (ProcessFailure $failure) {
+        expect($failure->output)->toBe('diagnostic')
+            ->and($failure->exitStatus)->toBe(1);
+
+        return;
+    }
+
+    throw new RuntimeException('A failed process must not be reported as successful.');
 });

@@ -118,7 +118,7 @@ final readonly class Diagnostics
         $feature = null;
         $manifest = null;
         $resources = [];
-        foreach ($this->catalogs?->catalogs ?? [] as $catalog) {
+        foreach ($this->catalogs->catalogs ?? [] as $catalog) {
             $prefix = $catalog->source['path'].'/Features/';
             if (str_starts_with($file, $prefix)) {
                 $name = explode('/', substr($file, strlen($prefix)), 2)[0];

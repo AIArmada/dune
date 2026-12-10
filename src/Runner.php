@@ -6,7 +6,6 @@ namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
 use RuntimeException;
-use Symfony\Component\Process\Exception\ProcessFailedException;
 use Throwable;
 
 final readonly class Runner
@@ -258,9 +257,9 @@ final readonly class Runner
                     $exit = 0;
                     try {
                         $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
-                    } catch (ProcessFailedException $exception) {
-                        $output = $exception->getProcess()->getOutput();
-                        $exit = $exception->getProcess()->getExitCode() ?? 2;
+                    } catch (ProcessFailure $exception) {
+                        $output = $exception->output;
+                        $exit = $exception->exitStatus;
                     }
                     $analysis = $diagnostics->phpstan($output, $exit);
                     array_push($findings, ...$analysis['findings']);
