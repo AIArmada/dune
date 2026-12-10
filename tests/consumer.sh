@@ -583,6 +583,8 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer ci
+vendor/bin/dune diagnose --json > clean-diagnostics.json
+php -r '$report = json_decode(file_get_contents("clean-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "clean" || $report["total_findings"] !== 0 || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }'
 mkdir -p verify/evidence/greeting
 cat > verify/harness.json <<'JSON'
 {"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","platform:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
@@ -606,12 +608,49 @@ final readonly class BadWrite
     }
 }
 PHP
+cat > app/Platform/OutsideWrite.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Platform;
+use Illuminate\Database\ConnectionInterface;
+final readonly class OutsideWrite
+{
+    public function handle(ConnectionInterface $db): void
+    {
+        $db->table('greetings')->delete();
+    }
+}
+PHP
 if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
     echo "Dune accepted a non-owning PostgreSQL write" >&2
     exit 1
 fi
 grep -F 'architecture.writeOwner' unauthorized-write.log
-rm app/Features/Greeting/Queries/BadWrite.php
+diagnostic_exit=0
+vendor/bin/dune diagnose --json --rule=architecture.writeOwner > ownership-diagnostics.json || diagnostic_exit=$?
+test "$diagnostic_exit" = 1
+php -r '
+$report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($report["status"] !== "violations" || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
+    exit(1);
+}
+$expected = [
+    "app/Features/Greeting/Queries/BadWrite.php" => ["App\\Features\\Greeting", "same_feature", "use_declared_writer"],
+    "app/Platform/OutsideWrite.php" => [null, "outside_feature", "delegate_via_public_api"],
+];
+foreach ($report["findings"] as $finding) {
+    if (!isset($expected[$finding["file"]]) || $finding["rule"] !== "architecture.writeOwner") {
+        continue;
+    }
+    [$feature, $relationship, $resolution] = $expected[$finding["file"]];
+    if ($finding["feature"] !== $feature || $finding["resolution"] !== $resolution || $finding["resources"][0]["relationship"] !== $relationship || $finding["resources"][0]["resource"] !== "table:greetings" || !in_array("App\\Features\\Greeting\\Actions\\RecordGreeting", $finding["resources"][0]["owner"]["writers"], true)) {
+        exit(1);
+    }
+    unset($expected[$finding["file"]]);
+}
+exit($expected === [] ? 0 : 1);
+'
+rm app/Features/Greeting/Queries/BadWrite.php app/Platform/OutsideWrite.php
 
 cat > bootstrap/bad.php <<'PHP'
 <?php
@@ -757,6 +796,10 @@ if vendor/bin/dune doctor > drift.log 2>&1; then
     exit 1
 fi
 grep -F '.dune/phpstan.neon' drift.log
+diagnostic_exit=0
+vendor/bin/dune diagnose --json > drift-diagnostics.json || diagnostic_exit=$?
+test "$diagnostic_exit" = 2
+php -r '$report = json_decode(file_get_contents("drift-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "blocked" || !in_array("doctor", array_column($report["blockers"], "check"), true) || in_array("phpstan", $report["checks"], true)) { exit(1); }'
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative

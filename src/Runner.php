@@ -58,6 +58,9 @@ final readonly class Runner
 
             return $this->output($resource);
         }
+        if (in_array($args[0], ['diagnose', 'explain'], true)) {
+            return $this->diagnose($args);
+        }
         if (count($args) !== 1) {
             return $this->usage(2);
         }
@@ -86,7 +89,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name>\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -150,6 +153,12 @@ final readonly class Runner
 
     private function analyse(): int
     {
+        return $this->tool('phpstan', $this->analysisArguments());
+    }
+
+    /** @return list<string> */
+    private function analysisArguments(): array
+    {
         $paths = [];
         foreach ($this->project->qualityPaths() as $path) {
             if (preg_match('~(^|/)tests$~D', $path)) {
@@ -163,7 +172,131 @@ final readonly class Runner
             $paths[] = $path;
         }
 
-        return $this->tool('phpstan', ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths]);
+        return ['analyse', '--configuration=.dune/phpstan.neon', '--no-progress', ...$paths];
+    }
+
+    /** @param list<string> $args */
+    private function diagnose(array $args): int
+    {
+        $explain = array_shift($args) === 'explain';
+        $id = $explain ? array_shift($args) : null;
+        if ($explain && ($id === null || preg_match('/^DUNE-[a-f0-9]{64}$/D', $id) !== 1)) {
+            return $this->usage(2);
+        }
+        $rule = null;
+        $feature = null;
+        $architectureOnly = false;
+        $json = false;
+        foreach ($args as $arg) {
+            if ($arg === '--json' && ! $json && ! $explain) {
+                $json = true;
+            } elseif ($arg === '--architecture-only' && ! $architectureOnly) {
+                $architectureOnly = true;
+            } elseif (! $explain && $rule === null && str_starts_with($arg, '--rule=') && strlen($arg) > 7) {
+                $rule = substr($arg, 7);
+            } elseif (! $explain && $feature === null && str_starts_with($arg, '--feature=') && strlen($arg) > 10) {
+                $feature = substr($arg, 10);
+            } else {
+                return $this->usage(2);
+            }
+        }
+
+        $checks = [];
+        $findings = [];
+        $blockers = [];
+        $catalog = null;
+        try {
+            $catalog = new CatalogSet($this->project);
+            $checks[] = 'catalog';
+        } catch (Throwable $exception) {
+            $blockers[] = ['check' => 'catalog', 'message' => $exception->getMessage()];
+        }
+        $diagnostics = new Diagnostics($this->project, $catalog);
+        if ($catalog !== null) {
+            try {
+                array_push($findings, ...$diagnostics->architecture(new Architecture($this->project)->check()));
+                $checks[] = 'architecture';
+            } catch (Throwable $exception) {
+                $blockers[] = ['check' => 'architecture', 'message' => $exception->getMessage()];
+            }
+        } else {
+            $blockers[] = ['check' => 'architecture', 'message' => 'A valid catalog is required for architecture analysis.'];
+        }
+        if (file_exists($this->project->root.'/verify/feature-map') || $this->project->hasSymlink('verify/feature-map')) {
+            try {
+                array_push($findings, ...$diagnostics->architecture(VerificationMap::check($this->project)));
+                $checks[] = 'feature-map';
+            } catch (Throwable $exception) {
+                $blockers[] = ['check' => 'feature-map', 'message' => $exception->getMessage()];
+            }
+        }
+        if (! $architectureOnly) {
+            $trustedConfiguration = false;
+            try {
+                $drift = $this->installer->drift();
+                foreach ($drift as $error) {
+                    $blockers[] = ['check' => 'doctor', 'message' => $error];
+                }
+                if ($drift === []) {
+                    $trustedConfiguration = true;
+                    $checks[] = 'doctor';
+                }
+            } catch (Throwable $exception) {
+                $blockers[] = ['check' => 'doctor', 'message' => $exception->getMessage()];
+            }
+            if ($catalog === null) {
+                $blockers[] = ['check' => 'phpstan', 'message' => 'A valid catalog is required for ownership analysis.'];
+            } elseif (! $trustedConfiguration) {
+                $blockers[] = ['check' => 'phpstan', 'message' => 'Resolve managed configuration drift before relying on PHPStan results.'];
+            } else {
+                try {
+                    $binary = $this->project->root.'/vendor/bin/phpstan';
+                    if (! is_file($binary)) {
+                        throw new RuntimeException('Missing tool: phpstan. Run composer install.');
+                    }
+                    $exit = 0;
+                    $failure = null;
+                    try {
+                        $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
+                    } catch (ProcessFailure $exception) {
+                        $failure = $exception;
+                        $output = $exception->output;
+                        $exit = $exception->exitStatus;
+                    }
+                    try {
+                        $analysis = $diagnostics->phpstan($output, $exit);
+                    } catch (Throwable $exception) {
+                        if ($failure !== null) {
+                            throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
+                        }
+
+                        throw $exception;
+                    }
+                    array_push($findings, ...$analysis['findings']);
+                    foreach ($analysis['blockers'] as $blocker) {
+                        $blockers[] = ['check' => 'phpstan', 'message' => $blocker];
+                    }
+                    if ($analysis['blockers'] === []) {
+                        $checks[] = 'phpstan';
+                        if ($failure !== null && $failure->errorOutput !== '') {
+                            fwrite(STDERR, $failure->errorOutput);
+                        }
+                    } elseif ($failure !== null) {
+                        $blockers[] = ['check' => 'phpstan', 'message' => $failure->diagnosticDetail()];
+                    }
+                } catch (Throwable $exception) {
+                    $blockers[] = ['check' => 'phpstan', 'message' => $exception->getMessage()];
+                }
+            }
+        }
+        $report = $diagnostics->report($findings, $blockers, $checks, $rule, $feature, $id);
+        $report['scope'] = $architectureOnly ? 'architecture-only' : 'architecture-and-phpstan';
+        if ($explain && $report['selected_findings'] === 0) {
+            $report['explanation'] = 'No current finding matches this diagnostic ID. Run diagnose again; IDs identify the current location and message.';
+        }
+        $this->output($report);
+
+        return $blockers !== [] || ($explain && $report['selected_findings'] === 0) ? 2 : ($findings === [] ? 0 : 1);
     }
 
     private function tests(): int

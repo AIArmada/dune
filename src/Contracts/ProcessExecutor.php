@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune\Contracts;
 
+use RuntimeException;
+
 interface ProcessExecutor
 {
     /**
@@ -15,6 +17,8 @@ interface ProcessExecutor
     /**
      * @param  list<string>  $command
      * @param  array<string, string|false>  $environment
+     *
+     * @throws RuntimeException ProcessFailure on nonzero exit, retaining stdout, stderr and status.
      */
     public function capture(array $command, string $directory, array $environment): string;
 }

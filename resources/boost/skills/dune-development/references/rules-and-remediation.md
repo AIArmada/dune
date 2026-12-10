@@ -1,6 +1,6 @@
 # Agent Rules and Remediation Reference
 
-Run `vendor/bin/dune rules` for active rule descriptions and `vendor/bin/dune coverage` for full machine-readable limits. Never edit `.dune/*`, suppress diagnostics, or introduce compatibility shims.
+Run `vendor/bin/dune diagnose --json` for live findings, ownership context, permitted remediation and preservation requirements; use `vendor/bin/dune explain <diagnostic-id>` to inspect one finding. Run `vendor/bin/dune rules` for active rule descriptions and `vendor/bin/dune coverage` for full machine-readable limits. Never edit `.dune/*`, suppress diagnostics, or introduce compatibility shims.
 
 ## Agent-first remediation
 
