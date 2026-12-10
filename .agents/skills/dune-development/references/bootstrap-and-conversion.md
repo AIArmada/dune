@@ -12,7 +12,7 @@ This is the canonical post-require adoption protocol for human developers and co
 4. Fix all ownership and architecture diagnostics at their root cause; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
 5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or `composer test` alone.
 
-For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, preview/apply applicable `scaffold:sync` changes, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
+For updates to an already adopted project, read the updated bundled skill, preview and run `bin/dune sync`, preview/apply applicable `scaffold:sync` changes, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
 
 ## 1. Repository classification matrix
 
@@ -27,7 +27,7 @@ Never install Dune inside sub-packages of a monorepo; install once at the root. 
 
 ## 2. Pre-install `composer.json` and layout checks
 
-Before running `vendor/bin/dune install`:
+Before running `bin/dune install`:
 1. Check `autoload.psr-4`:
    - Every namespace prefix MUST end with `\\` (canonical escaped `\\` in JSON).
    - No overlapping source directories; no duplicate namespaces across paths.
@@ -57,8 +57,8 @@ Before running `vendor/bin/dune install`:
 
 Run in order, after configuration normalization and any pre-conversion route snapshot:
 ```sh
-vendor/bin/dune install --dry-run
-vendor/bin/dune install
+bin/dune install --dry-run
+bin/dune install
 ```
 Read the published `.agents/skills/dune-development/SKILL.md` and all three references before making runtime changes.
 Native agent-resource publishing runs automatically inside `install` / `sync`:
@@ -68,30 +68,30 @@ Native agent-resource publishing runs automatically inside `install` / `sync`:
 
 Then inspect:
 ```sh
-vendor/bin/dune rules
-vendor/bin/dune inventory
-vendor/bin/dune doctor
+bin/dune rules
+bin/dune inventory
+bin/dune doctor
 ```
 If optional `laravel/boost` is installed in a Laravel app, publish Boost assets with default destinations and immediately reconcile with Dune (never customize Boost paths for Dune resources; delete stale manual generic copies):
 ```sh
 APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
-vendor/bin/dune sync
-vendor/bin/dune doctor
+bin/dune sync
+bin/dune doctor
 ```
 
 ## 4. Scaffolding and wiring runtime components
 
 Always preview without `--apply` first, inspect collisions, then apply:
 - **Laravel application**:
-  1. `vendor/bin/dune scaffold:app --apply`
+  1. `bin/dune scaffold:app --apply`
   2. Add `App\Platform\PlatformServiceProvider::class` once in `bootstrap/providers.php`. Never manually list `App\Features\*\FeatureServiceProvider` in `bootstrap/providers.php`.
-  3. Create features: `vendor/bin/dune scaffold:feature app <PascalCaseName> --apply`.
-  4. Reformat scaffold output if package tooling ran before editing: `vendor/bin/dune format`.
+  3. Create features: `bin/dune scaffold:feature app <PascalCaseName> --apply`.
+  4. Reformat scaffold output if package tooling ran before editing: `bin/dune format`.
 - **Focused package** (non-modular):
-  1. `vendor/bin/dune scaffold:focused <source-root> <ProviderPrefix> --apply`.
+  1. `bin/dune scaffold:focused <source-root> <ProviderPrefix> --apply`.
   2. Expose provider via Composer `extra.laravel.providers` if auto-discovered.
 - **Modular package**:
-  1. `vendor/bin/dune scaffold:package <source-root> --apply`.
+  1. `bin/dune scaffold:package <source-root> --apply`.
   2. In the package service provider:
      - Load catalog via `FeatureCatalog::load($packageRoot, '<PackageRootNamespace>', '<source-dir>')` using the package's root PSR-4 namespace (pass `__NAMESPACE__` only if the provider lives directly at that root namespace rather than under `Providers\`; 3rd parameter defaults to `'src'`, or e.g. `'lib'`).
      - Bind `ExtensionRegistry` with `$catalog['extensions']`.
@@ -99,10 +99,10 @@ Always preview without `--apply` first, inspect collisions, then apply:
      - Do not import host application classes. Verify any host-wide configuration effects through consumer tests.
 - **Synchronizing Platform templates after Dune updates**:
   ```sh
-  vendor/bin/dune scaffold:sync <source-root>
-  vendor/bin/dune scaffold:sync <source-root> --apply
-  vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format
-  vendor/bin/dune sync && vendor/bin/dune doctor
+  bin/dune scaffold:sync <source-root>
+  bin/dune scaffold:sync <source-root> --apply
+  bin/dune format && bin/dune refactor && bin/dune format
+  bin/dune sync && bin/dune doctor
   composer ci
   ```
   `scaffold:sync` replaces ONLY canonical `Platform/` template files (`FeatureCatalog`, `CatalogScanner`, `ExtensionRegistry`, `FeatureModule`, `PlatformServiceProvider`, `CacheCommand`, `ClearCommand`), leaving `feature.json`, `FeatureServiceProvider`/`FeatureModule`, and `bootstrap/providers.php` untouched.
@@ -114,7 +114,7 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    ```sh
    composer config repositories.dune vcs https://github.com/AIArmada/dune
    composer require aiarmada/dune:dev-main --dev
-   vendor/bin/dune routes:snapshot > /tmp/routes-before.json
+   bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 2. Complete sections 1–3 in order, then scaffold and wire runtime components as specified in section 4.
 3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or invalid Action/Persistence/native lifecycle model writers, unknown top-level keys, and duplicate JSON keys.
@@ -126,9 +126,9 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    - Delete superseded legacy classes/files and obsolete generic guidelines immediately.
 5. Verify parity and clean no-dev runtime:
    ```sh
-   vendor/bin/dune routes:snapshot > /tmp/routes-after.json
-   vendor/bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
-   vendor/bin/dune cache:check
+   bin/dune routes:snapshot > /tmp/routes-after.json
+   bin/dune routes:compare /tmp/routes-before.json /tmp/routes-after.json
+   bin/dune cache:check
    ```
    Complete the full gate in section 6 before final handoff.
 
@@ -137,11 +137,11 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
 From the consumer repository root, with the project's disposable test services configured, run:
 
 ```sh
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
-vendor/bin/dune sync
-vendor/bin/dune doctor
+bin/dune format
+bin/dune refactor
+bin/dune format
+bin/dune sync
+bin/dune doctor
 composer ci
 ```
 
