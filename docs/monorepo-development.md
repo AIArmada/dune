@@ -36,7 +36,7 @@ Requirements for `extra.dune.workspace.members`:
 - Each host directory must contain its own `composer.json` with valid PSR-4 mappings **and** a real `artisan` entrypoint (not a `vendor/bin/testbench` symlink).
 - `routes:snapshot [workspace-member]` and `cache:check [workspace-member]` select an exact member (use `.` for the root). Omit the member only when exactly one application exists; `dune ci` checks every discovered application.
 - You remain responsible for installing the nested host's dependencies, including its tests in your root `phpunit.xml` test suite, and starting its runtime services.
-- Dune does not write or remove CI workflows or Composer scripts. Your root workflow invokes the structural gate and reconciled tests; optional formatting/refactoring gates and runtime services remain consumer-owned.
+- Dune does not write or remove CI workflows or Composer scripts. Your root workflow invokes the full `dune check` gate and reconciled tests; optional formatting/refactoring gates and runtime services remain consumer-owned.
 
 ---
 

@@ -22,9 +22,7 @@ cat > composer.json <<'JSON'
         "laravel/framework": "^13.46.0",
         "orchestra/testbench": "^11.0",
         "larastan/larastan": "^3.16.0",
-        "laravel/pint": "^1.32.3",
-        "pestphp/pest": "^5.4.0",
-        "rector/rector": "^2.9.3"
+        "pestphp/pest": "^5.4.0"
     },
     "repositories": [
         {"type":"path","url":"packages/ledger","options":{"symlink":true,"versions":{"example/ledger":"dev-main"}}}
@@ -33,28 +31,10 @@ cat > composer.json <<'JSON'
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "extra": {"laravel": {"providers": ["Example\\Quotes\\QuotesServiceProvider"]}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
-    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "ci": ["pint --test", "rector process --dry-run", "@php vendor/bin/dune ci", "@php -r \"file_put_contents('ci-marker', 'done');\""]}
+    "scripts": {"test": ["@test:pest"], "test:pest": "pest --parallel", "ci": ["@php vendor/bin/dune ci", "@php -r \"file_put_contents('ci-marker', 'done');\""]}
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
-cat > pint.json <<'JSON'
-{"preset":"laravel","exclude":["bootstrap/cache","host/bootstrap/cache","packages/ledger/bootstrap/cache","storage/framework"]}
-JSON
-cat > rector.php <<'PHP'
-<?php
-
-use Rector\Config\RectorConfig;
-
-return RectorConfig::configure()
-    ->withPaths(array_values(array_filter([
-        __DIR__.'/app', __DIR__.'/src', __DIR__.'/routes', __DIR__.'/database', __DIR__.'/tests', __DIR__.'/config', __DIR__.'/bootstrap',
-        __DIR__.'/packages/ledger/src', __DIR__.'/packages/ledger/config', __DIR__.'/packages/ledger/database', __DIR__.'/packages/ledger/tests',
-        __DIR__.'/host/app', __DIR__.'/host/tests', __DIR__.'/host/config', __DIR__.'/host/bootstrap', __DIR__.'/host/routes', __DIR__.'/host/database',
-    ], is_dir(...))))
-    ->withSkip([__DIR__.'/bootstrap/cache/*', __DIR__.'/host/bootstrap/cache/*', __DIR__.'/packages/ledger/bootstrap/cache/*'])
-    ->withPhpSets();
-PHP
-
 cat > packages/ledger/composer.json <<'JSON'
 {
     "name": "example/ledger",
@@ -360,9 +340,6 @@ grep -F 'vendor/bin/dune rules' AGENTS.md
 php -r '$scripts = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR)["scripts"]; if ($scripts["test"] !== ["@test:pest"] || $scripts["test:pest"] !== "pest --parallel") { exit(1); }'
 test ! -e .github/workflows/dune.yml
 grep -F '%currentWorkingDirectory%/packages/ledger/config' .dune/phpstan.neon
-vendor/bin/pint
-vendor/bin/rector process
-vendor/bin/pint
 vendor/bin/dune sync
 vendor/bin/dune doctor
 mkdir bootstrap/cache
@@ -389,9 +366,6 @@ $file = "phpunit.xml";
 $content = str_replace("</testsuites>", "<testsuite name=\"Ledger\"><directory>packages/ledger/tests</directory></testsuite></testsuites>", file_get_contents($file));
 file_put_contents($file, $content);
 '
-vendor/bin/pint
-vendor/bin/rector process
-vendor/bin/pint
 vendor/bin/dune sync
 vendor/bin/dune doctor
 composer ci
@@ -559,9 +533,6 @@ php -r '$file = "phpunit.xml"; file_put_contents($file, str_replace("</testsuite
 composer dump-autoload --no-interaction
 export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
 vendor/bin/dune sync
-vendor/bin/pint
-vendor/bin/rector process
-vendor/bin/pint
 vendor/bin/dune doctor
 vendor/bin/dune inventory > host-inventory.json
 php -r '$rows = json_decode(file_get_contents("host-inventory.json"), true, 512, JSON_THROW_ON_ERROR); if (count($rows) !== 3 || !in_array("host/app", array_column($rows, "path"), true)) { exit(1); }'

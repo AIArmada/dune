@@ -47,7 +47,7 @@ Dune runs Level 8 analysis itself in each observed Composer context; consumer an
 ## Documentation
 
 ### Guides for Engineers
-- [Architecture](docs/architecture.md) — layer responsibilities and dependency direction
+- [Architecture](docs/architecture.md) — feature boundaries, optional layout and limits of proof
 - [Architectural rules](docs/architectural-rules.md) — every rule ID, trigger, and remediation
 - [Resource ownership](docs/resource-ownership.md) — `feature.json` manifests, PHPStan ownership resolution, resource scope and unresolved evidence
 - [Application development](docs/application-development.md) — Laravel app setup, native HTTP route registration, console commands, and optimization parity
@@ -73,7 +73,7 @@ The mandatory static gate is `vendor/bin/dune check`; full acceptance is `vendor
 - **Laravel Applications:** Register ordinary feature providers in `bootstrap/providers.php` or compose them in an existing application provider. Optional `scaffold:feature app <Name> --apply` creates a native provider and feature metadata; verify route/cache parity with `vendor/bin/dune cache:check`.
 - **Focused & Modular Packages:** Recognized when `artisan` is absent or symlinked to Testbench. Compose native providers using Composer package discovery and Laravel registration. Optional `scaffold:focused` and `scaffold:feature` create source templates without a runtime catalog.
 - **Composer Monorepos:** Install Dune once at the root. Declare extra workspace members using `extra.dune.workspace.members`, including nested Laravel applications. Independent Composer contexts may reuse a namespace; declare deployment domains for independent resource owners. Move test namespaces to `autoload-dev` and keep database factories/seeders in canonical paths.
-- **Consumer-owned CI:** Configure your own workflow, services, database isolation and application keys. Invoke `vendor/bin/dune ci` or explicit architecture and reconciled test commands from that workflow.
+- **Consumer-owned CI:** Configure your own workflow, services, database isolation and application keys. Invoke `vendor/bin/dune ci`, or `check`, reconciled tests and applicable native cache checks explicitly.
 
 ---
 
@@ -87,7 +87,7 @@ php bin/dune install
 composer ci
 ```
 
-Dune also ships a repository-only agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) across separate trial workspaces using pre- and post-execution SHA-256 tree digests. Because the harness invokes the adapter directly with its working directory set to the workspace, external sandboxing (container/VM filesystem and network isolation) must be enforced by the caller or adapter:
+The source repository also contains an agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) across separate trial workspaces using pre- and post-execution SHA-256 tree digests. Because the harness invokes the adapter directly with its working directory set to the workspace, external sandboxing (container/VM filesystem and network isolation) must be enforced by the caller or adapter:
 
 ```sh
 php tools/evaluation/run.php prepare /tmp/experiment 5 model-a model-b
@@ -95,6 +95,6 @@ php tools/evaluation/run.php run /tmp/experiment /absolute/path/to/agent-adapter
 php tools/evaluation/run.php score /tmp/experiment
 ```
 
-See [README notes on verification](docs/testing-and-ci.md) and run `bash tests/evaluation-smoke.sh` to verify the deterministic evaluation harness locally. (The smoke run exercises harness orchestration only; cross-model efficacy judgments remain out of scope.)
+See [verification notes](docs/testing-and-ci.md) and run `bash tests/evaluation-smoke.sh` to verify the deterministic evaluation harness locally. (The smoke run exercises harness orchestration only; cross-model efficacy judgments remain out of scope.)
 
 License: [MIT](LICENSE)

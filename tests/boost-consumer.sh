@@ -14,8 +14,6 @@ cat > composer.json <<'JSON'
     "require": {"php": "^8.6", "laravel/framework": "^13.46.0"},
     "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*"},
     "autoload": {"psr-4": {"App\\": "app/"}},
-    "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
-    "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
     "scripts": {
         "post-autoload-dump": ["@php artisan package:discover --ansi"]
     }

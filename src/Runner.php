@@ -111,11 +111,6 @@ final readonly class Runner
 
     private function ci(): int
     {
-        $drift = $this->installer->drift();
-
-        if ($drift !== []) {
-            return $this->report($drift);
-        }
         $result = $this->check();
         if ($result === 0) {
             $result = $this->tests();

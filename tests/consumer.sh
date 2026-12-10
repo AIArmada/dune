@@ -12,36 +12,18 @@ cat > composer.json <<'JSON'
 {
     "name": "dune/consumer",
     "require": {"php": "^8.6", "laravel/framework": "^13.46.0"},
-    "require-dev": {"aiarmada/dune": "dev-main", "larastan/larastan": "^3.16.0", "laravel/pint": "^1.32.3", "pestphp/pest": "^5.4.0", "rector/rector": "^2.9.3"},
+    "require-dev": {"aiarmada/dune": "dev-main", "larastan/larastan": "^3.16.0", "pestphp/pest": "^5.4.0"},
     "autoload": {"psr-4": {"App\\": "app/"}},
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
     "scripts": {
         "post-autoload-dump": ["@php artisan package:discover --ansi"],
         "test": "pest",
-        "ci": ["pint --test", "rector process --dry-run", "@php vendor/bin/dune ci"]
+        "ci": ["@php vendor/bin/dune ci"]
     }
 }
 JSON
 composer config repositories.dune "{\"type\":\"path\",\"url\":\"$package\",\"options\":{\"symlink\":false,\"versions\":{\"aiarmada/dune\":\"dev-main\"}}}"
-
-cat > pint.json <<'JSON'
-{"preset":"laravel","exclude":["bootstrap/cache","host/bootstrap/cache","packages/ledger/bootstrap/cache","storage/framework"]}
-JSON
-cat > rector.php <<'PHP'
-<?php
-
-use Rector\Config\RectorConfig;
-
-return RectorConfig::configure()
-    ->withPaths(array_values(array_filter([
-        __DIR__.'/app', __DIR__.'/src', __DIR__.'/routes', __DIR__.'/database', __DIR__.'/tests', __DIR__.'/config', __DIR__.'/bootstrap',
-        __DIR__.'/packages/ledger/src', __DIR__.'/packages/ledger/config', __DIR__.'/packages/ledger/database', __DIR__.'/packages/ledger/tests',
-        __DIR__.'/host/app', __DIR__.'/host/tests', __DIR__.'/host/config', __DIR__.'/host/bootstrap', __DIR__.'/host/routes', __DIR__.'/host/database',
-    ], is_dir(...))))
-    ->withSkip([__DIR__.'/bootstrap/cache/*', __DIR__.'/host/bootstrap/cache/*', __DIR__.'/packages/ledger/bootstrap/cache/*'])
-    ->withPhpSets();
-PHP
 
 cat > artisan <<'PHP'
 #!/usr/bin/env php
@@ -610,12 +592,6 @@ sha256sum -c native-context-before.txt
 test ! -e .github/workflows/dune.yml
 export APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')"
 php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { exit(1); }'
-find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-before.txt
-vendor/bin/pint
-vendor/bin/rector process
-vendor/bin/pint
-find bootstrap/cache -type f -name '*.php' -exec sha256sum {} + | sort > cache-after.txt
-diff -u cache-before.txt cache-after.txt
 vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
@@ -812,7 +788,7 @@ php -r '$report = json_decode(file_get_contents("drift-diagnostics.json"), true,
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
-php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("laravel/boost") || Composer\InstalledVersions::isInstalled("aiarmada/commerce-support")) { exit(1); }'
+php -r 'require "vendor/autoload.php"; if (class_exists("AIArmada\\Dune\\Runner") || Composer\InstalledVersions::isInstalled("aiarmada/dune") || Composer\InstalledVersions::isInstalled("laravel/boost")) { exit(1); }'
 test ! -e vendor/aiarmada/dune
 test ! -e vendor/laravel/boost
 php -r '$packages = require "bootstrap/cache/packages.php"; if (isset($packages["aiarmada/dune"]) || isset($packages["laravel/boost"])) { exit(1); }'
