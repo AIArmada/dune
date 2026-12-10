@@ -44,10 +44,10 @@ final readonly class DiagnosticRules
         ],
         'feature-private' => [
             'risk' => 'semantic',
-            'remediation' => 'Use the owning feature public Api; preserve its native Laravel contracts and bind the existing implementation where needed.',
+            'remediation' => 'Use the owning feature public Api or an intentional explicit export; preserve native Laravel contracts.',
             'correct_example' => 'Consumer depends on Billing\\Api\\InvoiceIssuer.',
             'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
-            'forbidden' => 'Do not duplicate implementation or reference private classes in another feature.',
+            'forbidden' => 'Do not duplicate implementation or export a private class merely to evade a boundary.',
         ],
         'layer-direction' => [
             'risk' => 'semantic',
