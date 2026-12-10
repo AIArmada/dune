@@ -32,12 +32,13 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | `no-suppression` | `@phpstan-ignore`, `@psalm-suppress`, `phpcs:ignore`, `phpcs:disable`, `@skip`, `@incomplete`, PHPUnit `markTestSkipped()`/`markTestIncomplete()`, or Pest `->only()`, `->skip*()`, `->todo()` | Fix the underlying diagnostic or test setup instead of hiding it. |
 | `feature-map` | Missing/malformed `verify/feature-map/*.md` structure, empty sections, HTML-comment-only content, unclosed top-level code fences, missing `Preconditions:` + instructions, or symlinks | Include all four required H2 headings cleanly; see [Testing and CI](testing-and-ci.md). |
 
-### PHPStan ownership, transactions, schema, and SQL rules
+### PHPStan ownership, schema, and SQL rules
+
+Native transaction placement is not an architecture rule. Preserve atomicity, actual connection identity and rollback behavior; writes inside transactions are still analyzed.
 
 | Identifier | What triggers it | How to fix it |
 | --- | --- | --- |
 | `architecture.writeOwner` | Durable write from an undeclared/foreign class, unresolved/retargeted target (`from`/`setQuery`/`setModel`/`setTable`/`setTouchedRelations`/`withGlobalScope`/`getQuery()->from()`), unsafe conditional callback (`when`/`unless`/`tap`/`pipe`), `BelongsToMany` pivot create/save, mutable/non-final/`$touches` model, recognized live connection/grammar prefix retargeting (`setTablePrefix()`, `withoutTablePrefix()`, `setQueryGrammar()`, `setSchemaGrammar()`) calls/captures, `flush`/`clear`/`flushLocks`/`flushdb`/`flushall`, mutating SQL masquerading as read, recognized indirect durable callable invocation/capture, or direct PDO call | Execute general mutations in a declared `Actions/` or `Persistence/` owner; declared final lifecycle models may invoke only matching native parent methods on their own tables. Use explicit owned models, chained literal `DB::table('...')`, named `Cache::store('...')`, or known `Storage::disk('...')` targets. For known targets use `dune inventory <resource>` to find the existing owning feature, manifest and writer; delegate foreign writes through the owning public API. See [Resource ownership](resource-ownership.md). |
-| `architecture.transactionOwner` | Database transaction outside `Actions/` or the exact declared native same-model lifecycle `transaction()` form | Move domain transaction boundaries into owning `Actions/`; only a declared final model's native save/delete override may use a same-connection inline native lifecycle callback. Manual transaction control remains Action-only. |
 | `architecture.schemaMutation` | `Schema::*` / `SchemaBuilder` mutations or raw DDL SQL outside canonical `Migration` subclass files in `database/migrations/` or `Database/Migrations/` | Move schema changes into standard `extends Illuminate\Database\Migrations\Migration` migration files. |
 | `architecture.rawSql` | Non-constant SQL string or expression passed to raw SQL methods, `*Raw()` calls, `rawValue()`, `selectExpression()`, `fromQuery()`, or `new Expression(...)` | Use a static constant SQL template and pass all variable data via parameter bindings. |
 

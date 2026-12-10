@@ -604,7 +604,7 @@ PHP;
     });
 });
 
-it('rejects non-lifecycle writes and model transactions even from declared lifecycle models', function (): void {
+it('rejects non-lifecycle writes while permitting native model transaction placement', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -635,7 +635,7 @@ PHP;
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner', 'architecture.transactionOwner']);
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner']);
     });
 });
 
@@ -668,7 +668,7 @@ PHP;
     });
 });
 
-it('denies native lifecycle transactions when either connection accessor is overridden', function (): void {
+it('does not assume native lifecycle write targets when connection accessors are overridden', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -715,12 +715,12 @@ PHP, $override, $model);
             $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
             expect($process->isSuccessful())->toBeFalse()
-                ->and(array_column($messages, 'identifier'))->toContain('architecture.transactionOwner', 'architecture.writeOwner');
+                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner');
         });
     }
 });
 
-it('rejects native parent mutations and transactions injected by traits even when a model declares another valid lifecycle', function (): void {
+it('continues checking native parent mutations inside trait transactions', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -738,7 +738,7 @@ PHP;
             'app/Features/Billing/Models/Invoice.php' => $model,
             'app/Features/Billing/Models/ImportedSave.php' => $trait,
             'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
-        ]), function (Project $project) use ($body): void {
+        ]), function (Project $project): void {
             expect(new Architecture($project)->check())->toBe([]);
             new Installer($project)->install();
             $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php', 'app/Features/Billing/Models/ImportedSave.php'], $project->root);
@@ -747,9 +747,6 @@ PHP;
             $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
             expect($process->isSuccessful())->toBeFalse()
                 ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner');
-            if (str_contains($body, 'transaction')) {
-                expect(array_column($messages, 'identifier'))->toContain('architecture.transactionOwner');
-            }
         });
     }
 });
@@ -905,7 +902,7 @@ it('invalidates PHPStan ownership metadata when only the manifest changes', func
     });
 });
 
-it('enforces action-owned transaction boundaries and migration-only schema mutations', function (): void {
+it('permits native transaction placement while enforcing migration-only schema mutations', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Issue { public function run(ConnectionInterface $db): void { $db->transaction(static fn (): int => 1); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\PostgresBuilder; final readonly class Bad { public function run(ConnectionInterface $db, PostgresBuilder $schema): void { $db->transaction(static fn (): int => 1); $schema->drop("invoices"); $schema->dropAllTypes(); $schema->createDatabase("unowned"); $schema->dropDatabaseIfExists("unowned"); } }',
@@ -916,8 +913,8 @@ it('enforces action-owned transaction boundaries and migration-only schema mutat
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
-            ->and($report['totals']['file_errors'])->toBe(6)
-            ->and($process->getOutput())->toContain('architecture.transactionOwner', 'architecture.schemaMutation', 'auxiliary database files');
+            ->and($report['totals']['file_errors'])->toBe(5)
+            ->and($process->getOutput())->toContain('architecture.schemaMutation', 'auxiliary database files');
     });
 });
 
@@ -1762,7 +1759,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
     });
 });
 
-it('requires auxiliary database files to delegate recognized writes and transactions without blocking owned actions or migrations', function (): void {
+it('checks recognized auxiliary writes without imposing transaction placement', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
         'database/seeders/GoodSeeder.php' => '<?php declare(strict_types=1); use App\\Features\\Billing\\Actions\\Issue; use Illuminate\\Database\\Query\\Builder; function seed_owned(Issue $issue, Builder $query): void { $issue->run($query); }',
@@ -1777,8 +1774,8 @@ it('requires auxiliary database files to delegate recognized writes and transact
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
-            ->and($report['totals']['file_errors'])->toBe(3)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'architecture.transactionOwner', 'BadSeeder.php', 'BadFactory.php')
+            ->and($report['totals']['file_errors'])->toBe(2)
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'BadSeeder.php', 'BadFactory.php')
             ->and($process->getOutput())->not->toContain('GoodSeeder.php', 'seed_initial.php', 'Issue.php');
     });
 });

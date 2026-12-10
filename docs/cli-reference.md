@@ -17,7 +17,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `lint` | — | Checks code formatting with Pint (`--test`) and runs Rector (`--dry-run`). |
 | `format` | — | Applies Pint code style formatting across project and quality paths. |
 | `refactor` | — | Applies automated Rector upgrades configured in `.dune/rector.php`. |
-| `analyse` | — | Runs PHPStan level 8 + Larastan with Dune's write-ownership, transaction, schema, and raw-SQL rules. |
+| `analyse` | — | Runs PHPStan level 8 + Larastan with Dune's write-ownership, schema, and raw-SQL rules. |
 | `check` | — | Runs the full mandatory static gate (`architecture`, `lint`, `analyse`, and `verify:map` when present). |
 | `tests` | — | Runs Pest with strict flags (`--no-tia`, `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, `--fail-on-empty-test-suite`) and JUnit identity reconciliation. |
 | `ci` | — | Executes `composer test` (with root `COMPOSER` pinned and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` when an application directory exists. |

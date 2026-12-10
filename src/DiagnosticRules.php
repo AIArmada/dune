@@ -84,13 +84,6 @@ final readonly class DiagnosticRules
             'incorrect_example' => '@phpstan-ignore or a skipped test.',
             'forbidden' => 'Do not alter test selection, assertions or analysis scope to manufacture a pass.',
         ],
-        'architecture.transactionOwner' => [
-            'risk' => 'semantic',
-            'remediation' => 'Own domain transactions in Actions; only the existing narrowly permitted declared native same-model lifecycle boundary qualifies.',
-            'correct_example' => 'An owning Action invokes DB::transaction with its existing operation.',
-            'incorrect_example' => 'A transaction in a Query or route file.',
-            'forbidden' => 'Do not split atomic operations, change connection or bypass rollback and after-commit semantics.',
-        ],
         'architecture.schemaMutation' => [
             'risk' => 'semantic',
             'remediation' => 'Place schema changes in the canonical Migration subclass and directory; keep runtime writes separate.',

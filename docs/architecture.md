@@ -28,7 +28,7 @@ app/ (or src/)
 ├── Features/<Feature>/
 │   ├── feature.json      # Manifest: schema, name, owns, extensions
 │   ├── Api/              # Public contracts and domain values
-│   ├── Actions/          # Use-cases (own domain transactions)
+│   ├── Actions/          # Use-cases (native transactions where needed)
 │   ├── Persistence/      # Concrete repository/store/table write helpers
 │   ├── Queries/          # Read-only queries (must never mutate durable state)
 │   ├── Models/           # Final Eloquent models; declared native lifecycle if required
@@ -44,10 +44,10 @@ app/ (or src/)
 | --- | --- | --- |
 | **Platform** | Generic module discovery, extension registry, `platform:cache` / `platform:clear` | Importing any concrete `Features\*`, `Host\*`, or `Drivers\*` type |
 | **Api / Shared Contracts / Data** | Public contracts, values, native Laravel types and owning feature entry surfaces | Direct dependencies on another feature's private classes |
-| **Actions** | Use-case orchestration classes; `DB::transaction()` boundaries | Resolving dependencies via `app()`/`resolve()`/`Container` |
+| **Actions** | Use-case orchestration classes; native `DB::transaction()` where appropriate | Resolving dependencies via `app()`/`resolve()`/`Container` |
 | **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Calling foreign feature resources or bypassing declared writers |
-| **Models** | `final` Eloquent models declaring literal `$table` (or finite config `match` in packages), relationships, casts; explicitly declared native parent lifecycle and inline same-connection local transaction only when needed | Mutating `$table`, overriding `setTable()`, `getTouchedRelations`/`setTouchedRelations`/`touches`/`touchOwners`/`$touches`, mass-mutating `$guarded = []` (in apps) |
-| **EntryPoints** | Request validation, authorization, invoking Actions/Queries, HTTP/UI response mapping | Direct durable writes or transaction orchestration outside Actions |
+| **Models** | `final` Eloquent models declaring literal `$table` (or finite config `match` in packages), relationships, casts; explicitly declared native parent lifecycle and inline same-connection local transaction when needed | Mutating `$table`, overriding `setTable()`, `getTouchedRelations`/`setTouchedRelations`/`touches`/`touchOwners`/`$touches`, mass-mutating `$guarded = []` (in apps) |
+| **EntryPoints** | Request validation, authorization, invoking Actions/Queries, HTTP/UI response mapping | Unpermitted durable writes |
 | **Host / Drivers** | Third-party SDKs, HTTP clients, `Filesystem`, `Process`, native `exec`/backticks | Importing feature internals; direct `Drivers\` usage outside canonical `*ServiceProvider.php` |
 
 ---

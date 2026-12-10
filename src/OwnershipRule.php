@@ -366,32 +366,15 @@ final class OwnershipRule implements Rule
             }
         }
 
-        $transaction = in_array($method, self::TRANSACTION_METHODS, true) && $connection;
-        $schema = in_array($method, self::SCHEMA_METHODS, true) && $schemaReceiver;
-        if ($schema && preg_match('~^database/~', $auxiliary)) {
-            return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
+        if (in_array($method, self::TRANSACTION_METHODS, true) && $connection) {
+            return [];
         }
-        if ($transaction || $schema) {
-            foreach ($this->catalogs->catalogs as $catalog) {
-                $path = $catalog->source['path'].'/';
-                if (! str_starts_with($relative, $path)) {
-                    continue;
-                }
-                $local = substr($relative, strlen($path));
-                if ($schema) {
-                    return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
-                }
-                if (! preg_match('~^(Features/[^/]+/)?Actions/~', $local) && ! $this->nativeLifecycleTransaction($node, $scope, $catalog)) {
-                    return [RuleErrorBuilder::message('Database transaction boundaries belong in Actions. Only an explicitly declared, same-model native lifecycle transaction also qualifies.')->identifier('architecture.transactionOwner')->build()];
-                }
-
-                return [];
+        if (in_array($method, self::SCHEMA_METHODS, true) && $schemaReceiver) {
+            if (preg_match('~^database/~', $auxiliary)) {
+                return [RuleErrorBuilder::message('Schema mutations belong in migrations, not auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
             }
-            if (preg_match('~^database/~', $auxiliary) === 1) {
-                return [RuleErrorBuilder::message('Auxiliary database files must delegate transaction boundaries to owning Actions.')->identifier('architecture.transactionOwner')->build()];
-            }
-            if (preg_match('~^(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
-                return [RuleErrorBuilder::message('Transaction and schema operations must not run in route, configuration or bootstrap files.')->identifier($schema ? 'architecture.schemaMutation' : 'architecture.transactionOwner')->build()];
+            if ($inRuntime) {
+                return [RuleErrorBuilder::message('Schema mutations belong in migrations, not runtime source.')->identifier('architecture.schemaMutation')->build()];
             }
 
             return [];
@@ -832,18 +815,6 @@ final class OwnershipRule implements Rule
         }
 
         return new ObjectType($class->getName());
-    }
-
-    private function nativeLifecycleTransaction(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope, Catalog $catalog): bool
-    {
-        $class = $this->nativeLifecycleClass($scope);
-        $function = $scope->getFunction();
-        if (! $node instanceof Node\Expr\MethodCall || $scope->isInAnonymousFunction() || $class === null || ! isset($catalog->nativeLifecycleWriters[$class->getName()]) || ! $this->usesNativeConnection($class) || ! $function instanceof MethodReflection || $function->isStatic() || ! NativeLifecycle::isTransaction($node, strtolower($function->getName()))) {
-            return false;
-        }
-        $tables = $this->modelTables($class->getName());
-
-        return $tables !== [] && array_diff($tables, $catalog->writers[$class->getName()] ?? []) === [];
     }
 
     private function receiverType(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): Type

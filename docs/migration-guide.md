@@ -35,7 +35,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 4. **Resolve static diagnostics by root cause, one capability at a time.**
    - Establish an explicit public `Api/` for cross-feature callers; preserve native Laravel types and existing contracts.
    - Extract external SDKs, HTTP clients, `Filesystem`, and `Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts in `Shared/Contracts/` or `Contracts/`.
-   - Move domain transactions and general durable mutations into `Actions/` and `Persistence/`; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides. Preserve contracts and tests. Apply the [source comment review](../resources/boost/skills/dune-development/references/rules-and-remediation.md#source-comment-review) to the migration diff.
+   - Keep native transaction placement and preserve connection semantics; move general durable mutations into `Actions/` and `Persistence/` only when required by the existing ownership gate; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides. Preserve contracts and tests. Apply the [source comment review](../resources/boost/skills/dune-development/references/rules-and-remediation.md#source-comment-review) to the migration diff.
    - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
 
 5. **Synchronize agent context atomically.**
