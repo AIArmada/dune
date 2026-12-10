@@ -8,7 +8,7 @@ This is the canonical post-require adoption protocol for human developers and co
 
 1. Classify the repository and normalize its Composer, CI and test layout (sections 1–2). For an existing project, record a clean Git baseline and, for a Laravel host, capture the existing route snapshot before changing runtime code (section 5).
 2. Preview and execute Dune installation, then read the published skill and its references; inspect rules, inventory and doctor (section 3).
-3. Preview and apply the applicable runtime scaffolds, wire their providers and create manifests (section 4). For existing repositories, migrate capabilities and delete superseded implementations (section 5).
+3. Optionally preview and apply applicable native scaffolds, wire providers and create manifests (section 4). For existing repositories, migrate capabilities and delete superseded implementations (section 5).
 4. Fix confirmed violations at their root cause and verify unknown evidence; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
 5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or a consumer's `composer test` alone.
 
@@ -50,7 +50,7 @@ Before running `bin/dune install`:
 4. PHPUnit configuration (`phpunit.xml` or `phpunit.xml.dist`):
    - Remove `defaultTestSuite` and `<groups>` filters.
    - For Laravel / Testbench CI, configure isolated disposable test services, database targets and application keys in your consumer-owned workflow. Verify the required database version and connection before destructive tests.
-5. Optionally define a `dune:prepare` Composer script and invoke `bin/dune ci:prepare` explicitly in your workflow.
+5. Prepare test services and any custom setup directly in the consumer workflow. Dune does not wrap consumer preparation scripts.
 
 ## 3. Initial setup sequence & agent resource sync
 
@@ -101,7 +101,7 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
 4. Migrate one capability at a time:
    - Establish the owning feature's public `Api/` or declare exact feature-relative PHP class files in `exports`; preserve native Laravel contracts. Public access does not authorize foreign writes.
    - Keep native external I/O and dependency injection in their appropriate existing locations; enforce proven feature boundaries, not directory-based SDK restrictions.
-   - Move general DB/Store/Cache writes into `Actions/` or `Persistence/`, preserve native transaction placement, connection identity and rollback; use declared final native model lifecycle only for required native save/delete invariants, do not remove native model overrides or guards to satisfy static syntax policy. The current write proof limitations remain pending rectification.
+   - Keep writes in their owning feature using native Eloquent, query builders, stores and services. Preserve transaction placement, connection identity, rollback, model overrides and guards. Correct confirmed foreign writes; verify unresolved targets with real tests. No mandatory writer directory, final model or manual SQL conversion.
    - Preserve native HTTP and console registration and authorization; use runtime route comparison and consumer tests.
    - Delete superseded legacy classes/files and obsolete generic guidelines immediately.
 5. Verify parity and clean no-dev runtime:
@@ -122,7 +122,7 @@ bin/dune doctor
 bin/dune ci
 ```
 
-Install Pest explicitly for reconciled tests; optional Larastan supports Laravel inference. Run the consumer's own ordinary PHPStan, formatting and refactoring checks separately using its native configuration.
+Install Pest explicitly for reconciled tests; optional Larastan supports Laravel inference. Dune enforces native PHPStan Level 8 in each observed Composer context with only `missingType.generics` ignored; do not lower levels, add ignores, exclude sources or rely on consumer baselines. Run consumer-owned formatting and refactoring directly.
 
 `bin/dune ci` runs the mandatory static and full strict test gates and Laravel cache parity where applicable. `composer test` is useful during development, but is not the complete adoption gate. For external distributed CI, also require all shard receipts to reconcile against the full discovered inventory. Run applicable `verify:map` and `verify:run <journey>` checks and compare pre/post migration route snapshots where a Laravel host exists. Route parity alone is not behavioral proof.
 

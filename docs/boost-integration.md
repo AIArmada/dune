@@ -79,4 +79,4 @@ Run `vendor/bin/dune sync && vendor/bin/dune doctor` after every `php artisan bo
 
 ## Agent context and verification
 
-Keep startup guidance focused on decisions agents need early. Put detailed procedures in linked references and include the space needed for complete instructions. Dune publishes the full resource contents. Run `vendor/bin/dune rules`, `vendor/bin/dune check`, `vendor/bin/dune coverage`, and `vendor/bin/dune ci` to verify compliance. Keep credentials out of agent files and verification evidence.
+Keep startup guidance focused on decisions agents need early. Put detailed procedures in linked references and include the space needed for complete instructions. Dune publishes the full resource contents. Use `vendor/bin/dune rules` and `coverage` to inspect rules and limitations; `vendor/bin/dune ci` runs the mandatory checks, including PHPStan Level 8. Keep credentials out of agent files and verification evidence.

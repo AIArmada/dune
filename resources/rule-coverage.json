@@ -9,7 +9,7 @@
   "rules": [
     {
       "id": "feature-manifest",
-      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest",
+      "source": "docs/resource-ownership.md",
       "requirement": "Feature identity, unique logical resources and intentional public exports",
       "status": "enforced",
       "enforcement": [
@@ -23,7 +23,7 @@
     },
     {
       "id": "feature-isolation",
-      "source": ".ai/rules/features.md § Models Stay Private & Explicit",
+      "source": "docs/architectural-rules.md",
       "requirement": "Feature-to-feature access restricted to owning Api or explicit public export",
       "status": "partial",
       "enforcement": [
@@ -39,7 +39,7 @@
     },
     {
       "id": "resource-ownership",
-      "source": ".ai/rules/features.md § Owned Capability Folder & Manifest; DUNE-UNIVERSAL-SPEC.md § 2",
+      "source": "docs/resource-ownership.md",
       "requirement": "Unique resource ownership within each deployment domain and confirmed foreign mutation detection",
       "status": "partial",
       "enforcement": [
@@ -57,7 +57,7 @@
     },
     {
       "id": "transaction-integrity",
-      "source": "Laravel-native rectification contract",
+      "source": "docs/resource-ownership.md",
       "requirement": "Preserve transaction, connection, rollback and authorization semantics",
       "status": "judgment",
       "enforcement": [],
@@ -70,7 +70,7 @@
     },
     {
       "id": "route-registration",
-      "source": "Laravel-native rectification contract",
+      "source": "docs/application-development.md",
       "requirement": "Preserve native Laravel route registration and resolved route behavior",
       "status": "judgment",
       "enforcement": [],
@@ -83,7 +83,7 @@
     },
     {
       "id": "native-cache-parity",
-      "source": ".ai/rules/platform-core.md",
+      "source": "docs/application-development.md; docs/cli-reference.md",
       "requirement": "Native Laravel route/config cache parity",
       "status": "partial",
       "enforcement": [
@@ -97,7 +97,7 @@
     },
     {
       "id": "package-host",
-      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md",
+      "source": "docs/package-development.md",
       "requirement": "Reusable packages do not depend on host application classes",
       "status": "partial",
       "enforcement": [
@@ -111,7 +111,7 @@
     },
     {
       "id": "ownership-uncertainty",
-      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
+      "source": "docs/resource-ownership.md",
       "requirement": "Expose unresolved durable mutation evidence separately from confirmed violations",
       "status": "partial",
       "enforcement": [
@@ -125,7 +125,7 @@
     },
     {
       "id": "suppression-comments",
-      "source": "Dune verification integrity",
+      "source": "docs/architectural-rules.md; source comment review",
       "requirement": "Detect analysis and test suppression directives",
       "status": "partial",
       "enforcement": [
@@ -138,8 +138,8 @@
     },
     {
       "id": "toolchain",
-      "source": ".ai/rules/verification-and-hygiene.md § Proof Before Done; user requirement",
-      "requirement": "Explicit development checks, consumer-owned CI orchestration and reconciled test execution",
+      "source": "docs/testing-and-ci.md; explicit consumer Level 8 requirement",
+      "requirement": "Mandatory native PHPStan Level 8 with sole missingType.generics exception, consumer-owned CI and reconciled tests",
       "status": "partial",
       "enforcement": [
         "dune:check",
@@ -149,13 +149,15 @@
         "tests/ArchitectureTest.php",
         "tests/consumer.sh",
         "tests/TestInventoryTest.php",
-        "tests/package-consumer.sh"
+        "tests/package-consumer.sh",
+        "tests/QualitySeparationTest.php",
+        "tests/context-isolation.sh"
       ],
-      "limitation": "The managed PHPStan profile enables only Dune custom-rule analysis rather than prescribing an ordinary PHPStan level or ignore list. Consumer quality configuration, tool selection and versions are independent; optional Pest must be installed by consumers of reconciled test commands. Dune does not create or alter Composer scripts or workflows. The explicit Dune CI command invokes check and fully reconciled tests directly; consumer-owned custom steps remain independent. Test/CI process timeout is disabled; opt-in parallelism uses automatic Pest worker allocation or a positive integer of explicitly selected workers with consumer-owned state isolation. Test impact analysis is explicitly disabled in discovery and execution. Selected-test XML and Pest original metadata (normalized relative to the canonical project root) require every concrete or Pest-call test file while exempting declaration-only abstract test base classes; discovery rejects empty suites and successful execution reconciles loaded and discovered method/dataset (and library-level PHPT) identities against JUnit results, while on Pest 5.4 unsharded `vendor/bin/dune tests` throws `Not an instance of TestMethod` in JUnit on `.phpt` files and sharded `tests:shard` exits `0` while omitting them from JUnit (causing `tests:reconcile` to report zero executions), so consumer suites executed via Dune use *Test.php files; default-suite/group filters, recognizable focus/skip declarations, skipped/incomplete/risky/empty suites fail. Arbitrary custom plugins and semantic coverage are outside proof. Production autoload requires unambiguous canonical PSR-4 roots; files/classmaps must stay inside them without non-PHP executable extensions; canonical database factories/seeders are auxiliary, test mappings belong in autoload-dev. Unsafe paths, symlinked JSON and PSR-0 fail. Dry-run is non-mutating; architecture bootstrap cache exclusions are stable and optional Larastan inclusion checks the installed extension or actual extension registration; canonical project/package config and manifest-backed feature Config directories are discovered without importing arbitrary consumer PHPStan configuration; env is allowed in canonical project/package and manifest-backed feature Config files. Composer manifests and workflows are preserved byte for byte. Test services, disposable database and app keys, dependencies and CI permissions are consumer-owned. Dune's integration workflow tests PostgreSQL 19."
+      "limitation": "Dune generates an independent Level 8 profile with only missingType.generics ignored (unmatched exemption for that identifier only), plus Dune custom rules. It analyzes discovered production and canonical auxiliary PHP paths in every observed Composer context; generated caches and the separate reconciled Pest suite are not type-checked by this gate. No consumer baseline, exclusion or additional ignore is imported. Installed Larastan is used when available. Composer scripts, formatting, refactoring, dependencies, services and CI remain consumer-owned. Test discovery and execution use strict Pest flags, identity reconciliation and explicit worker forwarding; arbitrary plugin behavior and semantic coverage are outside proof. Missing analysis context, altered managed files, omitted test identities, failed or incomplete evidence block."
     },
     {
       "id": "conversion-routes",
-      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "source": "docs/application-development.md; bootstrap-and-conversion.md",
       "requirement": "Preserve route signatures across conversions",
       "status": "enforced",
       "enforcement": [
@@ -170,7 +172,7 @@
     },
     {
       "id": "conversion-runtime",
-      "source": ".ai/skills/laravel-dune-convert/references/migration-playbook.md",
+      "source": "docs/testing-and-ci.md; bootstrap-and-conversion.md",
       "requirement": "Factories, policies, morph maps, job/listener registration and migrations preserve behavior",
       "status": "judgment",
       "enforcement": [],
@@ -182,7 +184,7 @@
     },
     {
       "id": "feature-map",
-      "source": ".ai/skills/laravel-dune-verify/SKILL.md § 3; DUNE-UNIVERSAL-SPEC.md § 6",
+      "source": "docs/testing-and-ci.md",
       "requirement": "Four-H2 feature map structure",
       "status": "enforced",
       "enforcement": [
@@ -197,8 +199,8 @@
     },
     {
       "id": "verification-harness",
-      "source": ".ai/skills/laravel-dune-verify/SKILL.md §§ 2,4",
-      "requirement": "Launch/doctor/drive/evidence/cleanup and read-only second-view proof",
+      "source": "docs/testing-and-ci.md",
+      "requirement": "Explicit journey execution, fresh evidence and guaranteed cleanup",
       "status": "partial",
       "enforcement": [
         "verify:run"
@@ -211,7 +213,7 @@
     },
     {
       "id": "boost",
-      "source": ".ai/skills/laravel-dune-package/references/package-architecture.md; official Boost third-party convention",
+      "source": "docs/boost-integration.md; Laravel Boost package discovery convention",
       "requirement": "Ship minimal guidelines and on-demand skills",
       "status": "partial",
       "enforcement": [
@@ -223,11 +225,11 @@
         "tests/AgentResourcesTest.php",
         "tests/RuleCoverageTest.php"
       ],
-      "limitation": "Context size and real Boost discovery are verified; independent agent utility is unmeasured."
+      "limitation": "Native publishing and managed agent-resource reconciliation are verified. Real Boost integration has a separate fixture; upstream MCP security advisories currently prevent secure dependency resolution. No independent agent utility measurement."
     },
     {
       "id": "empirical-guidelines",
-      "source": "DUNE-UNIVERSAL-SPEC.md § 9.4",
+      "source": "Repository evaluation harness and independent trial acceptance",
       "requirement": "Blind evaluation of retained guidelines and skills",
       "status": "pending",
       "enforcement": [
@@ -241,7 +243,7 @@
     },
     {
       "id": "development-only",
-      "source": "User requirement: development-only Laravel governance package",
+      "source": "docs/architecture.md",
       "requirement": "Dune is installed in require-dev and not imported by consuming production source",
       "status": "partial",
       "enforcement": [
@@ -255,7 +257,7 @@
     },
     {
       "id": "schema-mutation",
-      "source": "Laravel native migration separation and runtime schema integrity",
+      "source": "docs/architectural-rules.md",
       "requirement": "Recognized Laravel schema mutations run only in migrations",
       "status": "partial",
       "enforcement": [

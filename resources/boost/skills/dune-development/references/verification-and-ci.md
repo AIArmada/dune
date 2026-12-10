@@ -11,7 +11,7 @@ vendor/bin/dune ci
 Consumer `composer test` is an intermediate development command; full adoption additionally requires applicable route comparisons, verification maps/journeys and clean no-dev runtime proof. Report unexecuted checks rather than claiming completion.
 
 Gate conditions:
-- The dedicated `.dune/phpstan.neon` profile loads Dune custom rules without a prescribed ordinary PHPStan level or ignore list. Dune runs the custom rules independently in each observed Composer context; missing source coverage blocks the result. Separate application installations may share a namespace. Consumer quality profiles and dependencies remain consumer-owned. Run the project's ordinary analysis, formatting and refactoring commands independently; install Pest explicitly for Dune's reconciled tests.
+- Dune enforces PHPStan Level 8 with its only ignore entry `identifier: 'missingType.generics'` and `reportUnmatched: false` for that entry. It runs native rules and Dune ownership rules independently in each observed Composer context; missing source coverage blocks. Separate applications may share a namespace. Consumer PHPStan config is not imported; lower levels, baselines, excludes and other ignores cannot weaken the mandatory gate. Scope is production PSR-4 roots and canonical auxiliary PHP source (not generated caches or the separate Pest suite). Use installed Larastan for Laravel-aware inference. Run consumer formatting/refactoring tools directly; install Pest for reconciled tests.
 - Never hand-edit `.dune/phpstan.neon` or reserved `dune-development/` skill files; update via `vendor/bin/dune sync` (preview with `--dry-run`). Run `vendor/bin/dune sync && vendor/bin/dune doctor` after `php artisan boost:install` or `boost:update`.
 - `vendor/bin/dune ci` runs Dune check and reconciled tests directly, then `cache:check` for every discovered application member. Consumer Composer scripts and CI workflows remain untouched; invoke the appropriate Dune commands from your own workflow. `doctor` also verifies the integrity of managed agent resources.
 
@@ -31,12 +31,7 @@ Required file layout (non-`README.md` `*.md` files under `verify/feature-map/`, 
 3. `## Driving it with <harness>` — MUST begin with literal line `Preconditions:` followed by at least one instruction or fenced command block
 4. `## Gotchas` — nonempty constraints/failure modes
 
-Parser rules:
-- Exactly these 4 `## ` H2 headings outside code fences (`~~~` or triple-backtick opening lines).
-- HTML comments (`<!-- ... -->`) are stripped outside inline backtick spans before checking opening fences or empty sections (`<!-- ... -->`-wrapped fences are ignored rather than treated as code blocks).
-- Top-level code fences (` ``` ` or `~~~`) must be explicitly closed before EOF (fences inside container blocks such as blockquotes or list items close automatically when their container ends).
-- CommonMark 0.31.2 HTML blocks (Types 1–7, including `<pre>`, `<script>`, `<style>`, `<div>` / block tags, and blank-line-delimited custom tags), link reference definitions (including multiline destinations/titles), and container lazy-continuation rules apply.
-- Must not contain real secrets/credentials; non-rendering constructs (empty links, whitespace-only multiline code spans, inline comments, link ref definitions) do not count as visible instructions after `Preconditions:`.
+The map must contain visible instructions rather than placeholders or comments. CommonMark parsing distinguishes headings from fenced code, comments and container blocks. Keep credentials out of evidence.
 
 ## 4. Verification harness (`verify/harness.json` + `dune verify:run <journey>`)
 
@@ -67,11 +62,11 @@ Execution invariants:
 Strict test enforcement (`vendor/bin/dune tests`):
 - `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters.
 - Test impact analysis is explicitly disabled (`--no-tia`). Strict failure flags (`--fail-on-skipped --fail-on-incomplete --fail-on-risky --fail-on-empty-test-suite`) are always active.
-- Every `*Test.php` in root/package `tests/` MUST be discovered by Pest, except pure abstract declaration-only `*Test.php` base classes (any concrete class or top-level Pest calls like `it()`/`test()` removes the exemption). Keep suites run via Dune in `*Test.php` files (on Pest 5.4, unsharded `vendor/bin/dune tests` throws `Not an instance of TestMethod` in JUnit on `.phpt` files, while sharded `tests:shard` exits `0` omitting them from JUnit so `tests:reconcile` reports zero executions).
+- Every `*Test.php` in root/package `tests/` MUST be discovered by Pest, except pure abstract declaration-only `*Test.php` base classes (any concrete class or top-level Pest calls like `it()`/`test()` removes the exemption). Keep suites in `*Test.php` files; Pest 5.4 does not provide usable `.phpt` JUnit identities.
 - Empty discovery fails (`Discovery selected no test identities.`).
 - Worker parallelism: serial default; opt in via `DUNE_TEST_PROCESSES=auto` or a positive integer supported by PHP; worker capacity and isolation are consumer-owned.
 
-Distributed shard pipeline (parent directories like `artifacts/` must exist before creating new shard/discovery output subdirectories; keep suites run via Dune in `*Test.php` files because on Pest 5.4, sharded `tests:shard` exits `0` while omitting `.phpt` tests from JUnit and `tests:reconcile` then reports zero executions, whereas unsharded `vendor/bin/dune tests` fails with `Not an instance of TestMethod`):
+Distributed shard pipeline (parent directories like `artifacts/` must exist):
 1. Discovery job (full suite checkout):
    ```sh
    mkdir -p artifacts

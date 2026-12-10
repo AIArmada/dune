@@ -1,6 +1,6 @@
 # Agent Rules and Remediation Reference
 
-Run `bin/dune diagnose --json` for live findings, ownership context, permitted remediation and preservation requirements; use `bin/dune explain <diagnostic-id>` to inspect one finding. Run `bin/dune rules` for active rule descriptions and `bin/dune coverage` for full machine-readable limits. Never edit `.dune/*`, suppress diagnostics, or introduce compatibility shims.
+Run `bin/dune diagnose --json` for live findings, ownership context, permitted remediation and preservation requirements; use `bin/dune explain <diagnostic-id>` to inspect one finding. Run `bin/dune rules` for active rule descriptions and `bin/dune coverage` for full machine-readable limits. Never edit `.dune/*`, introduce additional suppressions beyond the managed `missingType.generics` exception, or add compatibility shims. Native PHPStan Level 8 failures must be fixed without changing legitimate Laravel behavior solely for inference.
 
 ## Agent-first remediation
 
@@ -37,7 +37,7 @@ Declare logical resource names once per deployment domain. Preserve native model
 | `feature-private` | Cross-feature private class reference without a public `Api/` path or explicit export | Use the owning public surface; preserve native Laravel types and registration. Export an intentionally public existing class rather than introducing a duplicate wrapper. |
 | `architecture.dependency.unknown` | Local dependency context cannot be proven. | Verify actual Composer installation; do not guess an owner or rename valid namespaces. |
 | `package-host` | Package production code imports host application classes | Depend on public package contracts and let the native Laravel host perform composition. |
-| `no-suppression` | `@phpstan-ignore`, `@psalm-suppress`, `phpcs:ignore`, `@skip`, `@incomplete`, or Pest `->only()`, `->skip*()`, `->todo()`, `markTestSkipped()`, `markTestIncomplete()` | Fix the underlying type, rule, or test environment defect; remove suppressions and skips. |
+| `no-suppression` | `@phpstan-ignore`, `@psalm-suppress`, `phpcs:ignore`, `@skip`, `@incomplete`, or Pest `->only()`, `->skip*()`, `->todo()`, `markTestSkipped()`, `markTestIncomplete()` | Fix the underlying type, rule, or test environment defect; remove unauthorized suppressions and skips. |
 | `feature-map` | Missing/invalid `verify/feature-map/*.md` H2 sections (`Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, `Gotchas`), empty/HTML-comment-only sections, missing `Preconditions:` + instructions, unclosed top-level code fences, or symlinks | Populate all four H2 sections cleanly; begin driving section with literal `Preconditions:` line followed by concrete instructions. See `verification-and-ci.md`. |
 | `architecture.schemaMutation` | `Schema::*` / `SchemaBuilder` mutations or raw SQL DDL outside canonical `Migration` subclass files in `database/migrations/` or `Database/Migrations/` | Move DDL/schema changes into a canonical `class extends \Illuminate\Database\Migrations\Migration` file inside a migrations directory. Bare closures/non-`Migration` classes are NOT exempt. |
 | `architecture.writeOwner.unknown` | A recognized mutation or full SQL execution has unresolved target or caller evidence | Verify actual behavior and deployment identity. Unknown alone does not block the structural gate or require a code rewrite. |
