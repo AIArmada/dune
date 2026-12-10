@@ -4,7 +4,7 @@ Dune ships and manages its own AI coding agent resources independently under `re
 
 - **`resources/boost/guidelines/core.blade.php`** — compact startup instructions (`<!-- dune:guidelines:start -->` ... `<!-- dune:guidelines:end -->`) telling coding assistants to run `vendor/bin/dune install`, `vendor/bin/dune rules`, `vendor/bin/dune inventory`, `vendor/bin/dune doctor`, and `composer ci` after the full adoption sequence.
 - **`resources/boost/skills/dune-development/SKILL.md`** — structured workflow covering post-require repository classification, scaffolding, hard invariants, and quality gates.
-- **`resources/boost/skills/dune-development/references/`** — reference manuals for post-require bootstrapping and hard-cutover migration (`bootstrap-and-conversion.md`), rule IDs and fixes (`rules-and-remediation.md`), and verification, caching, and distributed CI (`verification-and-ci.md`).
+- **`resources/boost/skills/dune-development/references/`** — reference manuals for post-require bootstrapping and hard-cutover migration (`bootstrap-and-conversion.md`), rule fixes and independent source comment review (`rules-and-remediation.md`), and verification, caching, and distributed CI (`verification-and-ci.md`).
 
 Neither Laravel Boost nor a bootable Artisan application is required to publish these assets. Composer require alone does not publish them. Before the first `dune install`, humans and agents should read the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) directly from the installed package under `vendor/aiarmada/dune/resources/boost/skills/dune-development/references/`; after install, follow the published copy.
 
@@ -77,6 +77,6 @@ Run `vendor/bin/dune sync && vendor/bin/dune doctor` after every `php artisan bo
 
 ---
 
-## Treat agent context as navigation, not proof
+## Agent context and verification
 
-Published agent guidelines and skills help coding assistants follow repository conventions on the first pass, but **never replace executable verification**. Run `vendor/bin/dune rules`, `vendor/bin/dune check`, `vendor/bin/dune coverage`, and the full `composer ci` completion gate to verify compliance, and never store tokens or credentials in agent files or verification evidence.
+Keep startup guidance focused on decisions agents need early. Put detailed procedures in linked references and include the space needed for complete instructions. Dune publishes the full resource contents. Run `vendor/bin/dune rules`, `vendor/bin/dune check`, `vendor/bin/dune coverage`, and `composer ci` to verify compliance. Keep credentials out of agent files and verification evidence.

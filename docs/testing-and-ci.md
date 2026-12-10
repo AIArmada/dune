@@ -9,7 +9,7 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | Command | What it runs |
 | --- | --- |
 | `vendor/bin/dune doctor` | Verifies `.dune/*`, generated CI workflow (unless external), and Composer `test`/`ci` scripts have zero manual drift. |
-| `vendor/bin/dune architecture` | AST rules across source, auxiliary files, route groups, manifests, comments, and test suppression checks. |
+| `vendor/bin/dune architecture` | AST rules across source, auxiliary files, route groups and manifests, plus checks for known suppression directives. |
 | `vendor/bin/dune lint` | Runs Pint `--test` and Rector `--dry-run`. |
 | `vendor/bin/dune analyse` | Runs PHPStan level 8 + Larastan + Dune ownership, raw SQL, transaction, and schema rules. |
 | `vendor/bin/dune check` | Combines `architecture`, `lint`, `analyse`, and `verify:map` (when feature maps exist). |

@@ -203,7 +203,7 @@
     {
       "id": "suppression-comments",
       "source": "Dune verification integrity",
-      "requirement": "Detect analysis and test suppression directives without restricting explanatory comments",
+      "requirement": "Detect analysis and test suppression directives",
       "status": "partial",
       "enforcement": [
         "no-suppression"
@@ -211,7 +211,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Recognized suppression directives are checked; meaningful narrative comments and PHPDoc are allowed. Arbitrary external suppression mechanisms remain outside this check."
+      "limitation": "Recognized suppression directives are checked. The published no-comments workflow requires independent review of source comments and their exceptions. Arbitrary external suppression mechanisms remain outside the executable check."
     },
     {
       "id": "no-legacy",
