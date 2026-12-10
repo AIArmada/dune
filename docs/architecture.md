@@ -6,7 +6,7 @@ Laravel gives teams tremendous freedom—which makes it easy for unrelated modul
 
 ## Agent-first objective
 
-Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety to accommodate arbitrary Laravel patterns or add indirection solely to satisfy a diagnostic.
+Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety or add indirection solely to satisfy a diagnostic. Preserve native behavior and distinguish uncertainty from a violation.
 
 The measure of a rule is whether it reduces agent decision space while preserving Laravel-native correctness and verifiable security. A required invariant that cannot be represented by the active rules must be escalated with a concrete reproduction, not bypassed. Proposed policy changes do not alter current enforcement.
 
@@ -14,7 +14,7 @@ The measure of a rule is whether it reduces agent decision space while preservin
 
 1. **Make the locally obvious path the globally safe path.** Entrypoints inject explicit concrete Actions (`App\Features\Billing\Actions\IssueInvoice`) rather than reaching into the service container dynamically.
 2. **Make cross-feature communication explicit.** Features call each other through the owning public `Api/` or exact class files declared in `feature.json` `exports`; native Laravel types and domain values are valid. Direct imports of another feature's private classes remain prohibited.
-3. **Give every durable resource a single owning feature.** Every database table (`table:<name>`) and cache/filesystem store (`store:<name>`) is declared in one `feature.json` manifest with an explicit list of allowed writers.
+3. **Give every durable resource a single owning feature.** Every database table (`table:<name>`) and cache/filesystem store (`store:<name>`) is declared in one `feature.json` manifest with a unique list of logical resource identities.
 4. **Isolate new capabilities inside new feature folders.** Add features cleanly instead of cluttering global shared infrastructure.
 5. **Prove invariants statically and business logic with tests.** Rely on PHPStan level 8, AST rules, and real integration tests rather than suppressions or runtime guesswork.
 
@@ -25,7 +25,7 @@ The measure of a rule is whether it reduces agent decision space while preservin
 ```text
 app/ (or src/)
 ├── Features/<Feature>/
-│   ├── feature.json      # Manifest: schema, name, owns, extensions
+│   ├── feature.json      # Manifest: schema, name, owns, exports
 │   ├── Api/              # Public contracts and domain values
 │   ├── Actions/          # Use-cases (native transactions where needed)
 │   ├── Persistence/      # Concrete repository/store/table write helpers
@@ -33,7 +33,7 @@ app/ (or src/)
 │   ├── Models/           # Native Eloquent models; declared native lifecycle if required
 │   ├── EntryPoints/      # HTTP controllers, Jobs, Console commands, Livewire/Filament
 │   ├── Routes/           # Feature web/api route groups and console.php schedules
-│   ├── Extensions/       # Concrete extensions registered in feature.json
+│   ├── Extensions/       # Optional native extension implementations
 │   └── Config/           # Optional feature-owned config files (env() permitted)
 ├── Shared/Contracts/     # Cross-cutting pure contracts & Data values
 └── Host/ (and Drivers/)  # External SDKs, HTTP clients, filesystem, OS process adapters
@@ -43,7 +43,7 @@ app/ (or src/)
 | --- | --- | --- |
 | **Api / Shared Contracts / Data** | Public contracts, values, native Laravel types and owning feature entry surfaces | Direct dependencies on another feature's private classes |
 | **Actions** | Use-case orchestration classes; native `DB::transaction()` where appropriate | Resolving dependencies via `app()`/`resolve()`/`Container` |
-| **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Calling foreign feature resources or bypassing declared writers |
+| **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Confirmed foreign mutations |
 | **Models** | Native Eloquent models, relationships, casts, traits and inheritance | Existing durable write proof still has limitations; preserve native behavior and verify unresolved targets separately. |
 | **EntryPoints** | Request validation, authorization, invoking Actions/Queries, HTTP/UI response mapping | Unpermitted durable writes |
 | **Host / Drivers** | Third-party SDKs, HTTP clients, `Filesystem`, `Process`, native `exec`/backticks | Importing feature internals; direct `Drivers\` usage outside canonical `*ServiceProvider.php` |

@@ -28,7 +28,7 @@ vendor/bin/dune scaffold:focused src Quotes
 vendor/bin/dune scaffold:focused src Quotes --apply
 ```
 
-Expose the generated provider in your package `composer.json` under `extra.laravel.providers` if Laravel package auto-discovery is desired. Focused packages may write provable local tables/stores (`DB::table('...')`, `Storage::disk('...')`, `Cache::store('...')`) from `Actions/`, `Persistence/`, or `Drivers/`, while unresolved dynamic targets and foreign resources still fail closed.
+Expose the generated provider in your package `composer.json` under `extra.laravel.providers` if Laravel package auto-discovery is desired. A focused package may declare its logical resources in a source-root `feature.json`. Native implementation locations are consumer-owned; confirmed foreign mutations block, while unresolved targets or caller association remain visible as unknown.
 
 ---
 

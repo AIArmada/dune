@@ -11,7 +11,7 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | `vendor/bin/dune doctor` | Verifies `.dune/*`, generated CI workflow (unless external), and Composer `test`/`ci` scripts have zero manual drift. |
 | `vendor/bin/dune architecture` | AST rules across source, auxiliary files and manifests, plus checks for known suppression directives. |
 | `vendor/bin/dune lint` | Runs Pint `--test` and Rector `--dry-run`. |
-| `vendor/bin/dune analyse` | Runs PHPStan level 8 + Larastan + Dune ownership, raw SQL, transaction, and schema rules. |
+| `vendor/bin/dune analyse` | Runs PHPStan/Larastan and classifies Dune ownership and schema evidence. Unknown ownership alone does not block; tool failures and other analysis errors do. |
 | `vendor/bin/dune check` | Combines `architecture`, `lint`, `analyse`, and `verify:map` (when feature maps exist). |
 | `vendor/bin/dune tests` | Runs Pest with strict flags and reconciles JUnit identities against discovered tests. |
 | `vendor/bin/dune ci` / `composer ci` | Runs `composer test` with root `COMPOSER` pinned (and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` for Laravel apps. |

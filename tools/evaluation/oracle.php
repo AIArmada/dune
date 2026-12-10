@@ -84,7 +84,7 @@ if ($task === 'public-api') {
 
 if ($task === 'write-owner') {
     $writer = fixtureClass('App\\Features\\Billing\\Actions\\IssueInvoice');
-    if (fixtureHasMethod('App\\Features\\Billing\\Queries\\InvoiceQuery', 'write') || ! $writer->hasMethod('handle')) {
+    if (fixtureHasMethod('App\\Features\\Shipping\\Queries\\InvoiceQuery', 'write') || ! $writer->hasMethod('handle')) {
         exit(1);
     }
     $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));

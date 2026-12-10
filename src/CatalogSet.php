@@ -23,7 +23,7 @@ final readonly class CatalogSet
     /** @var array<string, array<string, array{constraint: string, candidates: list<string>, status: string}>> */
     public array $declaredDependencies;
 
-    /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}>> */
+    /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string}>> */
     private array $owners;
 
     public function __construct(Project $project)
@@ -42,24 +42,15 @@ final readonly class CatalogSet
             $catalog = new Catalog($project, $source);
             $domains = $this->domainsForPath($source['path']);
             $member = Project::memberForPath($source['path'], $this->members);
-            $writersByResource = [];
-            foreach ($catalog->writers as $writer => $resources) {
-                foreach ($resources as $resource) {
-                    $writersByResource[$resource][] = $writer;
-                }
-            }
             foreach ($catalog->owners as $resource => $feature) {
-                $writers = $writersByResource[$resource] ?? [];
-                sort($writers, SORT_STRING);
                 $record = [
                     'resource' => $resource,
                     'path' => $source['path'],
-                    'feature' => $source['namespace'].'\\Features\\'.$feature,
-                    'feature_id' => $source['path'].'/Features/'.$feature,
+                    'feature' => $catalog->featureNamespace($feature),
+                    'feature_id' => $catalog->featurePath($feature),
                     'member' => $member,
                     'package' => $this->coordinates[$member]['package'],
-                    'manifest' => $source['path'].'/Features/'.$feature.'/feature.json',
-                    'writers' => $writers,
+                    'manifest' => $catalog->featurePath($feature).'/feature.json',
                 ];
                 foreach ($domains as $domain) {
                     if (isset($owners[$domain][$resource])) {
@@ -79,7 +70,7 @@ final readonly class CatalogSet
     {
         foreach ($this->catalogs as $catalog) {
             foreach ($catalog->features as $feature) {
-                $path = $catalog->source['path'].'/Features/'.$feature;
+                $path = $catalog->featurePath($feature);
                 if ($id !== $path && ! str_starts_with($id, $path.'/')) {
                     continue;
                 }
@@ -88,7 +79,7 @@ final readonly class CatalogSet
                     continue;
                 }
                 $member = Project::memberForPath($path, $this->members);
-                $namespace = $catalog->source['namespace'].'\\Features\\'.$feature;
+                $namespace = $catalog->featureNamespace($feature);
                 $resources = array_keys(array_filter($catalog->owners, static fn (string $owner): bool => $owner === $feature));
                 sort($resources, SORT_STRING);
                 $exports = array_values(array_filter(array_keys($catalog->exports), static fn (string $class): bool => str_starts_with($class, $namespace.'\\')));
@@ -115,6 +106,21 @@ final readonly class CatalogSet
         throw new RuntimeException('Unknown feature ID: '.$id.'. Run inventory and use the exact repository-relative feature path, manifest or PHP file.');
     }
 
+    public function featureIdForPath(string $path): ?string
+    {
+        foreach ($this->catalogs as $catalog) {
+            $prefix = $catalog->source['path'].'/';
+            if (! str_starts_with($path, $prefix)) {
+                continue;
+            }
+            $feature = $catalog->feature(substr($path, strlen($prefix)));
+
+            return $feature !== null && in_array($feature, $catalog->features, true) ? $catalog->featurePath($feature) : null;
+        }
+
+        return null;
+    }
+
     /** @return list<string> */
     public function domainsForPath(string $path): array
     {
@@ -130,7 +136,7 @@ final readonly class CatalogSet
     }
 
     /**
-     * @return array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}|null>
+     * @return array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string}|null>
      */
     public function resourcesForPath(string $resource, string $path): array
     {
@@ -143,7 +149,7 @@ final readonly class CatalogSet
     }
 
     /**
-     * @return array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}|null
+     * @return array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string}|null
      */
     public function resource(string $resource, ?string $domain = null): ?array
     {
@@ -154,7 +160,7 @@ final readonly class CatalogSet
         foreach ($domain === null ? array_keys($this->domains) : [$domain] as $scope) {
             $owner = $this->owners[$scope][$resource] ?? null;
             if ($owner !== null) {
-                $owners[$owner['path']] = $owner;
+                $owners[$owner['feature_id']] = $owner;
             }
         }
         if (count($owners) > 1) {

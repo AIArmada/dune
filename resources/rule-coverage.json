@@ -10,7 +10,7 @@
     {
       "id": "feature-manifest",
       "source": ".ai/rules/features.md § Owned Capability Folder & Manifest",
-      "requirement": "Feature identity, local manifests, valid resource writers and extension declarations",
+      "requirement": "Feature identity, unique logical resources and intentional public exports",
       "status": "enforced",
       "enforcement": [
         "manifest",
@@ -19,7 +19,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Declared writers and extensions must be concrete classes at matching paths. The development-time AST catalog requires a final direct Eloquent Model subclass, a locally declared non-static supported override containing a matching parent call, and all and only its statically known table resources. Manifest keys must be unique. Runtime providers are registered natively and do not read development metadata."
+      "limitation": "A strict list-based manifest names resource responsibility, not individual writer classes. Exact class/path export identity and path safety are validated; focused root metadata cannot overlap nested features. Runtime providers do not read development metadata."
     },
     {
       "id": "feature-isolation",
@@ -36,9 +36,9 @@
       "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof."
     },
     {
-      "id": "single-writer",
+      "id": "resource-ownership",
       "source": ".ai/rules/features.md § Owned Capability Folder & Manifest; DUNE-UNIVERSAL-SPEC.md § 2",
-      "requirement": "Unique resource owner and explicit named mutation classes",
+      "requirement": "Unique resource ownership within each deployment domain and confirmed foreign mutation detection",
       "status": "partial",
       "enforcement": [
         "manifest",
@@ -49,7 +49,7 @@
         "tests/consumer.sh",
         "tests/package-consumer.sh"
       ],
-      "limitation": "Known Laravel/Redis/Cache/Filesystem/Factory/Manager mutations require a provable owned target; ambiguous targets, unpacking, raw/pivot/multi-model writes, BelongsToMany pivot creates/saves, opaque Redis commands, cache flush/clear/flushLocks, dynamic dispatch on typed durable receivers, recognized indirect callable invocations, direct PDO and captured mutation callables fail closed. Constant method and named target arguments, cross-disk transfers (copyToDisk/moveToDisk) and class-string receivers are resolved. Cache writes, including remember, rememberForever, sear, touch and flexible, require a provable named store, for example Cache::store targeting a store declared in feature.json. Pivot writes must use an explicit owned pivot Model with a literal protected table or a chained literal DB::table target in a declared writer for the pivot table; parent-table ownership does not authorize relation mutations. Variable-assigned Eloquent Model::query builders retain model type unless retargeted; unresolved variable-assigned plain query builders and retargeted Eloquent builders fail closed. For conditional writes, use the model-typed builder or a chained literal DB::table(...)->when(...)->update(...) target whose condition and branch callbacks are statically checked against an explicit Laravel method allowlist, native or verified forwarded declarations, model scope collisions, custom overrides and macro registrations visible in scanned project source, without retargeting or rebinding. Runtime or external macro registrations and dynamic forwarding remain outside static proof. Raw DB::statement mutations remain unresolved in modular features and focused packages. Workspace roots are canonicalized without permitting internal symlinks; analysis outside the canonical root is not attributed to local ownership. Logical ownership spans discovered roots; focused packages cannot write unresolved or declared foreign resources. Canonical Migration subclass files alone are exempt. Root/package auxiliary database files delegate recognized durable mutations to owning Actions/Persistence; factory definitions and test fixtures remain supported. Model table inference requires final model classes without $touches propagation or $this->table reassignment, and rejects arbitrary effective getTable/setTable overrides, including inherited and trait-provided implementations. Finite model unions pass only when every reachable arm resolves and the writer owns all resulting tables. Modular package getters can use a finite fail-closed config match only when every possible logical table is owned by the writer. Explicit final native lifecycle models may call only matching parent save/delete/performDeleteOnModel in their own non-static class override on declared model tables, never from trait scopes, with direct inline same-connection transaction callbacks only when both getConnection and resolveConnection are native. Other recognized durable writes (including performInsert/performUpdate) and escaped callbacks remain denied; opaque macro or external dispatch is outside proof. Manifest ownership changes invalidate PHPStan's result cache. Statically visible two-element array shapes (including optional extra keys) and class-method strings are resolved at direct invocation and the enumerated PHP/Laravel callback entry points in docs/resource-ownership.md, including variable-held shapes and finite alternatives. Explicit named callbacks after unpacking and positional callbacks before unpacking are checked. Fully opaque callables, mixed or object receivers without a known durable type except recognized retargeting names, arbitrary user-defined and second-order invokers, callbacks supplied only through unpacking, unbounded dynamic names and separately installed vendor packages remain outside proof. Recognized live Laravel connection or grammar setTablePrefix(), withoutTablePrefix(), setQueryGrammar() and setSchemaGrammar() calls and callable captures in scanned runtime are rejected, including literal and statically finite retargeting method names on unresolved receivers and standalone Capsule static forwarding. Arbitrary config changes followed by purge/reconnect, reflection and connection resolver replacement remain outside this guard. Logical names do not establish physical relation identity across connections; arbitrary deployment configuration, custom grammars, schema/search-path changes and identifier truncation require separate proof. Known unowned targets report the canonical manifest and declared writers; same-root foreign targets additionally direct callers to the owning feature API."
+      "limitation": "Known literal resource targets and selected Laravel model/store targets are compared with the caller feature/member identity. A known same-feature mutation does not need an individual writer. Alternative targets and unresolved same-member caller association remain unknown. Multi-target disk moves can mutate both source and destination. Native runtime connection and physical identity require consumer evidence."
     },
     {
       "id": "transaction-integrity",
@@ -65,19 +65,6 @@
       "limitation": "Dune does not prescribe the class or directory containing a native Laravel transaction. Writes inside a transaction remain subject to ownership analysis. Consumer integration tests establish connection identity, locking, atomicity, rollback and after-commit behavior. Existing narrow model-target inference is not a proof of transaction correctness."
     },
     {
-      "id": "observers-and-entrypoints",
-      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
-      "requirement": "Observers, jobs, HTTP, console, Livewire and Filament delegate mutations",
-      "status": "partial",
-      "enforcement": [
-        "architecture.writeOwner"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php"
-      ],
-      "limitation": "Direct recognized durable writes fail; delegation quality and business complexity need review."
-    },
-    {
       "id": "route-registration",
       "source": "Laravel-native rectification contract",
       "requirement": "Preserve native Laravel route registration and resolved route behavior",
@@ -89,19 +76,6 @@
         "tests/RouteSnapshotTest.php"
       ],
       "limitation": "Dune does not prescribe route groups, middleware declarations, prefixes, names or registration files. Native Laravel resolves route attributes. Route snapshots and consumer behavioral tests verify route identity, middleware and authorization; the existing cache check still verifies resolved runtime routes and is addressed separately in the runtime cutover."
-    },
-    {
-      "id": "extensions",
-      "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
-      "requirement": "Extension slots and local registered classes",
-      "status": "partial",
-      "enforcement": [
-        "manifest"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php"
-      ],
-      "limitation": "Registration is checked; branching and discovery completeness remain contextual."
     },
     {
       "id": "native-cache-parity",
@@ -118,15 +92,6 @@
       "limitation": "The optional cache verifier isolates native Laravel route/config/service/package caches, resolves the HTTP kernel during artisan route:list --json -vv, compares route identity, expanded middleware order and multiplicity, verifies generated artifacts and cleans temporary files. Unchanged empty middleware is valid; access control and behavioral equivalence require consumer tests. Zero-route apps skip route caching."
     },
     {
-      "id": "host-parsing",
-      "source": ".ai/rules/host-boundaries.md; .ai/rules/api-contracts.md",
-      "requirement": "Parse once into typed boundary DTOs; avoid vendor payload leaks",
-      "status": "judgment",
-      "enforcement": [],
-      "evidence": [],
-      "limitation": "Semantic validation and redundant defensive checks cannot be proven generally."
-    },
-    {
       "id": "package-host",
       "source": ".ai/skills/laravel-dune-package/references/package-architecture.md",
       "requirement": "Reusable packages do not depend on host application classes",
@@ -141,18 +106,18 @@
       "limitation": "Known App references are rejected in package runtime source and auxiliary files; test fixtures are not runtime. Host global changes are consumer behavioral concerns, not a structural proof."
     },
     {
-      "id": "raw-sql",
+      "id": "ownership-uncertainty",
       "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
-      "requirement": "Existing static SQL template and read/mutation proof",
+      "requirement": "Expose unresolved durable mutation evidence separately from confirmed violations",
       "status": "partial",
       "enforcement": [
-        "architecture.rawSql"
+        "architecture.writeOwner.unknown"
       ],
       "evidence": [
         "tests/ArchitectureTest.php",
         "tests/consumer.sh"
       ],
-      "limitation": "Recognized raw SQL APIs require constant templates; Expression construction accepts only the exact concrete Laravel Expression with a safe constant fragment, not contract implementations, subclasses or Expression-capable anonymous and dynamic construction. Trusted raw methods are required. SQL read APIs reject stacked statements, modifying CTEs and non-read-only verbs while allowing single read queries (including FOR UPDATE). Raw fragments reject every unquoted separator, malformed tokens, DML/DDL and known PostgreSQL side-effect calls; both modes reject Unicode-escaped identifiers and known durable, session and operational side-effect functions, including quoted and schema-qualified names. Arbitrary user-defined functions and opaque runtime behavior remain outside static proof."
+      "limitation": "The producer emits a distinct identifier for unresolved targets, selected indirect calls, model/SQL expressions, retargeting and side effects. Dune reports these as unknown, not as confirmed violations or verified safe operations. Standard PHPStan JSON does not expose all runtime targets. Raw PHPStan may report unknown findings with a nonzero exit; Dune analyse/diagnose preserves evidence without blocking on unknown alone. Consumer behavioral proof remains necessary."
     },
     {
       "id": "suppression-comments",
@@ -257,15 +222,6 @@
       "limitation": "Context size and real Boost discovery are verified; independent agent utility is unmeasured."
     },
     {
-      "id": "ratchet-and-exceptions",
-      "source": "DUNE-UNIVERSAL-SPEC.md § 5.1; .ai/skills/laravel-dune/references/tooling.md",
-      "requirement": "Ratcheting adoption and scoped approved expiry-dated exceptions",
-      "status": "judgment",
-      "enforcement": [],
-      "evidence": [],
-      "limitation": "Strict clean baseline deliberately omits suppression and legacy allowances; exceptions require explicit policy approval."
-    },
-    {
       "id": "empirical-guidelines",
       "source": "DUNE-UNIVERSAL-SPEC.md § 9.4",
       "requirement": "Blind evaluation of retained guidelines and skills",
@@ -295,7 +251,7 @@
     },
     {
       "id": "schema-mutation",
-      "source": "Dune single-writer and migration separation; strict runtime schema integrity",
+      "source": "Laravel native migration separation and runtime schema integrity",
       "requirement": "Recognized Laravel schema mutations run only in migrations",
       "status": "partial",
       "enforcement": [

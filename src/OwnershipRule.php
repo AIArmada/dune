@@ -250,11 +250,11 @@ final class OwnershipRule implements Rule
         $inModel = $inRuntime && $scope->isInClass() && $this->isA(new ObjectType($scope->getClassReflection()->getName()), [Model::class]);
 
         if ($inRuntime && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, false)) {
-            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. The subsequent resource target requires verification.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inModel && $node instanceof Node\Expr\CallLike && $this->callPassesScopedPropertyByRef($node, $scope, true)) {
-            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($node instanceof Node\Expr\New_) {
@@ -266,11 +266,11 @@ final class OwnershipRule implements Rule
         }
 
         if ($inRuntime && $this->mutatesOrAliasesScopedProperty($node, $scope, false)) {
-            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. Use a chained literal DB::table() target instead.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Mutating or aliasing Query\\Builder::$from directly invalidates Dune ownership proof. The subsequent resource target requires verification.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inModel && $this->mutatesOrAliasesScopedProperty($node, $scope, true)) {
-            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Mutating or aliasing Eloquent Model::$table or Model::$touches directly invalidates Dune ownership proof.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
@@ -307,14 +307,14 @@ final class OwnershipRule implements Rule
         $nativeReceiver = $this->isA($type, self::PDO_RECEIVERS);
 
         if ($inRuntime && $nativeReceiver && ($method === null || in_array($method, self::NATIVE_PDO_METHODS, true))) {
-            return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Use an owned Laravel query/action instead.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Direct PDO execution cannot prove Dune ownership. Verify the actual mutation target and connection.')->identifier('architecture.writeOwner.unknown')->build()];
         }
         if ($method === null) {
             if ($inRuntime && $node->name instanceof Node\Expr && array_any($scope->getType($node->name)->getConstantStrings(), fn ($name): bool => $this->isConnectionRetargeting(strtolower($name->getValue()), $type))) {
-                return [RuleErrorBuilder::message('Dynamic method may retarget a live database connection or grammar. Configure resource identities at deployment.')->identifier('architecture.writeOwner')->build()];
+                return [RuleErrorBuilder::message('Dynamic method may retarget a live database connection or grammar. Configure resource identities at deployment.')->identifier('architecture.writeOwner.unknown')->build()];
             }
             if ($inRuntime && ($dbReceiver || $storeReceiver || $schemaReceiver || $this->isA($type, [Grammar::class]))) {
-                return [RuleErrorBuilder::message('Unresolved dynamic method on a durable resource receiver. Use an explicit method so ownership can be verified.')->identifier('architecture.writeOwner')->build()];
+                return [RuleErrorBuilder::message('Unresolved dynamic method on a durable resource receiver. Verify which operation and resource are reached.')->identifier('architecture.writeOwner.unknown')->build()];
             }
 
             return [];
@@ -326,22 +326,22 @@ final class OwnershipRule implements Rule
                 ? 'Do not capture live database connection or grammar retargeting methods as first-class callables. Configure table prefixes and grammars at deployment.'
                 : 'Changing a live database connection table prefix or grammar invalidates logical resource ownership. Configure the prefix and grammar at deployment and verify physical table identities.';
 
-            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner.unknown')->build()];
         }
         if ($inRuntime && $node->isFirstClassCallable() && (($dbReceiver && (in_array($method, self::DB_METHODS, true) || isset(self::SQL_FRAGMENTS[$method]) || ($this->isA($type, [Model::class, EloquentBuilder::class]) && $method === 'fromquery') || ($connection && (in_array($method, self::SQL_READS, true) || in_array($method, self::TRANSACTION_METHODS, true))))) || ($storeReceiver && in_array($method, self::STORE_METHODS, true)) || $schemaReceiver)) {
-            return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Do not capture durable mutation or raw SQL methods as first-class callables. Verify the callable target and its execution context.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, self::RETARGETING_METHODS, true)) {
-            return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Preserve model scopes and use a concrete owning model target.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Verify the effective model target without changing model semantics.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['when', 'unless'], true) && ! $this->safeConditionalCall($node, $scope)) {
-            return [RuleErrorBuilder::message('Conditional Eloquent builder calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Conditional Eloquent builder calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['tap', 'pipe'], true) && ! $this->safeSingleCallbackCall($node, $scope)) {
-            return [RuleErrorBuilder::message('Eloquent builder tap() and pipe() calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Eloquent builder tap() and pipe() calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inRuntime && $dbReceiver) {
@@ -352,16 +352,16 @@ final class OwnershipRule implements Rule
                 $argument = $this->targetArgument($node, $parameter);
                 $sql = $argument === null ? null : $this->constantSqlTemplate($argument->value, $scope);
                 if ($sql === null) {
-                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
+                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a statically known template; pass values as bindings.')->identifier('architecture.writeOwner.unknown')->build()];
                 }
                 if (($connection || $eloquentFromQuery) && SqlSafety::isSchemaMutation($sql)) {
                     return [RuleErrorBuilder::message('Raw SQL schema mutations belong in migrations, not runtime or auxiliary database files.')->identifier('architecture.schemaMutation')->build()];
                 }
                 if (isset(self::SQL_FRAGMENTS[$method]) && (! SqlSafety::isSafeRawFragment($sql) || ($method === 'raw' && ! $this->isTrustedRawReceiver($type)))) {
-                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a trusted, safe SQL fragment.')->identifier('architecture.rawSql')->build()];
+                    return [RuleErrorBuilder::message('Raw SQL '.$method.'() must use a trusted, safe SQL fragment.')->identifier('architecture.writeOwner.unknown')->build()];
                 }
                 if ($read && ! SqlSafety::isProvablyReadOnly($sql)) {
-                    return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner')->build()];
+                    return [RuleErrorBuilder::message('Do not disguise a SQL mutation as a read operation. Use a provable owned write instead.')->identifier('architecture.writeOwner.unknown')->build()];
                 }
             }
         }
@@ -391,55 +391,57 @@ final class OwnershipRule implements Rule
             : $this->inferModelResources($nativeLifecycle);
         sort($resources, SORT_STRING);
 
+        if (! $inRuntime) {
+            return [];
+        }
+
         $class = $scope->getClassReflection()?->getName() ?? '';
-        foreach ($this->catalogs->catalogs as $catalog) {
-            $path = $catalog->source['path'].'/';
-            if (! str_starts_with($relative, $path)) {
-                continue;
-            }
-            $local = substr($relative, strlen($path));
-            $feature = $catalog->feature($local);
+        $featureId = $this->catalogs->featureIdForPath($relative);
+        $member = Project::memberForPath($relative, $this->catalogs->members);
+        $unknown = $resources === [];
+        $domains = $this->catalogs->domainsForPath($relative);
+        if ($domains === []) {
+            $unknown = true;
+        }
+        foreach ($domains as $domain) {
+            $foreign = [];
+            $local = [];
             foreach ($resources as $resource) {
-                foreach ($this->catalogs->resourcesForPath($resource, $relative) as $domain => $owner) {
-                    if ($owner !== null && $owner['path'] !== $catalog->source['path']) {
-                        return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to '.$owner['feature'].'. Delegate through its public API. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners([$resource], $relative).' Domain: '.$domain.'.')->identifier('architecture.writeOwner')->build()];
-                    }
+                $owner = $this->catalogs->resourcesForPath($resource, $relative)[$domain] ?? null;
+                if ($owner === null) {
+                    $unknown = true;
+
+                    continue;
                 }
-            }
-            if ($resources !== [] && ! $catalog->modular() && $feature === null && preg_match('~^(Actions|Persistence|Drivers)/~', $local)) {
-                return [];
-            }
-            $declared = $catalog->writers[$class] ?? [];
-            if (isset($catalog->nativeLifecycleWriters[$class]) && $nativeLifecycle === null) {
-                return [RuleErrorBuilder::message('Declared model lifecycle writers may only invoke matching native parent save/delete lifecycle methods. Delegate other durable writes to owning Actions or Persistence classes.')->identifier('architecture.writeOwner')->build()];
-            }
-            $unowned = array_values(array_diff($resources, $declared));
-            if ($resources !== [] && $unowned === []) {
-                return [];
-            }
+                if ($featureId === $owner['feature_id']) {
+                    $local[] = $resource;
 
-            $message = 'Unregistered durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $unowned)).'. Use a provable resource target in a declared owning Action or Persistence class.';
-            if ($unowned !== []) {
-                $message .= ' Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($unowned, $relative);
-                foreach ($unowned as $resource) {
-                    $owner = $catalog->owners[$resource] ?? null;
-                    if ($owner !== null && $owner !== $feature) {
-                        $message .= ' Delegate '.$resource.' through the owning feature public API.';
-                    }
+                    continue;
                 }
+                if ($featureId !== null || $member !== $owner['member']) {
+                    $foreign[] = $resource;
+
+                    continue;
+                }
+                $unknown = true;
             }
-
-            return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner')->build()];
+            if ($foreign !== [] && (count($foreign) === count($resources) || $method === 'movetodisk')) {
+                return [RuleErrorBuilder::message('Durable resource '.implode(', ', $foreign).' belongs to a different declared owner. Caller: '.($class === '' ? '<none>' : $class).'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->build()];
+            }
+            if (count($local) !== count($resources)) {
+                $unknown = true;
+            }
+        }
+        if (! $unknown) {
+            return [];
         }
 
-        if (preg_match('~^database/~', $auxiliary) === 1) {
-            return [RuleErrorBuilder::message('Auxiliary database files must delegate durable mutations to their owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
-        }
-        if (preg_match('~^(?:routes|config|bootstrap)/~', $auxiliary) === 1) {
-            return [RuleErrorBuilder::message('Durable mutations are not permitted in root route, configuration or bootstrap files. Delegate to the owning action.')->identifier('architecture.writeOwner')->build()];
+        $message = 'Unresolved durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $resources)).'. Caller: '.($class === '' ? '<none>' : $class).'.';
+        if ($resources !== []) {
+            $message .= ' '.$this->describeOwners($resources, $relative);
         }
 
-        return [];
+        return [RuleErrorBuilder::message($message)->identifier('architecture.writeOwner.unknown')->build()];
     }
 
     /** @param list<string> $resources */
@@ -455,7 +457,7 @@ final class OwnershipRule implements Rule
 
                     continue;
                 }
-                $descriptions[] = $resource.': owner '.$owner['feature'].'; authorized writers: '.implode(', ', $owner['writers']).'. Manifest: '.$owner['manifest'].'. Domain: '.$domain.'.';
+                $descriptions[] = $resource.': owner '.$owner['feature'].'. Manifest: '.$owner['manifest'].'. Domain: '.$domain.'.';
             }
         }
 
@@ -500,7 +502,7 @@ final class OwnershipRule implements Rule
         }
         $value = $this->newExpressionTemplate($node, $scope);
         if ($value === null || ! SqlSafety::isSafeRawFragment($value)) {
-            return [RuleErrorBuilder::message('Raw SQL Expression must use a statically known template; pass values as bindings.')->identifier('architecture.rawSql')->build()];
+            return [RuleErrorBuilder::message('Raw SQL Expression must use a statically known template; pass values as bindings.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         return [];
@@ -545,7 +547,7 @@ final class OwnershipRule implements Rule
     private function checkCallableTarget(Node\Expr $expr, Scope $scope): array
     {
         if ($this->isSensitiveCallableType($scope->getType($expr))) {
-            return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Invoke the method explicitly in its owning Action or Persistence class.')->identifier('architecture.writeOwner')->build()];
+            return [RuleErrorBuilder::message('Do not invoke or capture durable mutation or raw SQL methods through dynamic callables. Verify the callable target and its execution context.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         return [];
@@ -780,7 +782,7 @@ final class OwnershipRule implements Rule
     private function nativeLifecycleClass(Scope $scope): ?ClassReflection
     {
         $class = $scope->getClassReflection();
-        if ($scope->isInTrait() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class || ! array_any($this->catalogs->catalogs, static fn (Catalog $catalog): bool => isset($catalog->nativeLifecycleWriters[$class->getName()]))) {
+        if ($scope->isInTrait() || $class === null || ! $class->isFinal() || $class->getParentClass()?->getName() !== Model::class) {
             return null;
         }
         $file = $class->getFileName();

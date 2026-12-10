@@ -79,7 +79,7 @@ final class LedgerServiceProvider extends PackageServiceProvider
     }
 }
 PHP
-printf '%s\n' '{"schema":1,"name":"Billing","owns":{"table:ledger_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"],"table:archived_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"]},"exports":["FeatureServiceProvider.php"]}' > packages/ledger/src/Features/Billing/feature.json
+printf '%s\n' '{"schema":1,"name":"Billing","owns":["table:ledger_entries","table:archived_entries"],"exports":["FeatureServiceProvider.php"]}' > packages/ledger/src/Features/Billing/feature.json
 cat > packages/ledger/src/Features/Billing/Api/Fee.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -465,7 +465,7 @@ vendor/bin/dune inventory > inventory.json
 vendor/bin/dune inventory table:ledger_entries > resource.json
 php -r '
 $row = json_decode(file_get_contents("resource.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($row["feature"] !== "Example\\Ledger\\Features\\Billing" || $row["manifest"] !== "packages/ledger/src/Features/Billing/feature.json" || $row["writers"] !== ["Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry", "Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry"]) {
+if ($row["feature"] !== "Example\\Ledger\\Features\\Billing" || $row["manifest"] !== "packages/ledger/src/Features/Billing/feature.json" || $row["feature_id"] !== "packages/ledger/src/Features/Billing") {
     exit(1);
 }
 '

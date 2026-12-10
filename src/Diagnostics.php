@@ -97,17 +97,23 @@ final readonly class Diagnostics
             && ($feature === null || $finding['feature_id'] === $feature || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
             && ($id === null || $finding['id'] === $id)));
 
+        $violations = count(array_filter($findings, static fn (array $finding): bool => $finding['classification'] === 'violation'));
+        $unknowns = count($findings) - $violations;
+
         return [
             'schema' => 1,
-            'status' => $blockers !== [] ? 'blocked' : ($findings === [] ? 'clean' : 'violations'),
+            'status' => $blockers !== [] ? 'blocked' : ($violations > 0 ? 'violations' : ($unknowns > 0 ? 'unknown' : 'clean')),
+            'violations' => $violations,
+            'unknowns' => $unknowns,
             'checks' => $checks,
             'filters' => ['rule' => $rule, 'feature' => $feature, 'id' => $id],
             'total_findings' => count($findings),
             'selected_findings' => count($selected),
             'blockers' => array_map(fn (array $blocker): array => [
                 ...$blocker,
+                'classification' => 'tool_blocked',
                 'remediation' => match ($blocker['check']) {
-                    'catalog' => 'Resolve the exact catalog error in the existing source mapping, module, resource or writer declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
+                    'catalog' => 'Resolve the exact catalog error in the existing source mapping, feature metadata or resource declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
                     'doctor' => 'Run '.$this->binary.' sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
                     'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the unfiltered native analysis; no ownership proof is available from a blocked check.',
                     'feature-map' => 'Repair the reported map or its regular-file path and verify the actual journey.',
@@ -132,19 +138,20 @@ final readonly class Diagnostics
         $member = $this->catalogs === null ? null : Project::memberForPath($file, $this->catalogs->members);
         $manifest = null;
         $resources = [];
-        foreach ($this->catalogs->catalogs ?? [] as $catalog) {
-            $prefix = $catalog->source['path'].'/Features/';
-            if (str_starts_with($file, $prefix)) {
-                $name = explode('/', substr($file, strlen($prefix)), 2)[0];
-                if (in_array($name, $catalog->features, true)) {
-                    $feature = $catalog->source['namespace'].'\\Features\\'.$name;
-                    $featureId = $prefix.$name;
-                    $manifest = $featureId.'/feature.json';
+        $featureId = $this->catalogs?->featureIdForPath($file);
+        if ($featureId !== null) {
+            foreach ($this->catalogs?->catalogs ?? [] as $catalog) {
+                foreach ($catalog->features as $name) {
+                    if ($catalog->featurePath($name) === $featureId) {
+                        $feature = $catalog->featureNamespace($name);
+                        $manifest = $featureId.'/feature.json';
+
+                        break 2;
+                    }
                 }
-                break;
             }
         }
-        if ($rule === 'architecture.writeOwner' && $this->catalogs !== null) {
+        if (in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true) && $this->catalogs !== null) {
             preg_match_all('~(?:^| )((?:table|store):[A-Za-z0-9_.:-]+): (?:owner |no declared owner\.)~', $message, $matches);
             $names = array_unique($matches[1]);
             sort($names, SORT_STRING);
@@ -164,21 +171,18 @@ final readonly class Diagnostics
             }
         }
         $policy = DiagnosticRules::for($rule);
-        $resolution = 'review_required';
-        if ($rule === 'architecture.writeOwner') {
-            if ($resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')) {
-                $resolution = 'ownership_proof_required';
-            } elseif (array_any($resources, static fn (array $resource): bool => $resource['relationship'] !== 'same_feature')) {
-                $resolution = 'delegate_via_public_api';
-            } else {
-                $resolution = 'use_declared_writer';
-            }
-        }
+        $classification = $rule === 'architecture.writeOwner.unknown' ? 'unknown' : 'violation';
+        $resolution = match ($rule) {
+            'architecture.writeOwner' => 'delegate_via_public_api',
+            'architecture.writeOwner.unknown' => 'ownership_proof_required',
+            default => 'review_required',
+        };
 
         return [
             'id' => 'DUNE-'.hash('sha256', json_encode([$engine, $rule, $file, $line, $message], JSON_THROW_ON_ERROR)),
             'engine' => $engine,
             'rule' => $rule,
+            'classification' => $classification,
             'file' => $file,
             'line' => $line,
             'message' => $message,

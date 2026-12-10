@@ -9,7 +9,7 @@ This is the canonical post-require adoption protocol for human developers and co
 1. Classify the repository and normalize its Composer, CI and test layout (sections 1–2). For an existing project, record a clean Git baseline and, for a Laravel host, capture the existing route snapshot before changing runtime code (section 5).
 2. Preview and execute Dune installation, then read the published skill and its references; inspect rules, inventory and doctor (section 3).
 3. Preview and apply the applicable runtime scaffolds, wire their providers and create manifests (section 4). For existing repositories, migrate capabilities and delete superseded implementations (section 5).
-4. Fix all ownership and architecture diagnostics at their root cause; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
+4. Fix confirmed violations at their root cause and verify unknown evidence; never introduce suppressions, duplicate runtime paths, backfills or compatibility shims. Add meaningful tests and applicable verification maps and journeys.
 5. Run the full completion gate (section 6), verify production without development dependencies, and commit the generated resources with the implementation. Do not stop at successful installation, a passing static check or `composer test` alone.
 
 For updates to an already adopted project, read the updated bundled skill, preview and run `vendor/bin/dune sync`, resolve new diagnostics, and run the same completion gate. Do not reinstall duplicate agents or keep obsolete templates.
@@ -98,7 +98,7 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
    vendor/bin/dune routes:snapshot > /tmp/routes-before.json
    ```
 2. Complete sections 1–3 in order, then scaffold and wire runtime components as specified in section 4.
-3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or invalid Action/Persistence/native lifecycle model writers, unknown top-level keys, and duplicate JSON keys.
+3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, invalid list-based resource declarations, invalid public exports, unknown top-level keys, and duplicate JSON keys.
 4. Migrate one capability at a time:
    - Establish the owning feature's public `Api/` or declare exact feature-relative PHP class files in `exports`; preserve native Laravel contracts. Public access does not authorize foreign writes.
    - Keep native external I/O and dependency injection in their appropriate existing locations; enforce proven feature boundaries, not directory-based SDK restrictions.

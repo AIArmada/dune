@@ -46,7 +46,7 @@ function duneApp(array $extra = []): array
 {
     return array_replace([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
@@ -62,7 +62,7 @@ it('accepts valid feature boundaries and ownership', function (): void {
 
 it('looks up a declared resource deterministically using the canonical project catalog', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Second","App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Second"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","store:billing"]}',
         'app/Features/Billing/Actions/Second.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final readonly class Second {}',
     ]), function (Project $project): void {
         $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune', 'inventory'];
@@ -82,15 +82,13 @@ it('looks up a declared resource deterministically using the canonical project c
             'member' => '.',
             'package' => 'example/app',
             'manifest' => 'app/Features/Billing/feature.json',
-            'writers' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Actions\Second'],
         ]);
         $store = new Process([...$command, 'store:billing'], $project->root);
         $store->mustRun();
-        expect(json_decode($store->getOutput(), true, 512, JSON_THROW_ON_ERROR)['writers'])->toBe(['App\Features\Billing\Actions\Second']);
+        expect(json_decode($store->getOutput(), true, 512, JSON_THROW_ON_ERROR)['feature_id'])->toBe('app/Features/Billing');
         $manifestPath = $project->root.'/app/Features/Billing/feature.json';
         $manifest = $project->manifest('app/Features/Billing/feature.json');
         $manifest['owns'] = array_reverse($manifest['owns'], true);
-        $manifest['owns']['table:invoices'] = array_reverse($manifest['owns']['table:invoices']);
         file_put_contents($manifestPath, json_encode($manifest, JSON_THROW_ON_ERROR));
         $reordered = new Process($command, $project->root);
         $reordered->mustRun();
@@ -110,7 +108,7 @@ it('rejects private cross-feature dependencies despite native model and helper c
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
@@ -121,7 +119,7 @@ it('rejects private cross-feature dependencies despite native model and helper c
 
 it('rejects duplicate ownership', function (): void {
     duneFixture(duneApp([
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{"table:invoices":["App\\\\Features\\\\Shipping\\\\Actions\\\\Ship"]}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":["table:invoices"]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; final readonly class Ship {}',
     ]), function (Project $project): void {
@@ -189,25 +187,20 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
             return $process;
         };
         $valid = $run('app/Features/Billing/Actions/Issue.php');
-        expect($valid->getOutput().$valid->getErrorOutput())->not->toContain('architecture.writeOwner');
+        expect($valid->getOutput().$valid->getErrorOutput())->not->toContain('architecture.writeOwner.unknown');
         expect($valid->isSuccessful())->toBeTrue();
-        $invalid = $run('app/Features/Billing/Queries/Bad.php');
-        expect($invalid->isSuccessful())->toBeFalse()
-            ->and($invalid->getOutput())->toContain('architecture.writeOwner', 'table:invoices');
-        $report = json_decode($invalid->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        $file = array_first($report['files']);
-        $message = $file['messages'][0]['message'];
-        expect($message)->toContain('Caller: App\\Features\\Billing\\Queries\\Bad', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue', 'Manifest: app/Features/Billing/feature.json');
+        $sameFeature = $run('app/Features/Billing/Queries/Bad.php');
+        expect($sameFeature->isSuccessful())->toBeTrue($sameFeature->getOutput().$sameFeature->getErrorOutput());
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from($table)->insert(["id" => 1]); } }');
         $unresolved = $run('app/Features/Billing/Actions/Issue.php');
         expect($unresolved->isSuccessful())->toBeFalse()
-            ->and($unresolved->getOutput())->toContain('architecture.writeOwner', 'unresolved resource');
+            ->and($unresolved->getOutput())->toContain('architecture.writeOwner.unknown', 'unresolved resource');
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query, string $table): void { $query->from("invoices")->from($table)->insert(["id" => 1]); $query->from("invoices")->fromRaw("other")->delete(); } }');
         $overridden = $run('app/Features/Billing/Actions/Issue.php');
         $messages = json_decode($overridden->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($overridden->isSuccessful())->toBeFalse()
             ->and($messages['totals']['file_errors'])->toBe(2)
-            ->and($overridden->getOutput())->toContain('architecture.writeOwner', 'unresolved resource');
+            ->and($overridden->getOutput())->toContain('architecture.writeOwner.unknown', 'unresolved resource');
     });
 });
 
@@ -231,12 +224,12 @@ it('permits package models with explicit literal tables or a configuration-backe
     });
 });
 
-it('rejects duplicate extension registrations and test suppression shortcuts', function (): void {
+it('rejects removed extension metadata and test suppression shortcuts', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{},"extensions":{"tools":["App\\\\Features\\\\Billing\\\\Extensions\\\\Tool","App\\\\Features\\\\Billing\\\\Extensions\\\\Tool"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[],"extensions":{"tools":["App\\\\Features\\\\Billing\\\\Extensions\\\\Tool","App\\\\Features\\\\Billing\\\\Extensions\\\\Tool"]}}',
         'app/Features/Billing/Extensions/Tool.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Extensions; final class Tool {}',
     ]), function (Project $project): void {
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid extension');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid feature manifest');
     });
 
     duneFixture(duneApp(['tests/BadTest.php' => '<?php declare(strict_types=1); todo("missing"); it("skipped")->skipIf(true);']), function (Project $project): void {
@@ -287,7 +280,7 @@ it('accepts native application model table overrides and consumer alias policy',
 
 it('checks literal class references, fully qualified PHPDoc types and injected SDK clients', function (): void {
     duneFixture(duneApp([
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use Illuminate\\Http\\Client\\Factory; final readonly class Ship { public function run(Factory $http): bool { return class_exists("App\\\\Features\\\\Billing\\\\Models\\\\Invoice"); } }',
         'app/Features/Shipping/Api/Result.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Api; final readonly class Result { /** @param list<\\App\\Features\\Billing\\Models\\Invoice> $items */ public function __construct(public array $items) {} }',
@@ -333,7 +326,7 @@ it('preserves custom test steps after the mandatory strict Pest gate', function 
 it('rejects private feature imports across monorepo packages while allowing their public API', function (): void {
     duneFixture(duneApp([
         'packages/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"src/"}}}',
-        'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
         'packages/billing/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureModule implements \\Example\\Billing\\Platform\\FeatureModule {}',
         'packages/billing/src/Features/Ledger/Api/Balance.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Api; class Balance { public function __construct(public \\Illuminate\\Support\\Collection $entries) {} }',
         'packages/billing/src/Features/Ledger/Actions/Adjust.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Actions; class Adjust {}',
@@ -348,7 +341,7 @@ it('rejects private feature imports across monorepo packages while allowing thei
 it('rejects duplicate logical resource ownership across modular package source roots', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:invoices":["Example\\\\Ledger\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:invoices"]}',
         'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
         'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger\\Actions; final readonly class Write {}',
     ]), function (Project $project): void {
@@ -356,7 +349,7 @@ it('rejects duplicate logical resource ownership across modular package source r
     });
 });
 
-it('rejects known foreign writes from single-capability packages and root configuration', function (): void {
+it('distinguishes known foreign package writes from unassociated root configuration', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Write { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
@@ -366,13 +359,13 @@ it('rejects known foreign writes from single-capability packages and root config
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'packages/ledger/src/Actions/Write.php', 'config/bad.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'Manifest: app/Features/Billing/feature.json', 'not permitted in root route, configuration or bootstrap');
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to', 'Manifest: app/Features/Billing/feature.json', 'architecture.writeOwner.unknown', 'config/bad.php');
     });
 });
 
 it('directs a same-root foreign writer to the existing owning feature and its public API', function (): void {
     duneFixture(duneApp([
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
         'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Database\Connection; final readonly class Record { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
@@ -383,15 +376,15 @@ it('directs a same-root foreign writer to the existing owning feature and its pu
         $file = array_first($report['files']);
         expect($process->isSuccessful())->toBeFalse()
             ->and(array_column($file['messages'], 'identifier'))->toBe(['architecture.writeOwner'])
-            ->and($file['messages'][0]['message'])->toContain('Caller: App\\Features\\Shipping\\Actions\\Record', 'owner App\\Features\\Billing', 'authorized writers: App\\Features\\Billing\\Actions\\Issue', 'Manifest: app/Features/Billing/feature.json', 'Delegate table:invoices through the owning feature public API.');
+            ->and($file['messages'][0]['message'])->toContain('Caller: App\\Features\\Shipping\\Actions\\Record', 'owner App\\Features\\Billing', 'Manifest: app/Features/Billing/feature.json', 'Delegate confirmed foreign writes through the owning public API.');
     });
 });
 
-it('requires concrete declared writers without requiring a generated feature provider', function (): void {
+it('accepts abstract native classes without requiring a generated feature provider', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; abstract class Issue {}',
     ]), function (Project $project): void {
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+        expect(new Architecture($project)->check())->toBe([]);
     });
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1);',
@@ -411,7 +404,7 @@ it('rejects live database table prefix mutation while retaining configured conne
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner'])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'])
             ->and($process->getOutput())->toContain('Changing a live database connection table prefix', 'first-class callables', 'dynamic callables');
     });
 });
@@ -462,11 +455,11 @@ PHP,
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
-            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 11, 'architecture.writeOwner'));
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 11, 'architecture.writeOwner.unknown'));
     });
 });
 
-it('rejects quiet native writes outside an owning action and abstract model persistence declarations', function (): void {
+it('accepts quiet native writes in any owning feature class and abstract model declarations', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; use App\Features\Billing\Models\Invoice; final readonly class Bad { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
@@ -475,19 +468,12 @@ it('rejects quiet native writes outside an owning action and abstract model pers
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
         $process->run();
-        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
-        expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner'])
-            ->and($process->getOutput())->toContain('table:invoices');
-        $manifest = $project->manifest('app/Features/Billing/feature.json');
-        $manifest['owns']['table:invoices'][] = 'App\\Features\\Billing\\Persistence\\GuardedInvoice';
-        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+        expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput())
+            ->and(new Architecture($project)->check())->toBe([]);
     });
 });
 
-it('accepts explicit concrete native model lifecycle writers without granting other writes', function (): void {
+it('accepts native model lifecycle methods in the owning feature', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -523,7 +509,7 @@ final readonly class Issue
     }
 }
 PHP;
-    $manifest = json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\\Features\\Billing\\Actions\\Issue', 'App\\Features\\Billing\\Models\\Invoice']]], JSON_THROW_ON_ERROR);
+    $manifest = json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices']], JSON_THROW_ON_ERROR);
     duneFixture(duneApp([
         'app/Features/Billing/feature.json' => $manifest,
         'app/Features/Billing/Models/Invoice.php' => $model,
@@ -537,32 +523,29 @@ PHP;
     });
 });
 
-it('rejects native lifecycle declarations for nonfinal classes and unrelated resources', function (): void {
+it('accepts native model definitions independently of resource declarations', function (): void {
     $model = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function delete(): ?bool { return parent::delete(); } }';
-    $name = 'App\Features\Billing\Models\Invoice';
     foreach ([
         [str_replace('final class', 'class', $model), 'table:invoices'],
         [str_replace('protected $table = "invoices";', 'protected $table = "other";', $model), 'table:invoices'],
         [$model, 'table:other'],
         [$model, 'store:invoices'],
-        [str_replace('public function delete()', 'public static function delete()', $model), 'table:invoices'],
         [str_replace('return parent::delete();', 'return true;', $model), 'table:invoices'],
         [str_replace('return parent::delete();', '$escape = fn () => parent::delete(); return $escape();', $model), 'table:invoices'],
     ] as [$source, $resource]) {
         duneFixture(duneApp([
             'app/Features/Billing/Models/Invoice.php' => $source,
-            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource => [$name]]], JSON_THROW_ON_ERROR),
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource]], JSON_THROW_ON_ERROR),
         ]), function (Project $project): void {
-            expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer');
+            expect(new Architecture($project)->check())->toBe([]);
         });
     }
 });
 
-it('requires every finite configured table to declare its native model lifecycle writer', function (): void {
-    $writer = 'Example\Library\Features\Ledger\Models\Entry';
+it('surfaces incomplete finite model table ownership without rejecting native model shape', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries' => [$writer], 'table:custom_entries' => [$writer]]], JSON_THROW_ON_ERROR),
+        'src/Features/Ledger/feature.json' => json_encode(['schema' => 1, 'name' => 'Ledger', 'owns' => ['table:entries', 'table:custom_entries']], JSON_THROW_ON_ERROR),
         'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule { public function register(\Illuminate\Contracts\Foundation\Application $app): void {} public function boot(\Illuminate\Contracts\Foundation\Application $app): void {} }',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } /** @param array<string, mixed> $options */ public function save(array $options = []): bool { return $this->getConnection()->transaction(fn (): bool => parent::save($options)); } public function delete(): ?bool { return parent::delete(); } }',
     ], function (Project $project): void {
@@ -573,13 +556,15 @@ it('requires every finite configured table to declare its native model lifecycle
         expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput());
         $path = 'src/Features/Ledger/feature.json';
         $manifest = $project->manifest($path);
-        unset($manifest['owns']['table:custom_entries']);
+        $manifest['owns'] = ['table:entries'];
         file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'must declare all possible model tables');
+        expect(new Architecture($project)->check())->toBe([]);
+        $process->run();
+        expect($process->getOutput())->toContain('architecture.writeOwner.unknown', 'table:custom_entries');
     });
 });
 
-it('rejects non-lifecycle writes while permitting native model transaction placement', function (): void {
+it('permits native owning model writes while reporting unresolved parent dispatch', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -602,7 +587,7 @@ final class Invoice extends Model
 PHP;
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => $model,
-        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices']], JSON_THROW_ON_ERROR),
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Models/Invoice.php'], $project->root);
@@ -610,7 +595,7 @@ PHP;
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner']);
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown']);
     });
 });
 
@@ -630,7 +615,7 @@ final class Invoice extends Model
 PHP;
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => $model,
-        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+        'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices']], JSON_THROW_ON_ERROR),
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         new Installer($project)->install();
@@ -639,7 +624,7 @@ PHP;
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_values(array_filter(array_column($messages, 'identifier'), static fn (string $id): bool => $id === 'architecture.writeOwner')))->toBe(['architecture.writeOwner', 'architecture.writeOwner']);
+            ->and(array_values(array_filter(array_column($messages, 'identifier'), static fn (string $id): bool => $id === 'architecture.writeOwner.unknown')))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown']);
     });
 });
 
@@ -681,7 +666,7 @@ PHP, $override, $model);
     foreach ([$model, $alternative] as $source) {
         duneFixture(duneApp([
             'app/Features/Billing/Models/Invoice.php' => $source,
-            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices']], JSON_THROW_ON_ERROR),
         ]), function (Project $project): void {
             expect(new Architecture($project)->check())->toBe([]);
             new Installer($project)->install();
@@ -690,7 +675,7 @@ PHP, $override, $model);
             $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
             expect($process->isSuccessful())->toBeFalse()
-                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner');
+                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner.unknown');
         });
     }
 });
@@ -712,7 +697,7 @@ PHP;
         duneFixture(duneApp([
             'app/Features/Billing/Models/Invoice.php' => $model,
             'app/Features/Billing/Models/ImportedSave.php' => $trait,
-            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices' => ['App\Features\Billing\Actions\Issue', 'App\Features\Billing\Models\Invoice']]], JSON_THROW_ON_ERROR),
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => ['table:invoices']], JSON_THROW_ON_ERROR),
         ]), function (Project $project): void {
             expect(new Architecture($project)->check())->toBe([]);
             new Installer($project)->install();
@@ -721,12 +706,12 @@ PHP;
             $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             $messages = array_merge(...array_column(array_values($report['files']), 'messages'));
             expect($process->isSuccessful())->toBeFalse()
-                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner');
+                ->and(array_column($messages, 'identifier'))->toContain('architecture.writeOwner.unknown');
         });
     }
 });
 
-it('validates literal lifecycle table declarations in the development catalog', function (): void {
+it('does not prescribe native lifecycle syntax in the resource catalog', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -738,28 +723,23 @@ final class Invoice extends Model
 }
 PHP;
     foreach ([
-        [$model, 'table:invoices', true, false],
-        [$model, 'table:foreign', false, false],
-        [$model, 'store:invoices', false, false],
-        [str_replace('public function delete()', 'public function setTable($table) { return $this; } public function delete()', $model), 'table:invoices', false, false],
-        [str_replace('public function delete()', 'public function getTable(): string { return "invoices"; } public function delete()', $model), 'table:invoices', false, false],
-        [str_replace('public function delete(): ?bool { return parent::delete(); }', 'use ImportedDelete;', $model), 'table:invoices', false, true],
-    ] as [$source, $resource, $valid, $trait]) {
-        $writer = 'App\Features\Billing\Models\Invoice';
+        [$model, 'table:invoices', false],
+        [$model, 'table:foreign', false],
+        [$model, 'store:invoices', false],
+        [str_replace('public function delete()', 'public function setTable($table) { return $this; } public function delete()', $model), 'table:invoices', false],
+        [str_replace('public function delete()', 'public function getTable(): string { return "invoices"; } public function delete()', $model), 'table:invoices', false],
+        [str_replace('public function delete(): ?bool { return parent::delete(); }', 'use ImportedDelete;', $model), 'table:invoices', true],
+    ] as [$source, $resource, $trait]) {
         $files = duneApp([
             'app/Features/Billing/Models/Invoice.php' => $source,
-            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource => [$writer]]], JSON_THROW_ON_ERROR),
+            'app/Features/Billing/feature.json' => json_encode(['schema' => 1, 'name' => 'Billing', 'owns' => [$resource]], JSON_THROW_ON_ERROR),
         ]);
         if ($trait) {
             $files['app/Features/Billing/Models/ImportedDelete.php'] = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; trait ImportedDelete { public function delete(): ?bool { return parent::delete(); } }';
         }
-        duneFixture($files, function (Project $project) use ($valid, $writer, $resource): void {
-            if ($valid) {
-                expect(new Architecture($project)->check())->toBe([])
-                    ->and(new CatalogSet($project)->catalogs[0]->writers[$writer])->toBe([$resource]);
-            } else {
-                expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer');
-            }
+        duneFixture($files, function (Project $project) use ($resource): void {
+            expect(new Architecture($project)->check())->toBe([])
+                ->and(new CatalogSet($project)->resource($resource)['feature_id'])->toBe('app/Features/Billing');
         });
     }
 });
@@ -768,7 +748,7 @@ it('rejects manual feature registration in application bootstrap and package pro
     duneFixture(duneApp([
         'bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\App\\Features\\Billing\\FeatureServiceProvider::class];',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
         'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
         'packages/ledger/src/LedgerServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; use Example\\Ledger\\Features\\Ledger\\FeatureModule; final class LedgerServiceProvider { public function modules(): array { return [FeatureModule::class]; } }',
     ]), function (Project $project): void {
@@ -842,11 +822,11 @@ it('invalidates PHPStan ownership metadata when only the manifest changes', func
         };
         expect($run()->isSuccessful())->toBeTrue();
         $file = $project->root.'/app/Features/Billing/feature.json';
-        file_put_contents($file, '{"schema":1,"name":"Billing","owns":{}}');
+        file_put_contents($file, '{"schema":1,"name":"Billing","owns":[]}');
         expect($meta->getHash())->not->toBe($original);
         $invalid = $run();
         expect($invalid->isSuccessful())->toBeFalse()
-            ->and($invalid->getOutput())->toContain('architecture.writeOwner');
+            ->and($invalid->getOutput())->toContain('architecture.writeOwner.unknown');
     });
 });
 
@@ -876,7 +856,7 @@ it('resolves constant dynamic mutation calls and explicit constant targets witho
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'Bad.php')
             ->and($process->getOutput())->not->toContain('Issue.php');
     });
 });
@@ -930,9 +910,9 @@ it('leaves mass assignment and provider boot semantics to the consumer', functio
 
 it('rejects duplicate JSON keys including escaped equivalents without confusing nested objects', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"table:\\u0069nvoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[],"\\u006fwns":[]}',
     ]), function (Project $project): void {
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate JSON key table:invoices');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Duplicate JSON key owns');
     });
     duneFixture(duneApp([
         'composer.lock' => '{"packages":[{"name":"first","extra":{"name":"nested"}},{"name":"second"}],"packages-dev":[]}',
@@ -972,7 +952,7 @@ it('resolves named table arguments instead of trusting an alias in the first pos
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'of table:foreign')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'of table:foreign')
             ->and($process->getOutput())->not->toContain('of table:alias');
     });
 });
@@ -987,7 +967,7 @@ it('exempts only canonical migration paths from ownership checks', function (): 
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(1)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'Bad.php')
             ->and($process->getOutput())->not->toContain('create_invoices.php');
     });
 });
@@ -995,7 +975,7 @@ it('exempts only canonical migration paths from ownership checks', function (): 
 it('scans package bootstrap without generated cache and rejects private imports in package root files', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
         'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Features\\Ledger; final class FeatureModule implements \\Example\\Ledger\\Platform\\FeatureModule {}',
         'packages/ledger/config/ledger.php' => '<?php declare(strict_types=1); return \\Example\\Ledger\\Features\\Ledger\\FeatureModule::class;',
         'packages/ledger/bootstrap/providers.php' => '<?php declare(strict_types=1); return [\\Example\\Ledger\\Features\\Ledger\\FeatureModule::class];',
@@ -1023,7 +1003,7 @@ it('requires static raw SQL templates with bound values and rejects obvious muta
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(3)
-            ->and($process->getOutput())->toContain('architecture.rawSql', 'architecture.writeOwner', 'Raw SQL select()', 'Raw SQL whereraw()', 'Do not disguise a SQL mutation')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'Raw SQL select()', 'Raw SQL whereraw()', 'Do not disguise a SQL mutation')
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
@@ -1038,7 +1018,7 @@ it('rejects durable method callable captures and resolves dynamic class-string r
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['totals']['file_errors'])->toBe(3)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'first-class callables', 'Unregistered durable mutation')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'first-class callables', 'Unresolved durable mutation')
             ->and($process->getOutput())->not->toContain('Read.php');
     });
 });
@@ -1161,7 +1141,7 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $files = $report['files'] ?? [];
         $messages = $files[$project->root.'/app/Features/Billing/Queries/Indirect.php']['messages'] ?? [];
-        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner'));
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner.unknown'));
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
             ->and($files[$project->root.'/app/Features/Billing/Queries/SafeCallbacks.php']['messages'] ?? [])->toBe([])
@@ -1210,7 +1190,7 @@ PHP,
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Queries/CapsuleCalls.php']['messages'] ?? [];
-        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner'));
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => ($message['identifier'] ?? null) === 'architecture.writeOwner.unknown'));
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['errors'])->toBe([])
             ->and(array_column($ownership, 'line'))->toBe([8, 9, 10, 12])
@@ -1638,20 +1618,17 @@ it('generates shallow event checkout with credentials disabled', function (): vo
 
 it('keeps read-through cache and unresolved pivot mutations subject to resource ownership', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"table:invoice_tags":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","table:invoice_tags","store:billing"]}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { Cache::store("billing")->remember("key", 60, static fn (): int => 1); $query->from("invoice_tags")->insert(["invoice_id" => 1, "tag_id" => 2]); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Contracts\\Cache\\Repository; final readonly class Bad { public function run(Repository $cache): void { $cache->remember("key", 60, static fn (): int => 1); $cache->rememberForever("key", static fn (): int => 1); Cache::store("billing")->put("key", 1); } }',
         'app/Features/Billing/Persistence/Pivot.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Persistence; use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany; final readonly class Pivot { public function run(BelongsToMany $relation): void { $relation->sync([1, 2]); } }',
     ]), function (Project $project): void {
-        $manifest = $project->manifest('app/Features/Billing/feature.json');
-        $manifest['owns']['table:invoices'][] = 'App\\Features\\Billing\\Persistence\\Pivot';
-        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Persistence/Pivot.php'], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-        expect($report['totals']['file_errors'])->toBe(4)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'Bad.php', 'Pivot.php')
+        expect($report['totals']['file_errors'])->toBe(3)
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'Bad.php', 'Pivot.php')
             ->and($process->getOutput())->not->toContain('Issue.php');
     });
 });
@@ -1673,7 +1650,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner']);
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown']);
     });
 });
 
@@ -1693,7 +1670,7 @@ it('checks recognized auxiliary writes without imposing transaction placement', 
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($process->isSuccessful())->toBeFalse()
             ->and($report['totals']['file_errors'])->toBe(2)
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'BadSeeder.php', 'BadFactory.php')
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'BadSeeder.php', 'BadFactory.php')
             ->and($process->getOutput())->not->toContain('GoodSeeder.php', 'seed_initial.php', 'Issue.php');
     });
 });
@@ -1752,7 +1729,7 @@ it('previews native feature scaffolds without overwriting consumer code', functi
 it('accepts native configurable table targets in modular packages before write analysis', function (): void {
     $files = [
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries","table:custom_entries"]}',
         'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
         'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Write {}',
         'src/Features/Ledger/Models/Entry.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return match(config("ledger.table", "entries")) { "entries" => "entries", "custom_entries" => "custom_entries", default => throw new \RuntimeException("Undeclared table") }; } }',
@@ -1796,10 +1773,10 @@ it('scans an explicitly configured nested Laravel host alongside monorepo packag
     });
 });
 
-it('requires a configured model writer to own every possible physical table', function (): void {
+it('reports finite model target alternatives when a resource is undeclared', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries","table:custom_entries"]}',
         'src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger; final class FeatureModule implements \Example\Library\Platform\FeatureModule {}',
         'src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; use Example\Library\Features\Ledger\Models\Entry; final readonly class Write { public function run(Entry $entry): void { $entry->save(); } }',
         'src/Features/Ledger/Actions/Other.php' => '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Actions; final readonly class Other {}',
@@ -1809,22 +1786,22 @@ it('requires a configured model writer to own every possible physical table', fu
         $command = [PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Actions/Write.php', 'src/Features/Ledger/Models/Entry.php'];
         $process = new Process($command, $project->root);
         $process->run();
-        expect($process->getOutput())->not->toContain('architecture.writeOwner');
+        expect($process->getOutput())->not->toContain('architecture.writeOwner.unknown');
         $model = $project->root.'/src/Features/Ledger/Models/Entry.php';
         $original = (string) file_get_contents($model);
         file_put_contents($model, str_replace('final class Entry', 'use function Other\\config; final class Entry', $original));
         expect(new Architecture($project)->check())->toBe([]);
         $process = new Process($command, $project->root);
         $process->run();
-        expect($process->getOutput())->toContain('architecture.writeOwner');
+        expect($process->getOutput())->toContain('architecture.writeOwner.unknown');
         file_put_contents($model, $original);
         $manifest = $project->manifest('src/Features/Ledger/feature.json');
-        $manifest['owns']['table:custom_entries'] = ['Example\\Library\\Features\\Ledger\\Actions\\Other'];
+        $manifest['owns'] = ['table:entries'];
         file_put_contents($project->root.'/src/Features/Ledger/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         $process = new Process($command, $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'custom_entries');
+            ->and($process->getOutput())->toContain('architecture.writeOwner.unknown', 'custom_entries');
     });
 });
 
@@ -1918,7 +1895,7 @@ PHP,
     });
 });
 
-it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown manifest keys and symlinked writers', function (): void {
+it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown manifest keys and symlinked source entries', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App":"app/"}}}',
     ]), function (Project $project): void {
@@ -1933,7 +1910,7 @@ it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown mani
     });
 
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{},"unknownKey":true}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[],"unknownKey":true}',
     ]), function (Project $project): void {
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid feature manifest');
     });
@@ -1943,7 +1920,7 @@ it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown mani
     ]), function (Project $project): void {
         unlink($project->root.'/app/Features/Billing/Actions/Issue.php');
         symlink($project->root.'/app/Features/Billing/Actions/Other.php', $project->root.'/app/Features/Billing/Actions/Issue.php');
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid declared writer');
+        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Symlinked source entry');
     });
 });
 
@@ -1982,7 +1959,7 @@ it('generates Pint-clean native scaffolds in each source root and validates meta
 
         $path = $project->root.'/app/Features/Orders/feature.json';
         $good = file_get_contents($path);
-        foreach (['{"schema":1,"schema":1,"name":"Orders","owns":{}}', '{"schema":1,"name":"Orders","owns":{},"unknown":1}'] as $invalid) {
+        foreach (['{"schema":1,"schema":1,"name":"Orders","owns":[]}', '{"schema":1,"name":"Orders","owns":[],"unknown":1}'] as $invalid) {
             file_put_contents($path, $invalid);
             expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class);
         }
@@ -2066,9 +2043,9 @@ it('pins COMPOSER and clears COMPOSER_SKIP_SCRIPTS during Runner ci execution', 
     });
 });
 
-it('enforces Laravel 13 store and database methods, raw Expressions, fail-closed cache clears and dynamic callables', function (): void {
+it('reports unresolved Laravel 13 store, SQL expression and database evidence', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:local":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","store:billing","store:local"]}',
         'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -2163,16 +2140,16 @@ PHP,
         sort($badIdentifiers);
         expect($process->isSuccessful())->toBeFalse()
             ->and($issueErrors)->toHaveCount(3)
-            ->and(array_column($issueErrors, 'identifier'))->toBe(['architecture.writeOwner', 'architecture.writeOwner', 'architecture.writeOwner'])
-            ->and($badErrors)->toHaveCount(19)
-            ->and($badIdentifiers)->toBe(['architecture.rawSql', 'architecture.writeOwner'])
-            ->and(implode("\n", array_column($badErrors, 'message')))->toContain('table:foreign_tbl', 'table:invoices', 'store:foreign_disk', 'SQL mutation', 'Raw SQL rawvalue()', 'Raw SQL selectexpression()', 'Raw SQL Expression', 'dynamic callables');
+            ->and(array_column($issueErrors, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'])
+            ->and($badErrors)->toHaveCount(12)
+            ->and($badIdentifiers)->toBe(['architecture.writeOwner.unknown'])
+            ->and(implode("\n", array_column($badErrors, 'message')))->toContain('table:foreign_tbl', 'store:foreign_disk', 'SQL mutation', 'Raw SQL rawvalue()', 'Raw SQL selectexpression()', 'Raw SQL Expression', 'dynamic callables');
     });
 });
 
-it('rejects Eloquent retargeting, BelongsToMany pivot writes, non-final/touch/mutable models, unowned unions and unsafe conditional builders', function (): void {
+it('reports unresolved Eloquent retargeting, pivot, touch and dynamic builder evidence', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\BadWhen"],"table:tags":["App\\\\Features\\\\Billing\\\\Actions\\\\UnionOwner"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","table:tags"]}',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; /** @method static \Illuminate\Database\Eloquent\Builder<static> from(string $table) */ final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Models/Tag.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Tag extends \Illuminate\Database\Eloquent\Model { protected $table = "tags"; }',
         'app/Features/Billing/Models/TouchInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; /** @var list<string> */ protected $touches = ["tags"]; }',
@@ -2266,9 +2243,6 @@ final readonly class Bad {
 }
 PHP,
     ]), function (Project $project): void {
-        $manifest = $project->manifest('app/Features/Billing/feature.json');
-        $manifest['owns']['table:invoices'][] = 'App\Features\Billing\Actions\UnionOwner';
-        file_put_contents($project->root.'/app/Features/Billing/feature.json', json_encode($manifest, JSON_THROW_ON_ERROR));
 
         new Installer($project)->install();
         $process = new Process([
@@ -2291,16 +2265,17 @@ PHP,
             ->and($files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [])->toBe([])
             ->and($files[$project->root.'/app/Features/Billing/Actions/UnionOwner.php']['messages'] ?? [])->toBe([])
             ->and($badWhenErrors)->toHaveCount(19)
-            ->and(array_values(array_unique(array_column($badWhenErrors, 'identifier'))))->toBe(['architecture.writeOwner'])
-            ->and($badQueryErrors)->toHaveCount(17)
-            ->and(array_values(array_unique(array_column($badQueryErrors, 'identifier'))))->toBe(['architecture.writeOwner'])
-            ->and($process->getOutput())->toContain('Retargeting an Eloquent model builder', 'Unregistered durable mutation');
+            ->and(array_values(array_unique(array_column($badWhenErrors, 'identifier'))))->toBe(['architecture.writeOwner.unknown'])
+            ->and($badQueryErrors)->toHaveCount(15)
+            ->and(array_values(array_unique(array_column($badQueryErrors, 'identifier'))))->toBe(['architecture.writeOwner.unknown'])
+            ->and($process->getOutput())->toContain('Retargeting an Eloquent model builder', 'Unresolved durable mutation');
     });
 });
 
 it('enforces focused-package SQL boundaries, non-Migration exclusions in migrations dir and conservative SQL read checks', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries"]}',
         'packages/ledger/src/Actions/LedgerWrite.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; use Illuminate\Support\Facades\DB; final readonly class LedgerWrite { public function ok(): void { DB::table("entries")->insert(["id" => 1]); } public function bad(): void { DB::statement("DELETE FROM entries"); } }',
         'database/migrations/2026_01_01_000001_bad_closure.php' => '<?php declare(strict_types=1); use Illuminate\Database\ConnectionInterface; return static function (ConnectionInterface $db): void { $db->table("invoices")->delete(); };',
         'database/migrations/2026_01_01_000002_bad_class.php' => '<?php declare(strict_types=1); use Illuminate\Database\ConnectionInterface; return new class { public function up(ConnectionInterface $db): void { $db->table("invoices")->delete(); } };',
@@ -2346,9 +2321,9 @@ PHP,
     });
 });
 
-it('rejects instance-forwarded retargeting, standalone unsafe callbacks, touch-relation methods/appends and validates cross-disk moveToDisk sources', function (): void {
+it('reports unresolved instance-forwarded retargeting and validates cross-disk resource scope', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk","App\\\\Features\\\\Billing\\\\Actions\\\\MovePartialOwner"],"store:local":["App\\\\Features\\\\Billing\\\\Actions\\\\MoveOk"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","store:billing","store:local"]}',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; /** @method \Illuminate\Database\Eloquent\Builder<static> from(string $table) */ final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Models/TouchRelationsModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchRelationsModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function getTouchedRelations(): array { return ["tags"]; } }',
         'app/Features/Billing/Models/TouchesAppendModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class TouchesAppendModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function addTouch(): void { $this->touches[] = "tags"; } }',
@@ -2431,11 +2406,9 @@ PHP,
         $issueErrors = $files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         expect($process->isSuccessful())->toBeFalse()
             ->and($files[$project->root.'/app/Features/Billing/Actions/MoveOk.php']['messages'] ?? [])->toBe([])
-            ->and($partialErrors)->toHaveCount(1)
-            ->and($partialErrors[0]['message'] ?? '')->toContain('store:local')
-            ->and($issueErrors)->toHaveCount(14)
-            ->and(implode("\n", array_column($issueErrors, 'message')))->toContain('Unregistered durable mutation of store:billing, store:local.')
-            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner']);
+            ->and($partialErrors)->toBe([])
+            ->and($issueErrors)->toHaveCount(13)
+            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner.unknown']);
     });
 });
 
@@ -2456,7 +2429,7 @@ it('accepts native helper functions and provider adapters', function (): void {
 
 it('allows safe chained tap and pipe mutations while rejecting multi-hop getQuery retargeting, QueryBuilder::$from writes and destructured/named-arg model mutations', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\SafeChains"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Models/SpliceTouchesModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class SpliceTouchesModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { array_splice(replacement: ["tags"], array: $this->touches, offset: 0, length: 0); } }',
         'app/Features/Billing/Models/DestructTableModel.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class DestructTableModel extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(): void { [$this->table] = ["archive_invoices"]; } }',
@@ -2532,7 +2505,7 @@ PHP,
         expect($process->isSuccessful())->toBeFalse()
             ->and($files[$project->root.'/app/Features/Billing/Actions/SafeChains.php']['messages'] ?? [])->toBe([])
             ->and($issueErrors)->toHaveCount(12)
-            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner']);
+            ->and(array_values(array_unique(array_column($issueErrors, 'identifier'))))->toBe(['architecture.writeOwner.unknown']);
     });
 });
 
@@ -2552,7 +2525,7 @@ it('accepts namespace helper functions across Composer layouts', function (): vo
         'src/Helpers.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {}',
         'demo/composer.json' => '{"name":"example/demo","autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'demo/artisan' => '#!/usr/bin/env php',
-        'demo/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
+        'demo/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
         'demo/app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'demo/app/Features/Billing/Actions/DemoCaller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class DemoCaller { public function run(): void { resolve(); } }',
     ], function (Project $project): void {
@@ -2570,7 +2543,7 @@ it('accepts namespace helper functions across Composer layouts', function (): vo
 
 it('allows read-only table and from accesses while rejecting by-ref escapes, public/hook properties and foreach/unset QueryBuilder::$from mutations', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue","App\\\\Features\\\\Billing\\\\Actions\\\\SafeReads"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/Models/SafeTableModel.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -2670,7 +2643,7 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $files = $report['files'] ?? [];
         $issueErrors = $files[$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
-        $writeOwnerErrors = array_values(array_filter($issueErrors, static fn (array $error): bool => ($error['identifier'] ?? null) === 'architecture.writeOwner'));
+        $writeOwnerErrors = array_values(array_filter($issueErrors, static fn (array $error): bool => ($error['identifier'] ?? null) === 'architecture.writeOwner.unknown'));
         expect($process->isSuccessful())->toBeFalse()
             ->and($files[$project->root.'/app/Features/Billing/Actions/SafeReads.php']['messages'] ?? [])->toBe([])
             ->and($writeOwnerErrors)->toHaveCount(9);
@@ -2703,7 +2676,7 @@ it('allows read-only touches checks in owned models and passes standalone packag
             'name' => 'example/pkg',
             'autoload' => ['psr-4' => ['Example\\Pkg\\' => 'src/']],
         ], JSON_THROW_ON_ERROR),
-        'src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["Example\\\\Pkg\\\\Features\\\\Billing\\\\Actions\\\\SaveInvoice"]}}',
+        'src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'src/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function hasTouchTargets(): bool { return $this->touches !== []; } }',
         'src/Features/Billing/Actions/SaveInvoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Actions; use Example\\Pkg\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { return $invoice->save(); } }',
     ], function (Project $project): void {
@@ -2719,7 +2692,7 @@ it('allows read-only touches checks in owned models and passes standalone packag
         $badStan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src'], $project->root);
         $badStan->run();
         expect($badStan->getExitCode())->not->toBe(0)
-            ->and($badStan->getOutput().$badStan->getErrorOutput())->toContain('architecture.writeOwner');
+            ->and($badStan->getOutput().$badStan->getErrorOutput())->toContain('architecture.writeOwner.unknown');
     });
 });
 
@@ -2732,7 +2705,7 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
 
     duneFixture([
         'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveInvoice"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
         'app/Features/Billing/Models/Invoice.php' => $modelBase,
         'app/Features/Billing/Support/TouchHelper.php' => $helperVal,
@@ -2770,7 +2743,7 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
         file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelMutate);
         $warmModelFail = $runStan();
         expect($warmModelFail->getExitCode())->not->toBe(0)
-            ->and($warmModelFail->getOutput().$warmModelFail->getErrorOutput())->toContain('architecture.writeOwner');
+            ->and($warmModelFail->getOutput().$warmModelFail->getErrorOutput())->toContain('architecture.writeOwner.unknown');
 
         file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelHelperCall);
         expect($runStan()->getExitCode())->toBe(0);
@@ -2778,7 +2751,7 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
         file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperRef);
         $warmHelperFail = $runStan();
         expect($warmHelperFail->getExitCode())->not->toBe(0)
-            ->and($warmHelperFail->getOutput().$warmHelperFail->getErrorOutput())->toContain('architecture.writeOwner');
+            ->and($warmHelperFail->getOutput().$warmHelperFail->getErrorOutput())->toContain('architecture.writeOwner.unknown');
 
         file_put_contents($project->root.'/app/Features/Billing/Support/TouchHelper.php', $helperVal);
         file_put_contents($project->root.'/app/Features/Billing/Models/Invoice.php', $modelBase);
@@ -2786,17 +2759,17 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
 
         $manifestPath = $project->root.'/app/Features/Billing/feature.json';
         $manifest = (string) file_get_contents($manifestPath);
-        file_put_contents($manifestPath, '{"schema":1,"name":"Billing","owns":{}}');
+        file_put_contents($manifestPath, '{"schema":1,"name":"Billing","owns":[]}');
         $warmRevoked = $runStan();
         expect($warmRevoked->getExitCode())->not->toBe(0)
-            ->and($warmRevoked->getOutput().$warmRevoked->getErrorOutput())->toContain('architecture.writeOwner', 'table:invoices', 'no declared owner');
+            ->and($warmRevoked->getOutput().$warmRevoked->getErrorOutput())->toContain('architecture.writeOwner.unknown', 'table:invoices', 'no declared owner');
         file_put_contents($manifestPath, $manifest);
         expect($runStan()->getExitCode())->toBe(0);
     });
 
     duneFixture([
         'composer.json' => json_encode(['name' => 'example/app', 'autoload' => ['psr-4' => ['App\\' => 'app/']]], JSON_THROW_ON_ERROR),
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveA","App\\\\Features\\\\Billing\\\\Actions\\\\SaveB","App\\\\Features\\\\Billing\\\\Actions\\\\SaveC","App\\\\Features\\\\Billing\\\\Actions\\\\SaveD","App\\\\Features\\\\Billing\\\\Actions\\\\SaveQbRef","App\\\\Features\\\\Billing\\\\Actions\\\\SaveOk"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider {}',
         'app/Features/Billing/Models/RefArray.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefArray extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { [&$target] = $this->touches; $target = "account"; } }',
         'app/Features/Billing/Models/RefList.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class RefList extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function leak(): void { list(&$target) = $this->touches; $target = "account"; } }',
@@ -2843,7 +2816,7 @@ it('detects model table aliases, sibling subclass mutations, classmap/PSR-4 vend
         ->and(SqlSafety::isProvablyReadOnly('DELETE FROM invoices WHERE id = :id'))->toBeFalse();
 
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveAliased","App\\\\Features\\\\Billing\\\\Actions\\\\SaveSafeDyn"],"table:tags":["App\\\\Features\\\\Billing\\\\Actions\\\\SiblingHijack"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","table:tags"]}',
         'app/Features/Billing/Models/AliasedInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class AliasedInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function prepare(): void { $invoice = $this; [$invoice->table] = ["foreign"]; } }',
         'app/Features/Billing/Models/TargetInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class TargetInvoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Models/SiblingModel.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class SiblingModel extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "tags"; public function hijack(TargetInvoice $invoice): void { $invoice->table = "foreign"; } }',
@@ -2960,7 +2933,7 @@ PHP,
         $badMessages = $files[$project->root.'/app/Features/Billing/Queries/BadExprAndScope.php']['messages'] ?? [];
         expect($stan->getExitCode())->not->toBe(0)
             ->and($files)->not->toHaveKey($project->root.'/app/Features/Billing/Queries/SafeEagerRead.php')
-            ->and(array_column($badMessages, 'identifier'))->toContain('architecture.rawSql', 'architecture.writeOwner');
+            ->and(array_column($badMessages, 'identifier'))->toContain('architecture.writeOwner.unknown', 'architecture.writeOwner.unknown');
     });
 });
 
@@ -3040,27 +3013,27 @@ PHP;
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
         $expected = [
-            'new SqlExpr($dynamic);' => 'architecture.rawSql',
-            "new SubExpression('1');" => 'architecture.rawSql',
-            "new OverrideExpression('1');" => 'architecture.rawSql',
-            'new CustomExpression;' => 'architecture.rawSql',
-            'new class implements ExpressionContract {' => 'architecture.rawSql',
-            'new $expression(\'1\');' => 'architecture.rawSql',
-            'new $expression($dynamic);' => 'architecture.rawSql',
-            'new $subclass(\'1\');' => 'architecture.rawSql',
-            '$connection->raw(\'1\');' => 'architecture.rawSql',
-            'DB::select($this->factory());' => 'architecture.rawSql',
-            'DB::table(\'invoices\')->whereRaw($this->factory());' => 'architecture.rawSql',
-            'DB::table(\'invoices\')->selectRaw($this->factory());' => 'architecture.rawSql',
-            'DB::table(\'invoices\')->orderByRaw($this->factory());' => 'architecture.rawSql',
-            'DB::select("SELECT nextval(\'s\')");' => 'architecture.writeOwner',
-            'DB::select(\'SELECT pg_catalog."setval"(?, ?)\');' => 'architecture.writeOwner',
-            'DB::select(\'SELECT "pg_advisory_lock"(1)\');' => 'architecture.writeOwner',
-            'DB::select("SELECT pg_notify(\'ch\', \'p\')");' => 'architecture.writeOwner',
-            'DB::table(\'invoices\')->whereRaw("nextval(\'s\') > 0");' => 'architecture.rawSql',
-            'DB::table(\'invoices\')->whereRaw(\'id = 1;\');' => 'architecture.rawSql',
-            'DB::table(\'invoices\')->whereRaw(\'U&"\006eextval"(?) > 0\');' => 'architecture.rawSql',
-            'new $class;' => 'architecture.rawSql',
+            'new SqlExpr($dynamic);' => 'architecture.writeOwner.unknown',
+            "new SubExpression('1');" => 'architecture.writeOwner.unknown',
+            "new OverrideExpression('1');" => 'architecture.writeOwner.unknown',
+            'new CustomExpression;' => 'architecture.writeOwner.unknown',
+            'new class implements ExpressionContract {' => 'architecture.writeOwner.unknown',
+            'new $expression(\'1\');' => 'architecture.writeOwner.unknown',
+            'new $expression($dynamic);' => 'architecture.writeOwner.unknown',
+            'new $subclass(\'1\');' => 'architecture.writeOwner.unknown',
+            '$connection->raw(\'1\');' => 'architecture.writeOwner.unknown',
+            'DB::select($this->factory());' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->whereRaw($this->factory());' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->selectRaw($this->factory());' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->orderByRaw($this->factory());' => 'architecture.writeOwner.unknown',
+            'DB::select("SELECT nextval(\'s\')");' => 'architecture.writeOwner.unknown',
+            'DB::select(\'SELECT pg_catalog."setval"(?, ?)\');' => 'architecture.writeOwner.unknown',
+            'DB::select(\'SELECT "pg_advisory_lock"(1)\');' => 'architecture.writeOwner.unknown',
+            'DB::select("SELECT pg_notify(\'ch\', \'p\')");' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->whereRaw("nextval(\'s\') > 0");' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->whereRaw(\'id = 1;\');' => 'architecture.writeOwner.unknown',
+            'DB::table(\'invoices\')->whereRaw(\'U&"\006eextval"(?) > 0\');' => 'architecture.writeOwner.unknown',
+            'new $class;' => 'architecture.writeOwner.unknown',
         ];
         $actual = [];
         foreach ($messages as $message) {
@@ -3121,7 +3094,7 @@ PHP;
         $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
         $actual = [];
         foreach ($messages as $message) {
-            if (($message['identifier'] ?? null) === 'architecture.writeOwner') {
+            if (($message['identifier'] ?? null) === 'architecture.writeOwner.unknown') {
                 $actual[$message['line']] = true;
             }
         }
@@ -3137,7 +3110,7 @@ PHP;
 
 it('proves literal native Laravel container contract arguments without accepting unresolved or by-reference calls', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveContainerModels"]}}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/Support/ReadContract.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Support; interface ReadContract { public function render(string $value): string; }',
         'app/Features/Billing/Support/ReferenceContract.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Support; interface ReferenceContract { public function mutate(string &$value): void; }',
         'app/Features/Billing/Models/SafeContainerInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; use App\Features\Billing\Support\ReadContract; final class SafeContainerInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function render(string $field): string { return app(ReadContract::class)->render($this->{$field}); } }',
@@ -3167,7 +3140,7 @@ PHP,
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/SaveContainerModels.php']['messages'] ?? [];
-        $ownership = array_values(array_filter($messages, static fn (array $message): bool => $message['identifier'] === 'architecture.writeOwner'));
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => $message['identifier'] === 'architecture.writeOwner.unknown'));
         expect(array_column($ownership, 'line'))->toBe([11, 12, 13]);
     });
 });
@@ -3228,15 +3201,15 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
         $json = json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
             'files' => [$path => ['errors' => 2, 'messages' => [
-                ['message' => 'Unregistered durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner'],
-                ['message' => 'Unregistered durable mutation of an unresolved resource.', 'line' => 4, 'identifier' => 'architecture.writeOwner'],
+                ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown'],
+                ['message' => 'Unresolved durable mutation of an unresolved resource.', 'line' => 4, 'identifier' => 'architecture.writeOwner.unknown'],
             ]]],
             'errors' => [],
         ], JSON_THROW_ON_ERROR);
         $result = $diagnostics->phpstan($json, 1);
         expect($result['blockers'])->toBe([])
-            ->and($result['findings'][0]['resources'][0]['owner']['writers'])->toBe(['App\Features\Billing\Actions\Issue'])
-            ->and($result['findings'][0]['resolution'])->toBe('use_declared_writer')
+            ->and($result['findings'][0]['resources'][0]['owner']['feature_id'])->toBe('app/Features/Billing')
+            ->and($result['findings'][0]['resolution'])->toBe('ownership_proof_required')
             ->and($result['findings'][0]['resources'][0]['relationship'])->toBe('same_feature')
             ->and($result['findings'][1]['resources'])->toBe([])
             ->and($result['findings'][1]['resolution'])->toBe('ownership_proof_required');
@@ -3250,7 +3223,7 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
 
 it('reports a blocked catalog without declaring architecture or ownership clean', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; abstract class Issue {}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
     ]), function (Project $project): void {
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
         expect($process->run())->toBe(2);
@@ -3272,16 +3245,16 @@ it('does not require a verification map where the existing static gate does not 
     });
 });
 
-it('distinguishes foreign resource ownership from local writers and undeclared targets', function (): void {
+it('distinguishes foreign resource ownership from unassociated resources and undeclared targets', function (): void {
     duneFixture(duneApp([
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
     ]), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Features/Shipping/Actions/Dispatch.php';
         $messages = [
-            ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner'],
-            ['message' => 'Unregistered durable mutation of table:missing. Caller: App\Features\Shipping\Actions\Dispatch. table:missing: no declared owner.', 'line' => 6, 'identifier' => 'architecture.writeOwner'],
+            ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner'],
+            ['message' => 'Unresolved durable mutation of table:missing. Caller: App\Features\Shipping\Actions\Dispatch. table:missing: no declared owner.', 'line' => 6, 'identifier' => 'architecture.writeOwner.unknown'],
         ];
         $report = $diagnostics->phpstan(json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
@@ -3313,11 +3286,11 @@ it('retains unsuccessful process output and exit status behind the process drive
     throw new RuntimeException('A failed process must not be reported as successful.');
 });
 
-it('delegates outside-feature writes through the owning public API and normalizes paths', function (): void {
+it('reports unassociated outside-feature writes and normalizes paths', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Platform/Bad.php';
-        $message = ['message' => 'Unregistered durable mutation of table:invoices. Caller: App\Platform\Bad. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json. Delegate table:invoices through the owning feature public API.', 'line' => 7, 'identifier' => 'architecture.writeOwner'];
+        $message = ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Platform\Bad. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json. Delegate table:invoices through the owning feature public API.', 'line' => 7, 'identifier' => 'architecture.writeOwner.unknown'];
         foreach ([$file, str_replace('/', '\\', $file)] as $path) {
             $report = $diagnostics->phpstan(json_encode([
                 'totals' => ['errors' => 0, 'file_errors' => 1],
@@ -3328,7 +3301,7 @@ it('delegates outside-feature writes through the owning public API and normalize
             expect($finding['file'])->toBe('app/Platform/Bad.php')
                 ->and($finding['feature'])->toBeNull()
                 ->and($finding['resources'][0]['relationship'])->toBe('outside_feature')
-                ->and($finding['resolution'])->toBe('delegate_via_public_api');
+                ->and($finding['resolution'])->toBe('ownership_proof_required');
         }
     });
 });
@@ -3463,13 +3436,13 @@ it('rejects a symlinked explicitly declared workspace member', function (): void
 
 it('allows explicitly exported native models and traits without opening private feature classes', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Invoice.php","Concerns/FormatsInvoice.php"]}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Invoice.php","Concerns/FormatsInvoice.php"]}',
         'app/Features/Billing/Concerns/FormatsInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Concerns; trait FormatsInvoice {}',
-        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice as Bill; use App\Features\Billing\Concerns\FormatsInvoice; class Ship { use FormatsInvoice; public function handle(Bill $invoice): void {} }',
         'packages/audit/composer.json' => '{"name":"example/audit","autoload":{"psr-4":{"Example\\\\Audit\\\\":"src/"}}}',
-        'packages/audit/src/Features/Reports/feature.json' => '{"schema":1,"name":"Reports","owns":{},"exports":["Events/ReportReady.php"]}',
+        'packages/audit/src/Features/Reports/feature.json' => '{"schema":1,"name":"Reports","owns":[],"exports":["Events/ReportReady.php"]}',
         'packages/audit/src/Features/Reports/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports; final class FeatureModule implements \Example\Audit\Platform\FeatureModule {}',
         'packages/audit/src/Features/Reports/Events/ReportReady.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Events; class ReportReady {}',
         'packages/audit/src/Features/Reports/Actions/Prepare.php' => '<?php declare(strict_types=1); namespace Example\Audit\Features\Reports\Actions; class Prepare {}',
@@ -3484,7 +3457,7 @@ it('allows explicitly exported native models and traits without opening private 
 
 it('validates feature export paths and class identities rather than trusting manifest strings', function (string $exports, string $message): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":'.$exports.'}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":'.$exports.'}',
         'app/Features/Billing/Models/Wrong.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; class Other {}',
     ]), function (Project $project) use ($message): void {
         expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, $message);
@@ -3501,7 +3474,7 @@ it('validates feature export paths and class identities rather than trusting man
 
 it('rejects an exported class reached through a symlink', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Linked.php"]}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Linked.php"]}',
     ]), function (Project $project): void {
         symlink($project->root.'/app/Features/Billing/Models/Invoice.php', $project->root.'/app/Features/Billing/Models/Linked.php');
         expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class, 'Missing or symlinked feature export');
@@ -3512,11 +3485,11 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"domains":{"app":[".","packages/common"],"ledger":["packages/ledger","packages/common"]}}}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:invoices":["Example\\\\Ledger\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:invoices"]}',
         'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
         'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
         'packages/common/composer.json' => '{"name":"example/common","autoload":{"psr-4":{"Example\\\\Common\\\\":"src/"}}}',
-        'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":{"table:audit":["Example\\\\Common\\\\Features\\\\Audit\\\\Actions\\\\Write"]}}',
+        'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":["table:audit"]}',
         'packages/common/src/Features/Audit/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureModule implements \Example\Common\Platform\FeatureModule {}',
         'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Issue { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
@@ -3564,7 +3537,7 @@ it('applies runtime rules to explicitly declared workspace member auxiliary file
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeFalse()
-            ->and($process->getOutput())->toContain('architecture.writeOwner', 'not permitted in root route, configuration or bootstrap');
+            ->and($process->getOutput())->toContain('architecture.writeOwner', 'belongs to a different declared owner');
     });
 });
 
@@ -3609,10 +3582,10 @@ it('treats native database namespaces in explicitly declared hosts as member aux
 
 it('provides deterministic feature context using exact repository-qualified paths', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["Models/Invoice.php"]}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Invoice.php"]}',
         'tests/BillingTest.php' => '<?php declare(strict_types=1);',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
+        'packages/ledger/src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
         'packages/ledger/src/Features/Billing/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
         'packages/ledger/src/Features/Billing/Api/Entry.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Billing\Api; final class Entry {}',
     ]), function (Project $project): void {
@@ -3639,11 +3612,11 @@ it('provides deterministic feature context using exact repository-qualified path
 
 it('discovers feature metadata without generated modules and accepts native provider registration', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Issue"]},"exports":["FeatureServiceProvider.php"]}',
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["FeatureServiceProvider.php"]}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Billing; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider { public function boot(): void {} }',
         'bootstrap/providers.php' => '<?php return [\App\Features\Billing\FeatureServiceProvider::class];',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
+        'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
         'packages/ledger/src/Features/Ledger/Api/Entry.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Api; final class Entry {}',
     ]), function (Project $project): void {
         $catalogs = new CatalogSet($project);

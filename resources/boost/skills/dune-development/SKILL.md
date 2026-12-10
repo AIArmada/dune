@@ -13,12 +13,12 @@ Read [adoption protocol](references/bootstrap-and-conversion.md).
 
 ## 2. Agent-first decision rule
 
-One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md`. Run `inventory`, then `feature:context <repository-relative-feature-path>` to locate the exact owning feature and its public files. Run `diagnose --json` and `explain <diagnostic-id>`; honor remediation and preservation requirements. Filters never hide failures; blocked checks require repair.
+One canonical path; explicit resource ownership and honest evidence. Preserve behavior; follow `rules-and-remediation.md`. Run `inventory`, then `feature:context <repository-relative-feature-path>` to locate the exact owning feature and its public files. Run `diagnose --json` and `explain <diagnostic-id>`; honor remediation and preservation requirements. Filters never hide failures; blocked checks require repair.
 
 ## 3. Hard invariants
 
 - **Locality**: `Api/` is public; use native Laravel models, services, container, events and providers in the owning feature. Directory names other than the feature/public boundary do not prescribe implementation. Existing durable write proof limitations are documented in the reference.
-- **Ownership**: unique `table:<n>`/`store:<n>` writers in `feature.json`; unresolved targets, mutating reads, unsafe callbacks and non-migration DDL fail closed.
+- **Ownership**: unique `table:<n>`/`store:<n>` resource lists in `feature.json`; confirmed foreign mutations block. Unknown targets remain visible, require behavioral evidence, and do not mandate rewriting native Laravel code.
 - **Routes**: native Laravel registration; preserve route identity, middleware and authorization through consumer tests.
 - **Hygiene**: no runtime Dune imports, suppressions, skips, legacy, compatibility shims, leftovers or backfills. Write source without narrative comments. Run the independent [no-comments review](references/rules-and-remediation.md#source-comment-review) on every source diff before handoff.
 

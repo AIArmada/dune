@@ -156,7 +156,24 @@ final readonly class Runner
 
     private function analyse(): int
     {
-        return $this->tool('phpstan', $this->analysisArguments());
+        $diagnostics = new Diagnostics($this->project, new CatalogSet($this->project));
+        $analysis = $this->captureAnalysis($diagnostics);
+        $errors = [];
+        foreach ($analysis['findings'] as $finding) {
+            $line = $finding['file'].':'.($finding['line'] ?? 0).' ['.$finding['rule'].'] '.$finding['message'];
+            if ($finding['classification'] === 'unknown') {
+                fwrite(STDOUT, $line.PHP_EOL);
+            } else {
+                $errors[] = $line;
+            }
+        }
+        if ($analysis['blockers'] !== []) {
+            $this->report([...$errors, ...$analysis['blockers']]);
+
+            return 2;
+        }
+
+        return $this->report($errors);
     }
 
     /** @return list<string> */
@@ -253,39 +270,13 @@ final readonly class Runner
                 $blockers[] = ['check' => 'phpstan', 'message' => 'Resolve managed configuration drift before relying on PHPStan results.'];
             } else {
                 try {
-                    $binary = $this->project->root.'/vendor/bin/phpstan';
-                    if (! is_file($binary)) {
-                        throw new RuntimeException('Missing tool: phpstan. Run composer install.');
-                    }
-                    $exit = 0;
-                    $failure = null;
-                    try {
-                        $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
-                    } catch (ProcessFailure $exception) {
-                        $failure = $exception;
-                        $output = $exception->output;
-                        $exit = $exception->exitStatus;
-                    }
-                    try {
-                        $analysis = $diagnostics->phpstan($output, $exit);
-                    } catch (Throwable $exception) {
-                        if ($failure !== null) {
-                            throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
-                        }
-
-                        throw $exception;
-                    }
+                    $analysis = $this->captureAnalysis($diagnostics);
                     array_push($findings, ...$analysis['findings']);
                     foreach ($analysis['blockers'] as $blocker) {
                         $blockers[] = ['check' => 'phpstan', 'message' => $blocker];
                     }
                     if ($analysis['blockers'] === []) {
                         $checks[] = 'phpstan';
-                        if ($failure !== null && $failure->errorOutput !== '') {
-                            fwrite(STDERR, $failure->errorOutput);
-                        }
-                    } elseif ($failure !== null) {
-                        $blockers[] = ['check' => 'phpstan', 'message' => $failure->diagnosticDetail()];
                     }
                 } catch (Throwable $exception) {
                     $blockers[] = ['check' => 'phpstan', 'message' => $exception->getMessage()];
@@ -299,7 +290,43 @@ final readonly class Runner
         }
         $this->output($report);
 
-        return $blockers !== [] || ($explain && $report['selected_findings'] === 0) ? 2 : ($findings === [] ? 0 : 1);
+        return $blockers !== [] || ($explain && $report['selected_findings'] === 0) ? 2 : ($report['violations'] === 0 ? 0 : 1);
+    }
+
+    /** @return array{findings: list<array<string, mixed>>, blockers: list<string>} */
+    private function captureAnalysis(Diagnostics $diagnostics): array
+    {
+        $binary = $this->project->root.'/vendor/bin/phpstan';
+        if (! is_file($binary)) {
+            throw new RuntimeException('Missing tool: phpstan. Run composer install.');
+        }
+        $exit = 0;
+        $failure = null;
+        try {
+            $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
+        } catch (ProcessFailure $exception) {
+            $failure = $exception;
+            $output = $exception->output;
+            $exit = $exception->exitStatus;
+        }
+        try {
+            $analysis = $diagnostics->phpstan($output, $exit);
+        } catch (Throwable $exception) {
+            if ($failure !== null) {
+                throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
+            }
+
+            throw $exception;
+        }
+        if ($failure !== null) {
+            if ($analysis['blockers'] !== []) {
+                $analysis['blockers'][] = $failure->diagnosticDetail();
+            } elseif ($failure->errorOutput !== '') {
+                fwrite(STDERR, $failure->errorOutput);
+            }
+        }
+
+        return $analysis;
     }
 
     private function tests(): int
@@ -576,17 +603,11 @@ final readonly class Runner
         $catalogs = new CatalogSet($this->project);
         foreach ($catalogs->catalogs as $catalog) {
             $owners = $catalog->owners;
-            $writers = $catalog->writers;
             ksort($owners, SORT_STRING);
-            ksort($writers, SORT_STRING);
-            foreach ($writers as &$resources) {
-                sort($resources, SORT_STRING);
-            }
-            unset($resources);
             $exports = array_keys($catalog->exports);
             sort($exports, SORT_STRING);
             $member = Project::memberForPath($catalog->source['path'], $catalogs->members);
-            $result[] = [...$catalog->source, 'member' => $member, 'package' => $catalogs->coordinates[$member]['package'], 'member_application' => $catalogs->coordinates[$member]['application'], 'declared_local_dependencies' => $catalogs->declaredDependencies[$member], 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'writers' => $writers];
+            $result[] = [...$catalog->source, 'member' => $member, 'package' => $catalogs->coordinates[$member]['package'], 'member_application' => $catalogs->coordinates[$member]['application'], 'declared_local_dependencies' => $catalogs->declaredDependencies[$member], 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'focused_feature' => $catalog->rootFeature];
         }
         usort($result, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
 

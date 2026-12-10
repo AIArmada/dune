@@ -12,14 +12,9 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | --- | --- | --- |
 | `development-only` | `aiarmada/dune` placed outside root `require-dev` (or present transitively in `composer.lock`), or any `AIArmada\Dune\*` reference in runtime/auxiliary files | Move `aiarmada/dune` to `require-dev` and remove all `AIArmada\Dune\*` imports from production code, config, routes, bootstrap, and database files. |
 | `namespace-path` | Declared class/interface/trait/enum FQCN does not match its Composer PSR-4 prefix and file path | Rename or relocate the file or namespace to match PSR-4 conventions. |
-| `manifest` | Invalid `feature.json` (unknown/duplicate keys, non-concrete or invalid writer, unknown extension), or reference to undeclared feature | Validate feature identity, resource declarations and explicit exports. Native Laravel providers do not require generated module bases or prescribed boot bodies. |
-| `feature-private` | Importing or referencing another feature outside `Features\<Owner>\Api\*` or an explicit export, auxiliary files touching private feature classes, or app features importing root namespaces outside `Features\|Platform\|Shared\|Host` | Use the owning feature's `Api/` or exact exported PHP class file; register feature modules via `PlatformServiceProvider`, and migrate legacy app classes into owning features or `Shared/`. |
+| `manifest` | Invalid feature metadata, duplicate resource ownership, unknown keys or invalid public exports | Correct the existing manifest using a unique resource list and exact public exports. |
+| `feature-private` | A reference to another feature's private class without an intentional public export | Use the owner's existing public API or intentional explicit export. Preserve native Laravel types. |
 | `package-host` | Package production code imports host application classes | Depend on public package contracts and let the native Laravel host perform composition. |
-
-### Models and routing
-
-| Rule ID | What triggers it | How to fix it |
-| --- | --- | --- |
 
 ### Hygiene, code safety, and verification maps
 
@@ -28,15 +23,15 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | `no-suppression` | `@phpstan-ignore`, `@psalm-suppress`, `phpcs:ignore`, `phpcs:disable`, `@skip`, `@incomplete`, PHPUnit `markTestSkipped()`/`markTestIncomplete()`, or Pest `->only()`, `->skip*()`, `->todo()` | Fix the underlying diagnostic or test setup instead of hiding it. |
 | `feature-map` | Missing/malformed `verify/feature-map/*.md` structure, empty sections, HTML-comment-only content, unclosed top-level code fences, missing `Preconditions:` + instructions, or symlinks | Include all four required H2 headings cleanly; see [Testing and CI](testing-and-ci.md). |
 
-### PHPStan ownership, schema, and SQL rules
+### PHPStan ownership evidence and schema rules
 
 Native transaction placement is not an architecture rule. Preserve atomicity, actual connection identity and rollback behavior; writes inside transactions are still analyzed.
 
 | Identifier | What triggers it | How to fix it |
 | --- | --- | --- |
-| `architecture.writeOwner` | Durable write from an undeclared/foreign class, unresolved/retargeted target (`from`/`setQuery`/`setModel`/`setTable`/`setTouchedRelations`/`withGlobalScope`/`getQuery()->from()`), unsafe conditional callback (`when`/`unless`/`tap`/`pipe`), `BelongsToMany` pivot create/save, mutable/non-final/`$touches` model, recognized live connection/grammar prefix retargeting (`setTablePrefix()`, `withoutTablePrefix()`, `setQueryGrammar()`, `setSchemaGrammar()`) calls/captures, `flush`/`clear`/`flushLocks`/`flushdb`/`flushall`, mutating SQL masquerading as read, recognized indirect durable callable invocation/capture, or direct PDO call | Execute general mutations in a declared `Actions/` or `Persistence/` owner; declared final lifecycle models may invoke only matching native parent methods on their own tables. Use explicit owned models, chained literal `DB::table('...')`, named `Cache::store('...')`, or known `Storage::disk('...')` targets. For known targets use `dune inventory <resource>` to find the existing owning feature, manifest and writer; delegate foreign writes through the owning public API. See [Resource ownership](resource-ownership.md). |
+| `architecture.writeOwner` | Confirmed foreign durable mutation of a known declared resource | Use the existing owner's public entry surface; preserve authorization, connection and transaction behavior. |
 | `architecture.schemaMutation` | `Schema::*` / `SchemaBuilder` mutations or raw DDL SQL outside canonical `Migration` subclass files in `database/migrations/` or `Database/Migrations/` | Move schema changes into standard `extends Illuminate\Database\Migrations\Migration` migration files. |
-| `architecture.rawSql` | Non-constant SQL string or expression passed to raw SQL methods, `*Raw()` calls, `rawValue()`, `selectExpression()`, `fromQuery()`, or `new Expression(...)` | Use a static constant SQL template and pass all variable data via parameter bindings. |
+| `architecture.writeOwner.unknown` | Resource target, operation, dispatch or caller association cannot be established | Verify actual behavior and ownership in focused consumer tests; unknown is not a violation or verified safety. |
 
 ---
 

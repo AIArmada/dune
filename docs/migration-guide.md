@@ -29,13 +29,13 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 3. **Create development feature metadata and retain native providers.**
    Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
    - Fix any duplicate `table:*` or `store:*` ownership claims across features/packages.
-   - Ensure every listed writer is a concrete class in `Actions/` or `Persistence/`, or an explicitly declared final model satisfying the [native lifecycle proof](resource-ownership.md#native-lifecycle) for its own tables.
+   - Declare each logical resource once in the owning feature's `owns` list; use exact intentional public exports.
    - Preserve existing native registration or register ordinary feature providers through Laravel's application and package providers.
 
 4. **Resolve static diagnostics by root cause, one capability at a time.**
    - Establish an explicit public `Api/` for cross-feature callers; preserve native Laravel types and existing contracts.
    - Keep native SDK, HTTP, filesystem, process and dependency injection usage unless a proven feature/package boundary is violated. Do not move code merely to satisfy a directory convention.
-   - Keep native transaction placement and preserve connection semantics; move general durable mutations into `Actions/` and `Persistence/` only when required by the existing ownership gate; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides. Preserve contracts and tests. Apply the [source comment review](../resources/boost/skills/dune-development/references/rules-and-remediation.md#source-comment-review) to the migration diff.
+   - Preserve native Laravel model, relationship, transaction and connection semantics. Correct proven foreign mutations through existing owner APIs; verify unresolved targets without forcing a different implementation. Apply the independent source comment review.
    - Preserve native route registration, middleware, route names and authorization. Keep console closures compatible with Laravel.
 
 5. **Synchronize agent context atomically.**

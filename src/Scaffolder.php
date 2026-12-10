@@ -35,7 +35,7 @@ final readonly class Scaffolder
         $provider = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$namespace.";\n\nuse Illuminate\\Support\\ServiceProvider;\n\nfinal class FeatureServiceProvider extends ServiceProvider {}\n";
 
         return [
-            $directory.'/feature.json' => json_encode(['schema' => 1, 'name' => $name, 'owns' => (object) [], 'exports' => ['FeatureServiceProvider.php']], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n",
+            $directory.'/feature.json' => json_encode(['schema' => 1, 'name' => $name, 'owns' => [], 'exports' => ['FeatureServiceProvider.php']], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n",
             $directory.'/FeatureServiceProvider.php' => $provider,
         ];
     }

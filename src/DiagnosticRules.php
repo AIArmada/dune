@@ -23,10 +23,10 @@ final readonly class DiagnosticRules
         ],
         'manifest' => [
             'risk' => 'semantic',
-            'remediation' => 'Correct the reported feature, writer or extension in the owning manifest; verify the concrete class and all declared resources.',
-            'correct_example' => 'A concrete Actions or Persistence writer declared for the existing owned resource.',
-            'incorrect_example' => 'An abstract writer, foreign writer or invented owner.',
-            'forbidden' => 'Do not transfer resource ownership or broaden writer privileges just to pass.',
+            'remediation' => 'Correct the reported feature identity, resource declaration or intentional public export.',
+            'correct_example' => 'A unique resource listed in its responsible feature manifest.',
+            'incorrect_example' => 'A duplicate resource claim or invalid export.',
+            'forbidden' => 'Do not transfer resource ownership or expose private classes just to pass.',
         ],
         'feature-private' => [
             'risk' => 'semantic',
@@ -63,19 +63,19 @@ final readonly class DiagnosticRules
             'incorrect_example' => 'Runtime Action executes DDL.',
             'forbidden' => 'Do not change an existing schema contract or move runtime writes into migrations.',
         ],
-        'architecture.rawSql' => [
-            'risk' => 'semantic',
-            'remediation' => 'Use a statically known safe SQL template with dynamic values bound separately; retain query and binding semantics.',
-            'correct_example' => 'DB::select(\'select * from invoices where id = ?\', [$id]);',
-            'incorrect_example' => 'DB::select(\'select * from invoices where id = \'.$id);',
-            'forbidden' => 'Do not replace bindings with interpolation or disguise mutations as reads.',
-        ],
         'architecture.writeOwner' => [
             'risk' => 'semantic',
-            'remediation' => 'Resolve the actual durable resource and invoke the existing authorized writer; callers outside the owning feature use its public API from an allowed entry point or composition boundary; core layers must not import a feature and should depend on a permitted shared contract. If ownership or the target is unresolved, stop and establish proof before changing code.',
-            'correct_example' => 'An authorized owning Action uses DB::table(\'invoices\')->insert($values).',
-            'incorrect_example' => 'A foreign feature writes directly to invoices or hides a mutation in an opaque callback.',
-            'forbidden' => 'Do not invent an owner, expand permissions, retarget a builder, duplicate the write path or hide it behind dynamic dispatch.',
+            'remediation' => 'Use the existing public entry surface of the confirmed resource owner. Preserve transaction, authorization and connection semantics.',
+            'correct_example' => 'A feature uses a native Eloquent model to mutate its own declared resource.',
+            'incorrect_example' => 'A different declared feature directly deletes rows from the owning feature table.',
+            'forbidden' => 'Do not transfer ownership, duplicate a write path or disguise a confirmed foreign mutation to pass.',
+        ],
+        'architecture.writeOwner.unknown' => [
+            'risk' => 'semantic',
+            'remediation' => 'Verify the actual operation, resource, caller association, connection and transaction behavior using focused consumer tests. Uncertainty alone does not require changing valid Laravel code.',
+            'correct_example' => 'A dynamic Eloquent relationship is exercised against the actual deployed resource in integration tests.',
+            'incorrect_example' => 'Treating an unresolved target as a confirmed violation or verified safe write.',
+            'forbidden' => 'Do not rewrite native behavior merely to obtain static proof, invent a resource owner or conceal unresolved evidence.',
         ],
     ];
 

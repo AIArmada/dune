@@ -514,7 +514,7 @@ vendor/bin/dune scaffold:feature app Greeting
 test ! -f app/Features/Greeting/FeatureServiceProvider.php
 vendor/bin/dune scaffold:feature app Greeting --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting","App\\Features\\Greeting\\Models\\GreetingReference"]},"exports":["FeatureServiceProvider.php"]}' > app/Features/Greeting/feature.json
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":["table:greetings","table:greeting_references"],"exports":["FeatureServiceProvider.php"]}' > app/Features/Greeting/feature.json
 mkdir -p app/Providers
 cat > app/Providers/AppServiceProvider.php <<'PHP'
 <?php
@@ -634,13 +634,14 @@ test ! -f verify/evidence/greeting/tests.xml
 vendor/bin/dune verify:run greeting
 test -s verify/evidence/greeting/tests.xml
 
-mkdir -p app/Features/Greeting/Queries
-cat > app/Features/Greeting/Queries/BadWrite.php <<'PHP'
+mkdir -p app/Features/Greeting/Queries app/Features/Shipping/Actions app/Platform
+printf '%s\n' '{"schema":1,"name":"Shipping","owns":[]}' > app/Features/Shipping/feature.json
+cat > app/Features/Greeting/Queries/LocalWrite.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Greeting\Queries;
 use Illuminate\Database\ConnectionInterface;
-final readonly class BadWrite
+final readonly class LocalWrite
 {
     public function handle(ConnectionInterface $db): void
     {
@@ -648,7 +649,19 @@ final readonly class BadWrite
     }
 }
 PHP
-mkdir -p app/Platform
+cat > app/Features/Shipping/Actions/ForeignWrite.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Shipping\Actions;
+use Illuminate\Database\ConnectionInterface;
+final readonly class ForeignWrite
+{
+    public function handle(ConnectionInterface $db): void
+    {
+        $db->table('greetings')->delete();
+    }
+}
+PHP
 cat > app/Platform/OutsideWrite.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -663,35 +676,41 @@ final readonly class OutsideWrite
 }
 PHP
 if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
-    echo "Dune accepted a non-owning PostgreSQL write" >&2
+    echo "Dune accepted a confirmed foreign PostgreSQL write" >&2
     exit 1
 fi
-grep -F 'architecture.writeOwner' unauthorized-write.log
+grep -F '[architecture.writeOwner]' unauthorized-write.log
+grep -F '[architecture.writeOwner.unknown]' unauthorized-write.log
 diagnostic_exit=0
-vendor/bin/dune diagnose --json --rule=architecture.writeOwner > ownership-diagnostics.json || diagnostic_exit=$?
+vendor/bin/dune diagnose --json > ownership-diagnostics.json || diagnostic_exit=$?
 test "$diagnostic_exit" = 1
 php -r '
 $report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($report["status"] !== "violations" || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
+if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report["unknowns"] !== 1 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
     exit(1);
 }
 $expected = [
-    "app/Features/Greeting/Queries/BadWrite.php" => ["App\\Features\\Greeting", "same_feature", "use_declared_writer"],
-    "app/Platform/OutsideWrite.php" => [null, "outside_feature", "delegate_via_public_api"],
+    "app/Features/Shipping/Actions/ForeignWrite.php" => ["App\\Features\\Shipping", "foreign_feature", "violation", "delegate_via_public_api"],
+    "app/Platform/OutsideWrite.php" => [null, "outside_feature", "unknown", "ownership_proof_required"],
 ];
 foreach ($report["findings"] as $finding) {
-    if (!isset($expected[$finding["file"]]) || $finding["rule"] !== "architecture.writeOwner") {
-        continue;
+    if (!isset($expected[$finding["file"]])) {
+        exit(1);
     }
-    [$feature, $relationship, $resolution] = $expected[$finding["file"]];
-    if ($finding["feature"] !== $feature || $finding["resolution"] !== $resolution || $finding["resources"][0]["relationship"] !== $relationship || $finding["resources"][0]["resource"] !== "table:greetings" || !in_array("App\\Features\\Greeting\\Actions\\RecordGreeting", $finding["resources"][0]["owner"]["writers"], true)) {
+    [$feature, $relationship, $classification, $resolution] = $expected[$finding["file"]];
+    if ($finding["feature"] !== $feature || $finding["classification"] !== $classification || $finding["resolution"] !== $resolution || $finding["resources"][0]["relationship"] !== $relationship || $finding["resources"][0]["resource"] !== "table:greetings" || $finding["resources"][0]["owner"]["feature_id"] !== "app/Features/Greeting") {
         exit(1);
     }
     unset($expected[$finding["file"]]);
 }
 exit($expected === [] ? 0 : 1);
 '
-rm app/Features/Greeting/Queries/BadWrite.php app/Platform/OutsideWrite.php
+rm -r app/Features/Shipping
+vendor/bin/dune analyse > unknown-write.log
+grep -F '[architecture.writeOwner.unknown]' unknown-write.log
+vendor/bin/dune diagnose --json > unknown-diagnostics.json
+php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["unknowns"] === 1 ? 0 : 1);'
+rm app/Features/Greeting/Queries/LocalWrite.php app/Platform/OutsideWrite.php
 
 cat > bootstrap/bad.php <<'PHP'
 <?php
@@ -699,11 +718,8 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\DB;
 DB::table('greetings')->delete();
 PHP
-if vendor/bin/dune analyse > bootstrap-write.log 2>&1; then
-    echo "Dune accepted a bootstrap database write" >&2
-    exit 1
-fi
-grep -F 'architecture.writeOwner' bootstrap-write.log
+vendor/bin/dune analyse > bootstrap-write.log 2>&1
+grep -F '[architecture.writeOwner.unknown]' bootstrap-write.log
 rm bootstrap/bad.php
 
 cat > tests/RuntimeSkipTest.php <<'PHP'

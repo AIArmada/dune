@@ -17,14 +17,14 @@ final readonly class Architecture
     public const array RULES = [
         'development-only' => 'Dune must remain a development dependency and must not be imported by consumer runtime source.',
         'feature-map' => 'Validate the four required user-facing verification map sections.',
-        'manifest' => 'Validate feature identity, unique ownership, writer and extension locations.',
+        'manifest' => 'Validate feature identity, unique resource ownership and public exports.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature public Api or explicit export.',
         'package-host' => 'Packages cannot import host application classes.',
         'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
         'no-suppression' => 'Reject inline static-analysis and test suppressions.',
         'architecture.schemaMutation' => 'Schema mutations belong in migrations.',
-        'architecture.rawSql' => 'Raw SQL templates must be statically known; bind dynamic values.',
-        'architecture.writeOwner' => 'PHPStan resolves durable write calls and verifies declared writers.',
+        'architecture.writeOwner' => 'Confirmed durable write to a resource owned by a different feature or member.',
+        'architecture.writeOwner.unknown' => 'Durable resource, operation or caller association requires independent verification.',
     ];
 
     private Parser $parser;
@@ -41,11 +41,8 @@ final readonly class Architecture
         $visited = [];
         $catalogs = new CatalogSet($this->project);
         $sources = array_map(static fn (Catalog $catalog): array => $catalog->source, $catalogs->catalogs);
-        $exports = [];
-        foreach ($catalogs->catalogs as $catalog) {
-            $exports += $catalog->exports;
-        }
-        usort($sources, static fn (array $left, array $right): int => strlen($right['namespace']) <=> strlen($left['namespace']));
+        $targetsByNamespace = $catalogs->catalogs;
+        usort($targetsByNamespace, static fn (Catalog $left, Catalog $right): int => strlen($right->source['namespace']) <=> strlen($left->source['namespace']));
         $targets = [];
         foreach ($catalogs->catalogs as $catalog) {
             foreach ($this->project->phpFiles($catalog->source['path']) as $file) {
@@ -75,7 +72,7 @@ final readonly class Architecture
                 throw new RuntimeException('Cannot read '.$file);
             }
             $ast = $traverser->traverse($this->parser->parse($code) ?? []);
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $exports, $catalogs->members));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs->members));
         }
 
         return array_values(array_unique($errors));
@@ -84,11 +81,11 @@ final readonly class Architecture
     /**
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
-     * @param  array<string, true>  $exports
+     * @param  list<Catalog>  $targetsByNamespace
      * @param  list<string>  $members
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $exports, array $members): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, array $members): array
     {
         $errors = [];
         $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
@@ -139,28 +136,13 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
-            $targetNamespace = null;
-            $exported = isset($exports[$target]);
-            foreach ($sources as $other) {
-                if (! str_starts_with($target, $other['namespace'].'\\')) {
-                    continue;
-                }
-                $targetNamespace = $other['namespace'];
-                if ($targetNamespace === $namespace) {
-                    break;
-                }
-                $otherLocal = substr($target, strlen($targetNamespace) + 1);
-                if ($source === null) {
-                    if (preg_match('~^(?:routes|bootstrap|config)/~', $auxiliary) && preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
-                        $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
-                    }
+            $targetCatalog = null;
+            foreach ($targetsByNamespace as $candidate) {
+                if (str_starts_with($target, $candidate->source['namespace'].'\\')) {
+                    $targetCatalog = $candidate;
 
                     break;
                 }
-                if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1 && ! str_starts_with($match[1], 'Api\\') && ! $exported) {
-                    $report('feature-private', $line, 'Cross-package feature access must use the public Api or explicit export: '.$target);
-                }
-                break;
             }
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
@@ -168,16 +150,30 @@ final readonly class Architecture
             if ($packageRuntime && str_starts_with($target, 'App\\')) {
                 $report('package-host', $line, 'Package cannot import '.$target);
             }
-            if ($namespace !== '' && $targetNamespace === $namespace) {
-                $local = substr($target, strlen($namespace) + 1);
-                if (preg_match('/^Features\\\\([^\\\\]+)\\\\(.+)$/D', $local, $match) === 1) {
-                    if ($catalog !== null && ! in_array($match[1], $catalog->features, true)) {
-                        $report('manifest', $line, 'Referenced feature has no valid manifest: '.$match[1]);
-                    }
-                    if ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\') && ! $exported) {
-                        $report('feature-private', $line, 'Use the owning feature public Api or explicit export instead of '.$target);
-                    }
+            if ($targetCatalog === null) {
+                continue;
+            }
+            $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
+            $targetFeature = $targetCatalog->feature($targetRelative);
+            if ($targetFeature === null) {
+                continue;
+            }
+            if (! in_array($targetFeature, $targetCatalog->features, true)) {
+                if ($catalog === $targetCatalog) {
+                    $report('manifest', $line, 'Referenced feature has no valid manifest: '.$targetFeature);
                 }
+
+                continue;
+            }
+            $sameFeature = $catalog === $targetCatalog && $feature === $targetFeature;
+            $publicPrefix = $targetCatalog->featureNamespace($targetFeature).'\\Api\\';
+            if ($sameFeature || str_starts_with($target, $publicPrefix) || isset($targetCatalog->exports[$target])) {
+                continue;
+            }
+            if ($source !== null) {
+                $report('feature-private', $line, ($catalog === $targetCatalog ? 'Use the owning feature public Api or explicit export instead of ' : 'Cross-package feature access must use the public Api or explicit export: ').$target);
+            } elseif (preg_match('~^(?:routes|bootstrap|config)/~', $auxiliary)) {
+                $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
             }
         }
         foreach (token_get_all($code) as $token) {

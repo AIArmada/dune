@@ -2,7 +2,7 @@
 
 **Agent-first, deterministic architecture governance for Laravel. Development-only enforcement, explicit ownership, strict testing and native AI agent context (with optional Laravel Boost integration).**
 
-Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety to accommodate arbitrary Laravel patterns or add indirection solely to satisfy a diagnostic.
+Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety or add indirection solely to satisfy a diagnostic. Preserve native behavior; unknown evidence is not a violation.
 
 Dune verifies Laravel applications, standalone packages, modular packages, and Composer monorepos against strict architectural boundaries without adding any runtime dependency to production.
 
@@ -53,7 +53,7 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 - [Getting started](docs/getting-started.md) — installation, supported targets, and choosing a layout
 - [Architecture](docs/architecture.md) — layer responsibilities and dependency direction
 - [Architectural rules](docs/architectural-rules.md) — every rule ID, trigger, and remediation
-- [Resource ownership](docs/resource-ownership.md) — `feature.json` manifests, PHPStan ownership resolution, SQL safety, and cache/filesystem guards
+- [Resource ownership](docs/resource-ownership.md) — `feature.json` manifests, PHPStan ownership resolution, resource scope and unresolved evidence
 - [Application development](docs/application-development.md) — Laravel app setup, native HTTP route registration, console commands, and optimization parity
 - [Package development](docs/package-development.md) — focused libraries and modular Testbench packages
 - [Monorepo development](docs/monorepo-development.md) — root installations, `packages/*`, and nested Laravel hosts
@@ -71,7 +71,7 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 
 Run `vendor/bin/dune diagnose --json` for deterministic, context-aware architectural and PHPStan findings. Use `vendor/bin/dune explain <diagnostic-id>` to inspect an exact live finding. Diagnostics include canonical remediation, examples, forbidden workarounds, preservation requirements and catalog-verified ownership where available. They do not replace `composer ci`.
 
-For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and sorted writers; no source-tree search or Laravel boot is required.
+For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and exact repository-relative feature identity; no source-tree search or Laravel boot is required.
 
 Run via `vendor/bin/dune <command>`:
 
