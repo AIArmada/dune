@@ -196,7 +196,7 @@ final class OwnershipRule implements Rule
 
     private readonly string $projectRoot;
 
-     private readonly Parser $parser;
+    private readonly Parser $parser;
 
     /** @var array<string, list<string>> */
     private array $tables = [];

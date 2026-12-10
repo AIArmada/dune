@@ -311,6 +311,7 @@ final readonly class Project
     public function sources(): array
     {
         $manifests = $this->manifestPaths();
+        $members = array_map(dirname(...), $manifests);
         $application = $this->applicationDirectory();
         $sources = [];
         $entries = [];
@@ -363,17 +364,18 @@ final readonly class Project
                     if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
-                    if (preg_match('~^tests(?:/|$)~i', $this->auxiliaryPath($relative))) {
+                    if (preg_match('~^tests(?:/|$)~i', self::memberRelativePath($relative, $members))) {
                         $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
 
                         continue;
                     }
                     if (preg_match('~^(.+)\\\\Database\\\\(Factories|Seeders)\\\\$~D', $namespace, $databaseMatch) === 1) {
                         $directory = 'database/'.strtolower($databaseMatch[2]);
-                        if (! preg_match('~^(packages/[^/]+/)?'.preg_quote($directory, '~').'$~D', $relative, $location) || $this->hasSymlink($relative)) {
+                        if (self::memberRelativePath($relative, $members) !== $directory || $this->hasSymlink($relative)) {
                             throw new RuntimeException('Noncanonical package database namespace mapping: '.$namespace);
                         }
-                        $package = $location[1] ?? '';
+                        $member = self::memberForPath($relative, $members);
+                        $package = $member === '.' ? '' : $member.'/';
                         if (! is_file($this->root.'/'.$package.'composer.json') || $this->hasSymlink($package.'composer.json')) {
                             throw new RuntimeException('Database namespace has no local package manifest: '.$namespace);
                         }
@@ -405,7 +407,7 @@ final readonly class Project
 
         $sources = array_values(array_unique($sources, SORT_REGULAR));
         foreach ($databaseMappings as $mapping) {
-            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && ($mapping['package'] === '' ? ! str_starts_with($source['path'], 'packages/') : str_starts_with($source['path'], $mapping['package'])));
+            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && (self::memberForPath($source['path'], $members) === ($mapping['package'] === '' ? '.' : rtrim($mapping['package'], '/'))));
             if (! $covered) {
                 throw new RuntimeException('Database namespace has no matching capability source: '.$mapping['namespace']);
             }
@@ -437,7 +439,7 @@ final readonly class Project
         }
         foreach ($entries as $entry) {
             $path = $entry['path'];
-            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^bootstrap/cache(?:/|$)~', $this->auxiliaryPath($path)) === 1) {
+            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^bootstrap/cache(?:/|$)~', self::memberRelativePath($path, $members)) === 1) {
                 throw new RuntimeException('Excluded directory in production autoload '.$entry['kind'].': '.$path);
             }
             $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
@@ -453,7 +455,7 @@ final readonly class Project
                     if ($item->isLink()) {
                         throw new RuntimeException('Symlinked entry in production autoload classmap: '.$itemPath);
                     }
-                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^bootstrap/cache$~D', $this->auxiliaryPath($itemPath)) === 1)) {
+                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^bootstrap/cache$~D', self::memberRelativePath($itemPath, $members)) === 1)) {
                         throw new RuntimeException('Excluded directory in production autoload classmap: '.$itemPath);
                     }
                     if ($item->isFile() && (in_array(strtolower($item->getExtension()), ['inc', 'hh'], true) || str_ends_with(strtolower($item->getFilename()), '.blade.php'))) {

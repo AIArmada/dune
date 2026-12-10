@@ -4101,11 +4101,12 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:invoices":["Example\\\\Ledger\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
         'packages/ledger/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureModule implements \Example\Ledger\Platform\FeatureModule {}',
-        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; class Write {}',
+        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
         'packages/common/composer.json' => '{"name":"example/common","autoload":{"psr-4":{"Example\\\\Common\\\\":"src/"}}}',
         'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":{"table:audit":["Example\\\\Common\\\\Features\\\\Audit\\\\Actions\\\\Write"]}}',
         'packages/common/src/Features/Audit/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureModule implements \Example\Common\Platform\FeatureModule {}',
-        'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; class Write {}',
+        'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Issue { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         $catalog = new CatalogSet($project);
         expect(new Architecture($project)->check())->toBe([])
@@ -4119,6 +4120,14 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
         $process->mustRun();
         expect(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR)['feature'])->toBe('Example\Ledger\Features\Ledger');
 
+        new Installer($project)->install();
+        $analysis = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'packages/ledger/src/Features/Ledger/Actions/Write.php', 'packages/common/src/Features/Audit/Actions/Write.php'], $project->root);
+        $analysis->run();
+        $report = json_decode($analysis->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($analysis->isSuccessful())->toBeFalse()
+            ->and(array_keys($report['files']))->toBe([$project->root.'/packages/common/src/Features/Audit/Actions/Write.php'])
+            ->and($analysis->getOutput())->toContain('architecture.writeOwner', 'Manifest: app/Features/Billing/feature.json', 'Manifest: packages/ledger/src/Features/Ledger/feature.json', 'Domain: app', 'Domain: ledger');
+
         $manifest = $project->manifest();
         $manifest['extra']['dune']['workspace']['domains']['app'][] = 'packages/ledger';
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
@@ -4128,7 +4137,7 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
 
 it('applies runtime rules to explicitly declared workspace member auxiliary files', function (): void {
     duneFixture(duneApp([
-        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"members":["modules/ledger"]}}}}}',
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"members":["modules/ledger"]}}}}',
         'modules/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'modules/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; final readonly class Write {}',
         'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
