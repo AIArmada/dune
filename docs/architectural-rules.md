@@ -1,6 +1,6 @@
 # Architectural Rules
 
-Dune enforces structural boundaries through AST checks (`vendor/bin/dune architecture`) and custom PHPStan rules (`vendor/bin/dune analyse`). Run `vendor/bin/dune rules` in any project to view the active rule catalogue, or `vendor/bin/dune coverage` to inspect the machine-readable [rule coverage registry](../resources/rule-coverage.json) with full enforcement evidence and known limitations.
+Dune enforces structural boundaries through AST checks (`vendor/bin/dune architecture`) and native PHPStan Level 8 and custom ownership rules (`vendor/bin/dune analyse`). Run `vendor/bin/dune rules` in any project to view the active rule catalogue, or `vendor/bin/dune coverage` to inspect the machine-readable [rule coverage registry](../resources/rule-coverage.json) with full enforcement evidence and known limitations.
 
 ---
 
@@ -32,7 +32,7 @@ Native transaction placement is not an architecture rule. Preserve atomicity, ac
 | --- | --- | --- |
 | `architecture.writeOwner` | Confirmed foreign durable mutation of a known declared resource | Use the existing owner's public entry surface; preserve authorization, connection and transaction behavior. |
 | `architecture.schemaMutation` | `Schema::*` / `SchemaBuilder` mutations or raw DDL SQL outside canonical `Migration` subclass files in `database/migrations/` or `Database/Migrations/` | Move schema changes into standard `extends Illuminate\Database\Migrations\Migration` migration files. |
-| `architecture.writeOwner.unknown` | Resource target, operation, dispatch or caller association cannot be established | Verify actual behavior and ownership in focused consumer tests; unknown is not a violation or verified safety. |
+| `architecture.writeOwner.unknown` | A recognized mutation or full SQL execution has unresolved target or caller evidence | Verify actual behavior and ownership in focused consumer tests; unknown is not a violation or verified safety. |
 
 ---
 
@@ -42,4 +42,4 @@ Static checks often report every reference to a misplaced class or helper separa
 
 1. **Group findings by root cause** rather than patching symptoms one line at a time.
 2. **Inspect the actual call site** to confirm whether you need an `Api/` boundary, a declared resource owner, or a native Laravel dependency.
-3. **Never add suppressions or ad-hoc waivers.** If you believe a core Dune rule is firing falsely on a valid framework construct, isolate it into a minimal positive and negative fixture and report or fix it upstream.
+3. **Never add suppressions or ad-hoc waivers beyond the managed `missingType.generics` exception.** If you believe a core Dune rule is firing falsely on a valid framework construct, isolate it into a minimal positive and negative fixture and report or fix it upstream.

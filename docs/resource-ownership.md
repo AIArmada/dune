@@ -20,7 +20,7 @@ A logical resource has at most one owner in a deployment domain. By default the 
 ## Evidence and gate outcomes
 
 - `architecture.writeOwner` identifies a confirmed foreign mutation of a known declared resource from a different declared feature or Composer member. A public model export does not authorize mutation by another feature. Delegate the confirmed foreign operation through the existing owner's public entry surface.
-- `architecture.writeOwner.unknown` identifies incomplete target, dispatch, or caller association evidence. Unknown is visible and nonblocking for the structural gate, not evidence of safety. Keep legitimate native model inheritance, scopes, events, callbacks, pivots, transactions and dynamic connection behavior; establish behavioral proof rather than rewriting the implementation to satisfy inference.
+- `architecture.writeOwner.unknown` identifies incomplete target or caller association evidence at a recognized mutation site. Unknown is visible and nonblocking for the structural gate, not evidence of safety. Keep legitimate native model inheritance, scopes, events, callbacks, pivots, transactions and dynamic connection behavior; establish behavioral proof rather than rewriting the implementation to satisfy inference.
 - A known mutation of a resource owned by the calling feature does not need an individual writer registration. Outside-feature same-member callers with no established association remain unknown. Unknown or absent resource declarations never invent an owner.
 - Tool failures and ordinary PHPStan errors remain blocking. `diagnose --json` exposes separate violation and unknown counts; filtering does not change overall gate status. Raw PHPStan itself represents rule findings as diagnostics and may exit nonzero on unknowns; use Dune's `analyse` or `diagnose` for the classification-aware result.
 
@@ -34,4 +34,4 @@ Logical table names are not proof of distinct physical tables. Test real deploye
 
 Schema changes belong in canonical Laravel migrations; integration migrations may extend an existing schema when consumer policy permits without claiming duplicate ownership. Factories, seeders and composition files are analyzed in their real member context, not assigned an invented feature. Dune does not establish universal runtime safety.
 
-Next: [Architectural rules](architectural-rules.md) · [Runtime components](runtime-components.md)
+Next: [Architectural rules](architectural-rules.md) · [Testing and CI](testing-and-ci.md)

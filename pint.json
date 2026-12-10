@@ -1,1 +1,1 @@
-{"preset":"laravel","exclude":["bootstrap/cache","storage/framework"]}
+{"preset":"laravel"}

@@ -14,7 +14,7 @@ Choose the package structure that matches the scope of your library:
 
 | Strategy | When to use it | Scaffold command |
 | --- | --- | --- |
-| **Focused package** | Small single-purpose package that doesn't need multi-feature catalogs or manifests | `vendor/bin/dune scaffold:focused src Quotes` |
+| **Focused package** | Small single-purpose package that may declare ownership in one source-root manifest | `vendor/bin/dune scaffold:focused src Quotes` |
 | **Modular package** | Multi-feature Laravel package with explicit feature ownership and public exports | `vendor/bin/dune scaffold:feature src Billing` |
 
 ---
@@ -51,7 +51,7 @@ See the executable reference implementation in [the Testbench consumer fixture](
 
 - **Never depend on an actual host application.** Publish contracts, events or config keys so packages remain independent of the host (`package-host`). The rule uses discovered application coordinates, not a reserved namespace spelling.
 - Host-wide configuration belongs to the consumer application's own composition. Verify intentional package integration and its effect on the host with tests.
-- **Make public APIs explicit.** Publish intentional entry surfaces under `Api/`, `Contracts/`, and `Data/`, or declare exact feature-relative PHP class files in `feature.json` `exports`; native Laravel types and mutable contracts are permitted. Do not import another feature's private implementation.
+- **Make public APIs explicit.** Publish intentional entry surfaces under `Api/` or declare exact feature-relative PHP class files in `feature.json` `exports`; native Laravel types and mutable contracts are permitted. Do not import another feature's private implementation.
 - **Keep tests in `autoload-dev`.** Place test suites under `tests/` and package factories/seeders under standard `database/factories/` and `database/seeders/`.
 - **Test against a real Laravel host.** Use Orchestra Testbench (verified with Testbench 11) so booting, service registration, routes, and database migrations are exercised realistically.
 

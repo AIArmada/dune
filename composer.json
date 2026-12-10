@@ -31,10 +31,8 @@
     "suggest": {
         "larastan/larastan": "Optional Laravel-aware type inference for Dune ownership analysis",
         "laravel/boost": "Optional Laravel ecosystem context and integration with Dune guidelines and skills",
-        "laravel/pint": "Consumer-owned code formatting",
         "orchestra/testbench": "Boots a Laravel application for package integration tests",
-        "pestphp/pest": "Required by Dune's optional reconciled Pest test commands",
-        "rector/rector": "Consumer-owned automated refactoring"
+        "pestphp/pest": "Required by Dune's optional reconciled Pest test commands"
     },
     "config": {
         "allow-plugins": {

@@ -10,11 +10,9 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | --- | --- |
 | `vendor/bin/dune doctor` | Verifies Dune-managed development configuration and agent resources. |
 | `vendor/bin/dune architecture` | AST rules across source, auxiliary files and manifests, plus checks for known suppression directives. |
-| `vendor/bin/dune lint` | Optional: runs consumer-installed Pint `--test` and Rector `--dry-run` using native configuration. |
-| `vendor/bin/dune analyse` | Runs the dedicated PHPStan custom-rule profile (with optional installed Larastan inference) and classifies Dune ownership and schema evidence. Unknown ownership alone does not block; tool failures and other analysis errors do. |
+| `vendor/bin/dune analyse` | Runs PHPStan Level 8 and Dune ownership/schema rules in each observed Composer context. Unknown ownership alone does not block; native type errors and tool failures do. |
 | `vendor/bin/dune check` | Combines `architecture`, `analyse`, and `verify:map` (when feature maps exist). |
 | `vendor/bin/dune tests` | Runs Pest with strict flags and reconciles JUnit identities against discovered tests. |
-| `vendor/bin/dune analyse` | Runs the Dune custom-rule profile separately in observed Composer contexts with isolated PHPStan configuration and cache; uncovered source members block analysis. |
 | `vendor/bin/dune ci` | Runs the explicit Dune check and fully reconciled test suite, then `cache:check` for every discovered Laravel application. |
 
 ---
@@ -25,16 +23,29 @@ Install Pest explicitly in the consumer to use Dune's reconciled test commands. 
 - **No test impact analysis (`--no-tia`).**
 - **Strict failure flags:** `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, and `--fail-on-empty-test-suite` are always active.
 - **Zero hidden exclusions:** `phpunit.xml` / `phpunit.xml.dist` cannot declare `defaultTestSuite` or `<groups>` filters, and Pest `->only()`, `->skip*()`, `->todo()`, and PHPUnit skips fail architecture checks.
-- **Full inventory reconciliation:** Every conventional `*Test.php` in root and package `tests/` directories (excluding pure abstract declaration-only base test files) must be selected, and dataset counts must match Pest's runtime execution metadata. Keep tests run via Dune in `*Test.php` files: on Pest 5.4, unsharded `vendor/bin/dune tests` throws `Not an instance of TestMethod` in Pest's JUnit subscriber for `.phpt` files, whereas `tests:shard` exits `0` while omitting `.phpt` tests from JUnit so `tests:reconcile` reports zero executions.
+- **Full inventory reconciliation:** Every conventional `*Test.php` in root and package `tests/` directories (excluding pure abstract declaration-only base test files) must be selected, and dataset counts must match Pest's runtime execution metadata. Keep suites in `*Test.php` files; Pest 5.4 does not provide usable `.phpt` JUnit identities.
 - **Optional parallelism:** Serial execution is the default. Once worker database isolation is safe, opt in with `DUNE_TEST_PROCESSES=auto` or any positive integer supported by PHP.
 
 ---
 
 ## Consumer-owned CI and test services
 
-Dune does not create, edit or remove Composer scripts, CI workflows, ordinary PHPStan, Pint or Rector configuration. Run your chosen quality tools independently; they are not Dune architecture gates. The consumer controls dependency installation, test services, database credentials and isolation, application keys, worker allocation and workflow execution. Its workflow can run `vendor/bin/dune ci` directly or invoke `check`, `tests` and applicable cache checks explicitly. Use a disposable test database and verify the server version your project requires. Dune's own integration workflow exercises PostgreSQL 19.
+Dune does not create, edit or remove Composer scripts, CI workflows, consumer PHPStan, Pint or Rector configuration. Its managed gate independently enforces Level 8 and the sole generic-declaration exception; additional consumer quality tools and profiles are independent. The consumer controls dependency installation, test services, database credentials and isolation, application keys, worker allocation and workflow execution. Invoke `vendor/bin/dune ci` from the consumer workflow. Use a disposable test database and verify the required server version. Dune's integration workflow exercises PostgreSQL 19.
 
-The optional `vendor/bin/dune ci:prepare` command invokes an explicitly defined `dune:prepare` Composer script; it does not provision infrastructure automatically.
+## Mandatory PHPStan policy
+
+Dune generates its own managed profile and applies this policy in every observed Composer context:
+
+```neon
+parameters:
+    level: 8
+    ignoreErrors:
+        -
+            identifier: 'missingType.generics'
+            reportUnmatched: false
+```
+
+The exception covers only missing generic type declarations; generic misuse, missing iterable value types and all other Level 8 diagnostics remain errors. `reportUnmatched: false` on this specific entry permits a project that has no missing generic declarations. Dune does not include consumer PHPStan baselines, excludes, ignores or lower levels. The managed profile is checked for drift; run `dune sync` rather than editing it. Analysis covers discovered production PSR-4 roots and canonical configuration, routes, migrations, factories, seeders and bootstrap PHP files (not generated cache files or the separately reconciled Pest suite). Installed Larastan is used for Laravel-aware inference. Missing Composer source coverage blocks the result.
 
 ---
 
@@ -56,7 +67,7 @@ vendor/bin/dune tests:shard artifacts/discovery 1/4 artifacts/shard-1
 vendor/bin/dune tests:reconcile artifacts/discovery artifacts/shard-1 artifacts/shard-2 artifacts/shard-3 artifacts/shard-4
 ```
 
-Reconciliation normalizes paths across separate checkout directories, checks SHA-256 bindings between `discovery.xml`, `metadata.json`, `junit.xml`, and each `receipt.json`, rejects empty or missing shards, and requires a strict 1:1 execution match with zero skipped or failed tests. Because Pest 5.4 does not include `.phpt` executions in JUnit (failing unsharded `vendor/bin/dune tests` with `Not an instance of TestMethod`, and silently omitting `.phpt` tests from sharded `tests:shard` JUnit reports so `tests:reconcile` reports zero executions), keep test suites run through Dune in standard `*Test.php` files. CI remains responsible for running every job against the same trusted source revision.
+Reconciliation normalizes paths across separate checkout directories, checks SHA-256 bindings between `discovery.xml`, `metadata.json`, `junit.xml`, and each `receipt.json`, rejects empty or missing shards, and requires a strict 1:1 execution match with zero skipped or failed tests. CI remains responsible for running every job against the same trusted source revision.
 
 ---
 
@@ -88,5 +99,17 @@ For automated end-to-end verification, define `verify/harness.json` (`schema: 1`
 ```
 
 Preview with `vendor/bin/dune verify:run checkout --dry-run` before executing. Dune enforces clean artifact paths, guarantees `cleanup` runs in `finally`, and verifies non-empty artifacts survive cleanup. Keep secrets out of verification artifacts.
+
+## Production proof
+
+Verify from a clean isolated checkout with disposable services:
+
+```sh
+APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
+php artisan optimize
+php artisan route:list --json
+```
+
+Exercise the application's relevant HTTP requests, migrations, commands, schedules and package discovery. Confirm Dune and development metadata are not needed at runtime. Never run destructive verification against a live production database.
 
 Next: [CLI reference](cli-reference.md) · [Troubleshooting](troubleshooting.md)

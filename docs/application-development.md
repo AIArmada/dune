@@ -32,7 +32,7 @@ Keep existing host-wide settings in your application's own providers, including 
 
 ## Anatomy of an application feature
 
-Create only the subdirectories each feature actually uses:
+Create only the subdirectories each feature actually uses. The following is an illustrative organization, not a mandatory layer or write-placement rule:
 
 ```text
 app/
@@ -42,8 +42,8 @@ app/
 │       ├── FeatureServiceProvider.php
 │       ├── Api/                     # Public contracts and domain values
 │       ├── Actions/                 # Use-cases & transactions
-│       ├── Persistence/             # Dedicated table/store write helpers
-│       ├── Queries/                 # Read-only queries
+│       ├── Persistence/             # Optional table/store write helpers
+│       ├── Queries/                 # Query-oriented code
 │       ├── Models/                  # Native Eloquent models
 │       ├── EntryPoints/             # HTTP controllers, Jobs, Console, Livewire/Filament
 │       ├── Routes/                  # web.php, api.php, console.php
@@ -111,4 +111,4 @@ Before deploying or finishing significant refactors, verify:
 2. Strict checks and test suite (`vendor/bin/dune ci`).
 3. Production install without dev packages (`composer install --no-dev --optimize-autoloader --classmap-authoritative`).
 
-Next: [Resource ownership](resource-ownership.md) · [Scaffolding](scaffolding.md) · [Testing and CI](testing-and-ci.md)
+Next: [Resource ownership](resource-ownership.md) · [CLI reference](cli-reference.md) · [Testing and CI](testing-and-ci.md)
