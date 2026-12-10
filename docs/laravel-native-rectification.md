@@ -1,6 +1,6 @@
 # Dune: Laravel-native modular governance — rectification contract
 
-Status: W0–W5 complete. All required native CI jobs passed at `88c6c1de`. W6–W7 await independent source-comment and final architectural review, remediation of in-scope findings, and exact final-head verification. Optional integration, comparative agent research and downstream adoption are separately tracked follow-ups.
+Status: W0–W5 delivered. Two independent audits reviewed `36b0438e`; all seven CI jobs passed at that revision. W6–W7 remain open pending exact remediation-head verification and independent acceptance of the affected changes. Consumer upgrade/migration cleanup is expressly out of scope; comparative agent research and downstream adoption remain separate.
 
 ## Mission and decision hierarchy
 
@@ -118,7 +118,7 @@ The governing decision is subtractive: Dune makes Laravel easier for agents to n
 - [x] W2: remove implementation mandates and the runtime interpreter. Direct literal table/SQL/store and fresh native model evidence, confirmed foreign-boundary failures, distinct nonblocking unknowns, direct schema placement, namespace/private access and suppression checks remain. Five obsolete helper classes and their registrations were deleted in `bd818722`; `524d4c18` narrows model-instance and receiver proof, replaces interpreter-specific assertions with direct-boundary and native-positive regressions. Runtime callbacks, lifecycle methods, macros, dynamic dispatch, arbitrary SQL fragments and mutable model state are not statically simulated. Consumer behavioral tests are responsible for correctness. Full native structural acceptance and mandatory consumer Level 8 policy passed at `92d6edc1`.
 - [x] W3: native optional scaffold, ServiceProvider composition, routes/config cache verification, no mandatory runtime module/registry. No-dev proof for normal application and package consumers passed at `cb1bb76d`.
 - [x] W4: deterministic inventory, exact feature context, declared and observed Composer dependency evidence, context-scoped diagnostics and distinct unknown/blocker classifications implemented. Native acceptance and structured context diagnostics passed at `cb1bb76d`.
-- [x] W5: consumer-owned scripts/workflows, mandatory PHPStan Level 8 with only `missingType.generics` ignored, reconciled tests with no arbitrary worker cap, idempotent and dry-run installation, tooling-purpose audit. All required native checks passed at `88c6c1de`. Optional Boost's actual integration remains unverified due to upstream security resolution; tracked in [#22](https://github.com/AIArmada/dune/issues/22), not a merge condition.
+- [x] W5: consumer-owned scripts/workflows, mandatory PHPStan Level 8 with only `missingType.generics` ignored, reconciled tests with no arbitrary worker cap, idempotent and dry-run installation, tooling-purpose audit. All required native checks passed at `88c6c1de`. Optional Boost integration passed at `36b0438e` using Laravel MCP v1.4.0; [#22](https://github.com/AIArmada/dune/issues/22) resolved without security-policy relaxation.
 - [ ] W6: documentation, rules, coverage, managed skills, guidelines and deterministic evaluation fixtures are implemented, audited and verified. Remaining gate: independent source-comment and guidance review against the final PR diff, with any actionable findings remediated and verified. No fixed context-byte ceiling. Comparative model efficacy is research [#11](https://github.com/AIArmada/dune/issues/11), not a merge condition.
 - [ ] W7: required PHP 8.6/Laravel 13/PostgreSQL 19, application/package/monorepo, independent contexts, native runtime and production no-dev gates passed at `88c6c1de`. Remaining gate: independent final architecture and implementation acceptance of the full diff, resolve all in-scope blocking/actionable findings, confirm W6, and verify all required native checks on the final merge candidate. Downstream adoption is [#23](https://github.com/AIArmada/dune/issues/23), not a merge condition. Do not equate an optional external dependency failure with a native Dune defect.
 
@@ -143,11 +143,29 @@ Independent reviewer handoff: review the complete diff against the PR baseline, 
 
 Separately tracked, non-blocking follow-ups:
 
-- [#22: Optional Boost integration](https://github.com/AIArmada/dune/issues/22) — retain the real integration fixture, Composer security protection and honest failure visibility; verify once secure dependencies resolve.
+- [#22: Optional Boost integration](https://github.com/AIArmada/dune/issues/22) — resolved at `36b0438e`; retain the real integration fixture and Composer security protection.
 - [#11: Comparative agent research](https://github.com/AIArmada/dune/issues/11) — retain existing deterministic harness proof, do not claim empirical utility without actual independent trials.
 - [#23: Downstream adoption](https://github.com/AIArmada/dune/issues/23) — separate consumer-owned PRs after the core release. Commerce #117 and all downstream repositories remain untouched.
 
 No enforcement rules, tests, workflows, runtime behavior or security policies are changed by this acceptance-scope update.
+
+## Independent audit remediation
+
+Both independent reports reviewed `36b0438e` (all seven CI jobs successful). One approved with four low findings; the other requested changes. The more conservative verdict governs final acceptance.
+
+| Finding | Disposition |
+| --- | --- |
+| Retired managed Pint/Rector files in existing consumer installations | Consumer upgrade/migration is explicitly excluded by the user. No retired files are shipped or generated on clean install; do not introduce an upgrade deletion path, migration routine or compatibility layer. Downstream adoption remains separate. |
+| Stale `dune:check` coverage entry and check documentation | Corrected to the actual command and installer drift precondition. Coverage verifies registered rule IDs, actual CLI help commands and existing evidence paths. |
+| Silently omitted production PSR-4 directories | Reject missing or non-directory production roots even alongside valid roots. Canonical optional Laravel database factory/seeder directories may be absent when empty; no existing source is excluded. |
+| Resource evidence parsed from diagnostic prose | Use PHPStan RuleErrorBuilder metadata, carried through a small native PHPStan ErrorFormatter. The stock JSON formatter does not emit rule metadata; no prose-based owner inference remains. Rule identifiers still determine classification. |
+| Invisible namespace fallback | No global longest-prefix fallback. Report unknown when a local candidate cannot be established in a visible context. Preserve the independently proven package-to-host prohibition; do not assert an unrelated private owner. |
+| Feature-map specification gap | Document the conditional gate, only when a map is present. |
+| Low findings: context labels, vendor directory paths, diagnostic exit wording, shell comments | Context labels printed; quoted Larastan include paths and configured vendor directory used by Pest; corrected exit wording; removed four narrative shell comments. |
+| Previously unreviewed verification surface | Author inspected VerificationHarness, ProcessExecutor/ProcessRunner, TestInventory, VerificationMap and CLI entry point; reuse the strict regular-file evidence reader for the ordinary test run. Independent re-review remains required; no claim of independent certification of these changes. |
+| Judgment-call design smells | No speculative refactoring solely for file size or aesthetic preferences; preserve the bounded native framework objective. |
+
+Remediation revisions: `9406c872` (substantive fixes), `c5d1a400` (metadata callback and formatting correction), `7572945a` (fixture dependency declarations and strict execution evidence). The initial correction exposed two fixtures that assumed undeclared packages were visible; corrected their declared-dependency evidence and retained the package-to-host negative control. Required checks must pass at the final head. No downstream repositories changed, no runtime inference interpreter reintroduced, no security advisory ignore.
 
 ## Regression evidence driving the redesign
 

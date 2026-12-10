@@ -225,7 +225,7 @@
         "tests/AgentResourcesTest.php",
         "tests/RuleCoverageTest.php"
       ],
-      "limitation": "Native publishing and managed agent-resource reconciliation are verified. Real Boost integration has a separate fixture; upstream MCP security advisories currently prevent secure dependency resolution. No independent agent utility measurement."
+      "limitation": "Native publishing, managed agent-resource reconciliation and real optional Boost integration are verified. No independent agent utility measurement."
     },
     {
       "id": "empirical-guidelines",

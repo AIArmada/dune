@@ -410,6 +410,7 @@ final readonly class Runner
             if ($result !== 0) {
                 return $result;
             }
+
             return $this->report($inventory->executionErrors($discovery, $this->readEvidence($junit), $metadata['identities'], $metadata['root'], $metadata['pestRoot'], $metadata['files']));
         } finally {
             foreach ([$xml, $map, $junit] as $file) {

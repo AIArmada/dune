@@ -797,6 +797,13 @@ it('keeps cache exclusions stable and does not mistake a PHPStan extension stub 
         expect($installer->managedFiles())->toBe($before);
         file_put_contents($project->root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php', '<?php declare(strict_types=1); namespace PHPStan\\ExtensionInstaller; final class GeneratedConfig { public const EXTENSIONS = ["larastan/larastan" => ["extra" => ["includes" => ["extension.neon"]]]]; }');
         expect($installer->managedFiles()['.dune/phpstan.neon'])->not->toContain('../vendor/larastan/larastan/extension.neon');
+
+        rename($project->root.'/vendor', $project->root.'/deps # local');
+        $manifest = $project->manifest();
+        $manifest['config']['vendor-dir'] = 'deps # local';
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        unlink($project->root.'/deps # local/phpstan/extension-installer/src/GeneratedConfig.php');
+        expect($installer->managedFiles()['.dune/phpstan.neon'])->toContain('"../deps # local/larastan/larastan/extension.neon"');
     });
 });
 
