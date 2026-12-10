@@ -3616,3 +3616,29 @@ it('reports declared local dependency candidates without assuming Composer resol
             ->and($catalog->featureContext($project, 'app/Features/Billing')['declared_local_dependencies'])->toBe($catalog->declaredDependencies['.']);
     });
 });
+
+
+it('reports observed installed package identities separately from manifest candidates', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"example/ledger":"^1.0","example/virtual":"^2.0"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","require":{"example/shared":"*"},"provide":{"example/virtual":"2.0"},"autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Ledger.php' => '<?php namespace Example\Ledger; class Ledger {}',
+        'packages/shared/composer.json' => '{"name":"example/shared","replace":{"example/virtual":"*"},"autoload":{"psr-4":{"Example\\\\Shared\\\\":"src/"}}}',
+        'packages/shared/src/Shared.php' => '<?php namespace Example\Shared; class Shared {}',
+        'vendor/composer/installed.json' => '{"packages":[{"name":"example/ledger","version":"1.0.0","install-path":"../../packages/ledger","provide":{"example/virtual":"2.0"}},{"name":"example/shared","version":"2.0.0","install-path":"../example/shared","replace":{"example/virtual":"*"}}]}',
+        'vendor/example/shared/composer.json' => '{"name":"example/shared"}',
+    ]), function (Project $project): void {
+        $catalog = new CatalogSet($project);
+        $root = $catalog->installedDependencies['.']['.'];
+        expect($root['status'])->toBe('installed-metadata')
+            ->and($root['dependencies']['example/ledger']['status'])->toBe('installed-direct')
+            ->and($root['dependencies']['example/ledger']['packages'][0]['member'])->toBe('packages/ledger')
+            ->and($root['dependencies']['example/virtual']['status'])->toBe('installed-provider-candidates')
+            ->and($root['dependencies']['example/virtual']['packages'][1]['member'])->toBeNull()
+            ->and($root['dependencies']['example/virtual']['packages'][1]['status'])->toBe('external-or-mirrored')
+            ->and($catalog->installedDependencies['packages/ledger']['.']['dependencies']['example/shared']['packages'][0]['member'])->toBeNull()
+            ->and($catalog->installedDependencies['packages/ledger']['packages/ledger']['status'])->toBe('installation-unavailable')
+            ->and($catalog->installedDependencies['packages/shared'])->not->toHaveKey('.')
+            ->and($catalog->featureContext($project, 'app/Features/Billing')['installed_local_dependency_evidence'])->toBe($catalog->installedDependencies['.']);
+    });
+});

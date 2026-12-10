@@ -23,6 +23,9 @@ final readonly class CatalogSet
     /** @var array<string, array<string, array{constraint: string, candidates: list<string>, status: string}>> */
     public array $declaredDependencies;
 
+    /** @var array<string, array<string, mixed>> */
+    public array $installedDependencies;
+
     /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string}>> */
     private array $owners;
 
@@ -32,6 +35,7 @@ final readonly class CatalogSet
         $this->members = $project->memberDirectories();
         $this->coordinates = $project->memberCoordinates($this->members);
         $this->declaredDependencies = $project->declaredLocalDependencies($this->coordinates);
+        $this->installedDependencies = ComposerInstallation::evidence($project, $this->coordinates, $this->declaredDependencies);
         $this->domains = $project->workspaceDomains($sources);
         $catalogs = [];
         $owners = [];
@@ -93,6 +97,7 @@ final readonly class CatalogSet
                     'member' => $this->coordinates[$member],
                     'domains' => $this->domainsForPath($path),
                     'declared_local_dependencies' => $this->declaredDependencies[$member],
+                    'installed_local_dependency_evidence' => $this->installedDependencies[$member],
                     'manifest' => $path.'/feature.json',
                     'owns' => $resources,
                     'exports' => $exports,

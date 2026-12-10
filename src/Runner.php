@@ -610,7 +610,7 @@ final readonly class Runner
             $exports = array_keys($catalog->exports);
             sort($exports, SORT_STRING);
             $member = Project::memberForPath($catalog->source['path'], $catalogs->members);
-            $result[] = [...$catalog->source, 'member' => $member, 'package' => $catalogs->coordinates[$member]['package'], 'member_application' => $catalogs->coordinates[$member]['application'], 'declared_local_dependencies' => $catalogs->declaredDependencies[$member], 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'focused_feature' => $catalog->rootFeature];
+            $result[] = [...$catalog->source, 'member' => $member, 'package' => $catalogs->coordinates[$member]['package'], 'member_application' => $catalogs->coordinates[$member]['application'], 'declared_local_dependencies' => $catalogs->declaredDependencies[$member], 'installed_local_dependency_evidence' => $catalogs->installedDependencies[$member], 'domains' => $catalogs->domainsForPath($catalog->source['path']), 'modular' => $catalog->modular(), 'features' => $catalog->features, 'exports' => $exports, 'owners' => $owners, 'focused_feature' => $catalog->rootFeature];
         }
         usort($result, static fn (array $left, array $right): int => strcmp($left['path'], $right['path']));
 
