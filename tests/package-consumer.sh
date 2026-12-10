@@ -19,6 +19,7 @@ cat > composer.json <<'JSON'
     },
     "require-dev": {
         "aiarmada/dune": "dev-main",
+        "laravel/framework": "^13.46.0",
         "orchestra/testbench": "^11.0",
         "larastan/larastan": "^3.16.0",
         "laravel/pint": "^1.32.3",
@@ -513,7 +514,7 @@ rm src/Actions/Bad.php
 
 mkdir -p host/{app,bootstrap/cache,config,routes,tests,database/factories,database/seeders,storage/framework/cache,storage/framework/sessions,storage/framework/views,storage/logs}
 cat > host/composer.json <<'JSON'
-{"name":"example/host","require":{"php":"^8.6","laravel/framework":"^13.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
+{"name":"example/host","require":{"php":"^8.6","laravel/framework":"^13.46.0"},"autoload":{"psr-4":{"App\\":"app/"}}}
 JSON
 cat > host/artisan <<'PHP'
 #!/usr/bin/env php
@@ -603,7 +604,7 @@ cat > composer.json <<'JSON'
     "name": "example/runtime-host",
     "require": {
         "php": "^8.6",
-        "laravel/framework": "^13.0",
+        "laravel/framework": "^13.46.0",
         "example/quotes": "1.0.0"
     },
     "repositories": [
