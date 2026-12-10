@@ -57,7 +57,7 @@ See the executable reference implementation in [the Testbench consumer fixture](
 
 - **Never import `App\*`.** Publish pure contracts, events, or config keys so packages remain independent of any specific host app (`package-host`).
 - **Never mutate host-global settings.** Do not call `Model::unguard()`, `Model::shouldBeStrict()`, `Model::preventLazyLoading()`, `Date::use()`, or `DB::prohibitDestructiveCommands()` from package runtime or auxiliary files.
-- **Make public APIs explicit.** Publish intentional entry surfaces under `Api/`, `Contracts/`, and `Data/`; native Laravel types and mutable contracts are permitted. Do not import another feature's private implementation.
+- **Make public APIs explicit.** Publish intentional entry surfaces under `Api/`, `Contracts/`, and `Data/`, or declare exact feature-relative PHP class files in `feature.json` `exports`; native Laravel types and mutable contracts are permitted. Do not import another feature's private implementation.
 - **Keep tests in `autoload-dev`.** Place test suites under `tests/` and package factories/seeders under standard `database/factories/` and `database/seeders/`.
 - **Test against a real Laravel host.** Use Orchestra Testbench (verified with Testbench 11) so booting, service registration, routes, and database migrations are exercised realistically.
 
