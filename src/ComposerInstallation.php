@@ -51,7 +51,7 @@ final class ComposerInstallation
 
     /**
      * @param  array<string, array{directory: string, manifest: string, package: ?string, application: bool}>  $coordinates
-     * @return array<string, array{status: string, packages: array<string, array{package: string, version: string, member: ?string, status: string, aliases: array<string, array<string, string>}>}>
+     * @return array<string, array{status: string, packages: array<string, array{package: string, version: string, member: ?string, status: string, aliases: array<string, array<string, string>>}>}>
      */
     public static function contexts(Project $project, array $coordinates): array
     {

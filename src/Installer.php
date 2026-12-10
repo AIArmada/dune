@@ -63,10 +63,8 @@ final readonly class Installer
             }
         }
         $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.rules.rule\n";
+        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
 
         return $stan;
     }

@@ -152,7 +152,7 @@ final readonly class Diagnostics
         $resources = [];
         $featureId = $this->catalogs?->featureIdForPath($file);
         if ($featureId !== null) {
-            foreach ($this->catalogs?->catalogs ?? [] as $catalog) {
+            foreach ($this->catalogs->catalogs as $catalog) {
                 foreach ($catalog->features as $name) {
                     if ($catalog->featurePath($name) === $featureId) {
                         $feature = $catalog->featureNamespace($name);

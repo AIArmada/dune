@@ -160,8 +160,8 @@ final class SqlSafety
 
         $operation = $tokens[0]['value'];
         $index = match ($operation) {
-            'INSERT' => ($tokens[1]['value'] ?? null) === 'INTO' && ($tokens[1]['type'] ?? null) === 'WORD' ? 2 : null,
-            'DELETE' => ($tokens[1]['value'] ?? null) === 'FROM' && ($tokens[1]['type'] ?? null) === 'WORD' ? 2 : null,
+            'INSERT' => ($tokens[1]['value'] ?? null) === 'INTO' && $tokens[1]['type'] === 'WORD' ? 2 : null,
+            'DELETE' => ($tokens[1]['value'] ?? null) === 'FROM' && $tokens[1]['type'] === 'WORD' ? 2 : null,
             'UPDATE' => 1,
             default => null,
         };
@@ -199,14 +199,13 @@ final class SqlSafety
         $valid = match ($operation) {
             'INSERT' => $next !== null && (($next['type'] === 'OTHER' && $next['value'] === '(') || ($next['type'] === 'WORD' && in_array($next['value'], ['VALUES', 'DEFAULT', 'SELECT'], true))),
             'UPDATE' => $next !== null && $next['type'] === 'WORD' && $next['value'] === 'SET',
-            'DELETE' => $next === null || ($next['type'] === 'WORD' && in_array($next['value'], ['WHERE', 'USING', 'RETURNING'], true)),
-            default => false,
+            default => $next === null || ($next['type'] === 'WORD' && in_array($next['value'], ['WHERE', 'USING', 'RETURNING'], true)),
         };
 
         return $valid ? implode('.', $parts) : null;
     }
 
-    public static function isProvablyReadOnly(string $sql): bool
+    public static function hasReadShape(string $sql): bool
     {
         $tokens = self::tokenize($sql);
         if ($tokens === null || $tokens === []) {
@@ -229,13 +228,6 @@ final class SqlSafety
         }
 
         return self::hasSafeReadTokens($tokens) && ($tokens[0]['value'] !== 'WITH' || array_any($tokens, fn (array $token): bool => $token['type'] === 'WORD' && in_array($token['value'], ['SELECT', 'VALUES', 'TABLE'], true)));
-    }
-
-    public static function isSafeRawFragment(string $sql): bool
-    {
-        $tokens = self::tokenize($sql);
-
-        return $tokens !== null && $tokens !== [] && ! array_any($tokens, fn (array $token): bool => $token['type'] === 'SEMI') && self::hasSafeReadTokens($tokens);
     }
 
     /** @param list<array{type: string, value: string, identifier?: string}> $tokens */

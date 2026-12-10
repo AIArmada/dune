@@ -6,7 +6,6 @@ services:
         class: AIArmada\Dune\OwnershipRule
         arguments:
             projectRoot: %currentWorkingDirectory%
-            contextMembers: ["."]
         tags:
             - phpstan.rules.rule
     -
@@ -16,11 +15,3 @@ services:
             contextMembers: ["."]
         tags:
             - phpstan.resultCacheMetaExtension
-    -
-        class: AIArmada\Dune\MethodCallableOwnershipRule
-        tags:
-            - phpstan.rules.rule
-    -
-        class: AIArmada\Dune\StaticCallableOwnershipRule
-        tags:
-            - phpstan.rules.rule
