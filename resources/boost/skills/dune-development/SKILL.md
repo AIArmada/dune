@@ -18,7 +18,7 @@ One canonical path; explicit resource ownership and honest evidence. Preserve be
 ## 3. Hard invariants
 
 - **Locality**: `Api/` is public; use native Laravel models, services, container, events and providers in the owning feature. Directory names other than the feature/public boundary do not prescribe implementation. Existing durable write proof limitations are documented in the reference.
-- **Ownership**: unique `table:<n>`/`store:<n>` resource lists in `feature.json`; confirmed foreign mutations block. Unknown targets remain visible, require behavioral evidence, and do not mandate rewriting native Laravel code.
+- **Ownership**: unique `table:<n>`/`store:<n>` resource lists in `feature.json`; confirmed foreign mutations block. Unknown targets remain visible, require behavioral evidence, and do not mandate rewriting native Laravel code. Dune checks direct architectural evidence, not Laravel's execution internals. No finding is not runtime proof.
 - **Routes**: native Laravel registration; preserve route identity, middleware and authorization through consumer tests.
 - **Hygiene**: no runtime Dune imports, suppressions, skips, legacy, compatibility shims, leftovers or backfills. Write source without narrative comments. Run the independent [no-comments review](references/rules-and-remediation.md#source-comment-review) on every source diff before handoff.
 

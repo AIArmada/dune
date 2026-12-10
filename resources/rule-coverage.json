@@ -24,7 +24,7 @@
     {
       "id": "feature-isolation",
       "source": ".ai/rules/features.md § Models Stay Private & Explicit",
-      "requirement": "Feature-to-feature access restricted to owning Api",
+      "requirement": "Feature-to-feature access restricted to owning Api or explicit public export",
       "status": "partial",
       "enforcement": [
         "feature-private",
@@ -50,7 +50,7 @@
         "tests/consumer.sh",
         "tests/package-consumer.sh"
       ],
-      "limitation": "Known literal resource targets and selected Laravel model/store targets are compared with the caller feature/member identity. A known same-feature mutation does not need an individual writer. Alternative targets and unresolved same-member caller association remain unknown. Multi-target disk moves can mutate both source and destination. Native runtime connection and physical identity require consumer evidence."
+      "limitation": "The analyzer recognizes direct literal query-builder table targets with simple target-preserving predicates, named stores and disks, explicit fresh native model targets with a plain table declaration, and simple literal SQL INSERT/UPDATE/DELETE targets. A mutable model instance's declaration is a candidate, not confirmation of a foreign write. Custom model methods, traits, dynamic connection selection, callbacks, scopes, pivots, and runtime retargeting are not interpreted. Recognized mutation sites with unresolved evidence remain unknown; ordinary preparation, callback construction and read fragments do not generate speculative ownership findings. No diagnostic is not proof of runtime safety. No model is required to be final, use a literal table, or remove native behavior for static analysis. Verify physical resource identity and opaque operations using consumer tests."
     },
     {
       "id": "transaction-integrity",
@@ -118,7 +118,7 @@
         "tests/ArchitectureTest.php",
         "tests/consumer.sh"
       ],
-      "limitation": "The producer emits a distinct identifier for unresolved targets, selected indirect calls, model/SQL expressions, retargeting and side effects. Dune reports these as unknown, not as confirmed violations or verified safe operations. Standard PHPStan JSON does not expose all runtime targets. Raw PHPStan may report unknown findings with a nonzero exit; Dune analyse/diagnose preserves evidence without blocking on unknown alone. Consumer behavioral proof remains necessary."
+      "limitation": "Recognized direct mutations and full SQL execution with unresolved target or caller evidence are reported as unknown, not as confirmed violations or verified safe operations. Opaque dispatch and ordinary preparation are outside the proof boundary. Dune analyse/diagnose preserves unknown evidence without blocking on unknown alone. Consumer behavioral proof remains necessary."
     },
     {
       "id": "suppression-comments",
@@ -261,7 +261,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Known Laravel Schema facade and builder mutations and leading raw SQL CREATE, ALTER, DROP and COMMENT ON statements are covered in scanned runtime and auxiliary database files outside canonical migrations. Opaque typed durable calls in auxiliary database files are also rejected; arbitrary SQL and external adapters remain outside proof."
+      "limitation": "Recognizes direct native schema-builder mutations and literal CREATE, ALTER, DROP or COMMENT ON DDL outside canonical migration classes. Does not interpret arbitrary SQL or classify operational database maintenance as a schema ownership violation."
     }
   ]
 }

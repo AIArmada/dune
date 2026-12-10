@@ -2,7 +2,7 @@
 
 # Dune
 
-Agent-first: minimize architectural ambiguity. One canonical path per responsibility.
+Agent-first: minimize architectural ambiguity. One canonical path per responsibility. Laravel owns runtime behavior; Dune provides development-time navigation and proven structural boundaries, not runtime interpretation.
 Composer require alone does not publish agent context. Read `bootstrap-and-conversion.md`; use `vendor/bin/dune install --dry-run`, then install. Use `dune-development`; sync after Boost.
 Run `vendor/bin/dune rules`, inventory, doctor, diagnose. Dev-only; confirmed violations and tool failures block; verify unknown evidence; no suppressions or legacy. `vendor/bin/dune ci`; run consumer-owned quality and behavioral checks as applicable.
 Use the `dune-development` no-comments review before handing off source changes.
