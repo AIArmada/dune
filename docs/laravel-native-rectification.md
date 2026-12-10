@@ -28,6 +28,78 @@ A structural violation is a proven contradiction of the declared architecture. U
 3. Monorepo: one root Dune dev install; discover actual Composer source roots of root, packages, and explicitly declared workspace members/hosts (including nested paths, multiple hosts where configured). A package is not a feature and must not be flattened into host namespace. Root-qualified feature identity prevents ambiguous short names. No dependency on Commerce naming conventions. Use one canonical resolver for every topology, safe canonical paths, deterministic ordering, no symlink escape, overlapping/ambiguous namespace detection. Do not infer ownership across independent deployment domains simply because logical names match; require explicit workspace scope/identity where needed. Same logical table name in independent apps is allowed; duplicate claims within a shared ownership scope are not. Do not infer physical DB identity from a name.
 4. Nonstandard but valid Composer paths, empty source roots and focused packages: detect explicitly, present actionable discovery errors, no hidden exclusions.
 
+
+## Workspace and ownership data model
+
+Implement the following as a single canonical schema and resolver, not separate app/package/monorepo engines.
+
+### Discovery
+
+- A workspace is the directory of the Composer manifest from which Dune is invoked. Root-only dev installation in a monorepo. Composer package identity and the normalized manifest-relative directory are the repository coordinates; never identify a feature solely by its short name or PHP namespace.
+- The root Composer package is always a member. Discover local `packages/*/composer.json` members deterministically. Allow additional exact relative member directories through `extra.dune.workspace.members`; no recursive repository crawl, globs supplied by the consumer, symlink escape, vendor scanning, traversal, or guessed nested applications. Validate every explicit member; report missing or malformed manifests. Deduplicate the same canonical member rather than scan twice.
+- Infer application vs package from that member's actual Laravel entrypoint and Composer metadata, not whether a class namespace happens to be `App`. A Testbench entrypoint does not turn a library into a deployed application. Do not assume one host per monorepo; root applications may coexist with packages and other hosts.
+- Build each member's namespace map from its production Composer autoload declarations. Identify duplicate/overlapping source ownership or ambiguous namespace resolution within the same dependency context. Two independent Laravel apps can legitimately both use `App\\`; each is resolved in its own member graph. Do not use longest-prefix matching across unrelated deployment contexts. Use declared local Composer dependencies (and host package composition) to determine visibility, including explicit local replacement/provided package identities where actually resolvable; unresolved external dependencies are outside local feature proof.
+- Tests, config, migrations, routes, bootstrap, factories and seeders are discovered from each member and mapped to their actual owner/context; they are not forced into artificial PSR-4 or feature directories. Report unknown association instead of inventing it. Honor native Composer/Laravel layout and package discovery. Workspace root quality execution remains consumer-owned.
+
+### Feature metadata
+
+Use one minimal feature metadata format. Proposed canonical manifest:
+
+```json
+{
+  "schema": 1,
+  "name": "Billing",
+  "owns": ["table:invoices", "table:invoice_lines"],
+  "exports": ["Models/Invoice.php", "Events/InvoiceIssued.php"]
+}
+```
+
+The feature folder's `Api/` surface is public by convention; optional exact feature-relative exported class files permit native Eloquent models, events, traits and other intentional public classes without forcing duplication or relocation. Validate regular files, path containment, class/path identity, exact case, duplicate entries and existence. No wildcard exports, no private class wrappers solely for checker approval. Other feature classes are private. The list of resources names responsibility, not a registry of every possible internal writer method. Feature metadata is dev-time; native providers register runtime behavior. Focused packages or non-modular root responsibilities may use the same manifest at their source root; use a single owner resolver. Do not require empty manifests in unrelated infrastructure directories. Reject nested/overlapping feature ownership and contradictory declarations. Schema replacement is a hard cut: remove obsolete writer lists, runtime extension registry fields and parser branches only after the new schema, scaffolds, commands, fixtures and docs are consistent.
+
+### Deployment resource scope
+
+Default: a single resource scope for a normal repository or a shared-deployment monorepo. For independent deployments declare exact membership in `extra.dune.workspace.domains`, for example:
+
+```json
+{
+  "extra": {
+    "dune": {
+      "workspace": {
+        "members": ["apps/storefront", "apps/backoffice"],
+        "domains": {
+          "storefront": ["apps/storefront", "packages/billing"],
+          "backoffice": ["apps/backoffice", "packages/audit"]
+        }
+      }
+    }
+  }
+}
+```
+
+Validate named domains and member references. Each deployed host and relevant local package must belong to the declared applicable domain; reusable packages may be included in multiple domains. Distinct owners of the same logical resource within one domain are an error; the same resource declaration by the same reusable package across domains is not a duplicate. Independent domains may use the same logical table names. Resource identity is (domain, kind, logical name), never presumed physical table identity. Connection prefixes, schema/search path, aliases, tenant database routing and custom runtime table resolution require integration evidence; Dune must not rewrite them to manufacture a static proof. If a resource is not declared, inventory says undeclared, not invented owner. Shared caches/disks are not automatically exclusive just because the Laravel store name matches; claims must describe intentional resource scope, not imply all writes to a generic default cache belong to one feature.
+
+### Enforcement examples
+
+| Situation | Expected disposition |
+| --- | --- |
+| Duplicate resource owners in one deployment domain | Confirmed structural violation |
+| A feature imports a different feature's private class, including a resolved alias or type reference | Confirmed structural violation |
+| A feature imports the other feature's exported Eloquent model or API | Valid dependency; no automatic permission to mutate foreign resources |
+| An authorized owner calls native Eloquent save, sync, attach, detach, observer, cast or transaction | Valid when no contradictory boundary is proven; no syntax-based rejection |
+| A foreign feature directly calls a known model or literal table mutation with a resolved foreign owner | Confirmed ownership violation |
+| A native dynamic table, relationship, callback or runtime connection target cannot be resolved | Unknown evidence; distinguish from a proven violation and from a verified pass |
+| An explicitly named same resource in independent deployment domains | Valid; no global logical-name collision |
+| A package directly imports its host's App class | Confirmed boundary violation in the relevant dependency context |
+| Root composition registers native feature service providers and routes | Valid; no mandatory generated runtime platform |
+| Standard Laravel model inheritance, non-final class, ordinary container calls, comments, named routes, mutable DTOs | Valid implementation choices; Dune is not their style authority |
+
+### Diagnostic and completion contract
+
+Every diagnosis must carry a stable rule ID, member identity, optional feature and resource scope, evidence (file/line and resolved target), classification (`violation`, `unknown`, `tool_blocked`), and next verification step. A violation is a demonstrated architectural contradiction. Unknown is neither a violation nor an assertion of safety; it is not hidden by a clean structural summary. A blocked tool run never passes. Structural gate exits nonzero on confirmed violations or tool failures. Unknown inventory remains visible with separate counts and evidence, and release/acceptance requires relevant behavioral proof under consumer CI; never claim Dune statically verifies all writes. Do not use a message-text regex to infer confirmed ownership: producers must communicate structured proof status or distinct identifiers with documented meaning.
+
+Keep the public command surface small: deterministic workspace/feature inventory, owner lookup, locate/context, dependency/boundary checks, diagnostics/explain, optional native scaffolding and verification utilities. Existing commands must either be replaced canonically or deliberately retained with native behavior; no obsolete parallel engine, duplicate configuration, silent fallback, or unsupported claim of backwards compatibility. Generated resources must remain aligned with the active rule set and exact installed version.
+
+
 ## Canonical enforcement matrix (target, not yet implemented)
 
 Keep blocking: development-only boundary, source path/namespace integrity, valid feature metadata and duplicate resource ownership, proven cross-feature private dependency and confirmed foreign durable write, no analysis suppression or misleading verification, safe filesystem/scaffold path handling. Keep package-to-host dependency isolation at the architecture boundary. Keep test discovery/reconciliation integrity.
