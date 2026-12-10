@@ -89,7 +89,7 @@ Run via `vendor/bin/dune <command>`:
 | `tests:discover` / `tests:shard` / `tests:reconcile` | Capture full test inventory, run shards with SHA-256 receipts, and reconcile distributed CI reports |
 | `scaffold:app` / `scaffold:package` / `scaffold:focused` / `scaffold:feature` / `scaffold:sync` | Preview (`--dry-run` default) or `--apply` canonical consumer source templates |
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify Laravel route identity across architectural migrations |
-| `cache:check` | Verify isolated `platform:cache`, `config:cache`, and `route:cache` parity without modifying live `bootstrap/cache/` files |
+| `cache:check` | Verify isolated native `config:cache` and `route:cache` parity without modifying live `bootstrap/cache/` files |
 
 Composer aliases `composer dune:<command>` are installed for `check`, `tests`, `ci`, `ci:prepare`, `architecture`, `analyse`, `lint`, `format`, `refactor`, `doctor`, `sync`, `inventory`, `rules`, `coverage`, `verify:map`, `cache:check`, `routes:snapshot`, and `routes:compare`. Run `scaffold:*`, `verify:run`, and distributed `tests:*` commands directly via `vendor/bin/dune`.
 

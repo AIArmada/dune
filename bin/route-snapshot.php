@@ -2,13 +2,9 @@
 
 declare(strict_types=1);
 
-use AIArmada\Dune\RouteOriginProvider;
-use AIArmada\Dune\RouteSnapshot;
 use Composer\Autoload\ClassLoader;
 use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
-use Illuminate\Foundation\Bootstrap\RegisterProviders;
-use Illuminate\Routing\Router;
 
 (static function (): void {
     $envAutoload = getenv('DUNE_ROUTE_SNAPSHOT_AUTOLOAD');
@@ -26,7 +22,6 @@ use Illuminate\Routing\Router;
         return;
     }
 
-    $originsFile = getenv('DUNE_ROUTE_ORIGINS_FILE');
     $vendorDir = dirname($autoload);
     $classLoaderFile = $vendorDir.'/composer/ClassLoader.php';
     $temporaryLoader = null;
@@ -74,29 +69,11 @@ use Illuminate\Routing\Router;
     }
 
     try {
-        if (is_string($originsFile) && $originsFile !== '') {
-            if (! class_exists(RouteSnapshot::class) && is_file(dirname(__DIR__).'/src/RouteSnapshot.php')) {
-                require_once dirname(__DIR__).'/src/RouteSnapshot.php';
-            }
-            if (! class_exists(RouteOriginProvider::class) && is_file(dirname(__DIR__).'/src/RouteOriginProvider.php')) {
-                require_once dirname(__DIR__).'/src/RouteOriginProvider.php';
-            }
-            if (class_exists(RegisterProviders::class) && class_exists(RouteOriginProvider::class)) {
-                RegisterProviders::merge([RouteOriginProvider::class]);
-            }
-        }
-
         if (class_exists(ConsoleApplication::class)) {
-            ConsoleApplication::starting(static function (ConsoleApplication $artisan) use ($originsFile): void {
+            ConsoleApplication::starting(static function (ConsoleApplication $artisan): void {
                 $app = $artisan->getLaravel();
                 if ($app->bound(HttpKernel::class)) {
                     $app->make(HttpKernel::class);
-                }
-                if (is_string($originsFile) && $originsFile !== '' && $app->bound('router') && class_exists(RouteOriginProvider::class)) {
-                    $router = $app->make('router');
-                    if ($router instanceof Router) {
-                        RouteOriginProvider::writeOrigins($router, $originsFile);
-                    }
                 }
             });
         }

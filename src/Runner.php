@@ -600,7 +600,6 @@ final readonly class Runner
     private function cacheCheck(): int
     {
         $root = $this->project->applicationPath() ?? throw new RuntimeException('This verification command requires a Laravel application.');
-        $platform = is_file($root.'/app/Platform/FeatureCatalog.php');
         $tempDir = sys_get_temp_dir().'/dune-cache-'.bin2hex(random_bytes(16));
         if (! mkdir($tempDir, 0700)) {
             throw new RuntimeException('Cannot create temporary cache verification directory.');
@@ -609,105 +608,53 @@ final readonly class Runner
         $environment = [
             'APP_ROUTES_CACHE' => $tempDir.'/routes.php',
             'APP_CONFIG_CACHE' => $tempDir.'/config.php',
-            'APP_PLATFORM_CACHE' => $tempDir.'/platform.php',
             'APP_SERVICES_CACHE' => $tempDir.'/services.php',
             'APP_PACKAGES_CACHE' => $tempDir.'/packages.php',
         ];
-        $originsPath = $tempDir.'/route-origins.json';
         $beforeEnvironment = [
             ...$environment,
             'APP_SERVICES_CACHE' => $tempDir.'/before-services.php',
-            'DUNE_ROUTE_ORIGINS_FILE' => $originsPath,
+            'APP_PACKAGES_CACHE' => $tempDir.'/before-packages.php',
         ];
         $result = 0;
-        $platformAttempted = false;
-        $primary = null;
         try {
             $routeCommand = $this->routeSnapshotCommand($root);
-            $beforeRaw = $this->captureRawRoutes($beforeEnvironment, $routeCommand);
-            $before = RouteSnapshot::decode($beforeRaw);
-            $routeOrigins = in_array('-d', $routeCommand, true) ? RouteSnapshot::readOrigins($originsPath, $before) : [];
-            if ($platform) {
-                $catalogClass = 'App\\'.'Platform\\FeatureCatalog';
-                $autoload = is_file($root.'/vendor/autoload.php') ? $root.'/vendor/autoload.php' : $this->project->root.'/vendor/autoload.php';
-                $resolved = trim($this->executor->capture(
-                    [PHP_BINARY, '-r', 'require '.var_export($autoload, true).'; echo method_exists('.var_export($catalogClass, true).', "cachePath") ? '.$catalogClass.'::cachePath('.var_export($root, true).') : "";'],
-                    $root,
-                    $environment,
-                ));
-                if ($resolved !== $environment['APP_PLATFORM_CACHE']) {
-                    throw new RuntimeException('Platform FeatureCatalog does not support APP_PLATFORM_CACHE isolation; run dune scaffold:sync.');
-                }
-                $platformAttempted = true;
-                $result = $this->artisan(['platform:cache'], $environment);
-                if ($result === 0 && ! is_file($environment['APP_PLATFORM_CACHE'])) {
-                    throw new RuntimeException('Platform cache verification did not write the isolated platform cache.');
-                }
-            }
-            if ($result === 0) {
-                $result = $this->artisan(['config:cache'], $environment);
-                if ($result === 0 && ! is_file($environment['APP_CONFIG_CACHE'])) {
-                    throw new RuntimeException('Config cache verification did not write the isolated config cache.');
-                }
+            $before = RouteSnapshot::decode($this->captureRawRoutes($beforeEnvironment, $routeCommand));
+            $result = $this->artisan(['config:cache'], $environment);
+            if ($result === 0 && (! is_file($environment['APP_CONFIG_CACHE']) || is_link($environment['APP_CONFIG_CACHE']))) {
+                throw new RuntimeException('Config cache verification did not write the isolated config cache.');
             }
             $routesCached = false;
             if ($result === 0 && $before !== []) {
                 $result = $this->artisan(['route:cache'], $environment);
-                if ($result === 0 && ! is_file($environment['APP_ROUTES_CACHE'])) {
+                if ($result === 0 && (! is_file($environment['APP_ROUTES_CACHE']) || is_link($environment['APP_ROUTES_CACHE']))) {
                     throw new RuntimeException('Route cache verification did not write the isolated route cache.');
                 }
                 $routesCached = $result === 0;
             }
             if ($result === 0) {
-                $afterRaw = $this->captureRawRoutes($environment, $routeCommand);
-                $comparison = RouteSnapshot::compare($before, RouteSnapshot::decode($afterRaw));
-                [$featureNamespaces, $featurePaths] = $this->projectRoutePrefixes();
-                $emptyFeatureMiddleware = array_values(array_unique([
-                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($beforeRaw, $featureNamespaces, $featurePaths, $routeOrigins),
-                    ...RouteSnapshot::emptyFeatureMiddlewareRoutes($afterRaw, $featureNamespaces, $featurePaths, $routeOrigins),
-                ]));
-                $payload = [...$comparison, 'routesCached' => $routesCached];
-                if ($emptyFeatureMiddleware !== []) {
-                    $payload['emptyFeatureMiddleware'] = $emptyFeatureMiddleware;
-                }
-                $this->output($payload);
-                $result = $comparison['same'] && $emptyFeatureMiddleware === [] ? 0 : 1;
+                $after = RouteSnapshot::decode($this->captureRawRoutes($environment, $routeCommand));
+                $comparison = RouteSnapshot::compare($before, $after);
+                $this->output([...$comparison, 'routesCached' => $routesCached]);
+                $result = $comparison['same'] ? 0 : 1;
             }
-        } catch (Throwable $error) {
-            $primary = $error;
-
-            throw $error;
         } finally {
-            try {
-                if ($platformAttempted) {
-                    try {
-                        $result = max($result, $this->artisan(['platform:clear'], $environment));
-                    } catch (Throwable $cleanupError) {
-                        if ($primary === null) {
-                            throw $cleanupError;
-                        }
+            $entries = scandir($tempDir);
+            if ($entries === false) {
+                $result = max($result, 1);
+            } else {
+                foreach ($entries as $entry) {
+                    if ($entry === '.' || $entry === '..') {
+                        continue;
                     }
-                }
-            } finally {
-                if (is_dir($tempDir)) {
-                    $entries = scandir($tempDir);
-                    if ($entries === false) {
-                        $result = max($result, 1);
-                    } else {
-                        foreach ($entries as $entry) {
-                            if ($entry === '.' || $entry === '..') {
-                                continue;
-                            }
-                            $file = $tempDir.'/'.$entry;
-                            if ((is_file($file) || is_link($file)) && ! unlink($file)) {
-                                $result = max($result, 1);
-                            }
-                        }
-                    }
-                    if (! rmdir($tempDir)) {
+                    $file = $tempDir.'/'.$entry;
+                    if ((is_file($file) || is_link($file)) && ! unlink($file)) {
                         $result = max($result, 1);
                     }
                 }
+            }
+            if (! rmdir($tempDir)) {
+                $result = max($result, 1);
             }
         }
 
@@ -791,34 +738,6 @@ final readonly class Runner
         }
 
         return [PHP_BINARY, 'artisan', 'route:list', '--json', '-vv'];
-    }
-
-    /** @return array{0: list<string>, 1: list<string>} */
-    private function projectRoutePrefixes(): array
-    {
-        $namespaces = [];
-        $paths = [];
-        $appDir = $this->project->applicationDirectory();
-        foreach ($this->project->sources() as $source) {
-            $namespaces[] = rtrim($source['namespace'], '\\').'\\';
-        }
-        $trimmedRoot = ltrim($this->project->root, '/');
-        foreach ($this->project->paths() as $path) {
-            if (preg_match('~(^|/)tests$~D', $path) === 1) {
-                continue;
-            }
-            $trimmed = rtrim($path, '/');
-            $paths[] = $trimmed.'/';
-            if ($appDir !== null && $appDir !== '' && str_starts_with($trimmed, $appDir.'/')) {
-                $paths[] = substr($trimmed, strlen($appDir) + 1).'/';
-            }
-            $paths[] = $this->project->root.'/'.$trimmed.'/';
-            if ($trimmedRoot !== '') {
-                $paths[] = $trimmedRoot.'/'.$trimmed.'/';
-            }
-        }
-
-        return [array_values(array_unique($namespaces)), array_values(array_unique($paths))];
     }
 
     /**

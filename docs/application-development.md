@@ -80,7 +80,7 @@ Route::middleware(['web'])
     });
 ```
 
-Laravel resolves route attributes, middleware and groups at runtime. Preserve the existing registration, authorization and middleware behavior. `vendor/bin/dune routes:snapshot` captures resolved route identity for `routes:compare`; the existing `cache:check` compares cached and uncached routes and checks runtime middleware. Neither establishes full behavioral equivalence; verify access control and route behavior with consumer tests.
+Laravel resolves route attributes, middleware and groups at runtime. Preserve the existing registration, authorization and middleware behavior. `vendor/bin/dune routes:snapshot` captures resolved route identity for `routes:compare`; the existing `cache:check` compares cached and uncached route identity and resolved middleware order. Neither establishes full behavioral equivalence; verify access control and route behavior with consumer tests.
 
 ### Console commands and schedules
 

@@ -30,7 +30,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `verify:run` | `<journey> [--dry-run]` | Executes a declared `verify/harness.json` journey (`launch` -> `doctor` -> `drive` -> `evidence` -> `cleanup`) and verifies non-empty artifacts survive cleanup. |
 | `routes:snapshot` | — | Captures sorted application routes (`artisan route:list --json -vv` with `bin/route-snapshot.php` preloaded so `artisan` bootstrap state is preserved and `HttpKernel` resolves) to stdout for migration comparison. |
 | `routes:compare` | `<before.json> <after.json>` | Compares two route snapshots and fails if route signatures diverge. |
-| `cache:check` | — | Runs isolated `platform:cache`, `config:cache`, and `route:cache` in a temporary `0700` directory via `APP_*_CACHE` env vars without modifying live `bootstrap/cache/*.php` files, resolves the HTTP kernel during route capture, rejects empty middleware on project-owned routes, and compares cached vs. uncached routes. |
+| `cache:check` | — | Compares native Laravel cached and uncached route identity and expanded middleware using isolated route/config/service/package cache paths. Does not require non-empty middleware. |
 | `tests:discover` | `<new-dir>` | Captures Pest discovery XML and path/dataset metadata into a fresh directory. |
 | `tests:shard` | `<discovery-dir> <index/total> <new-dir>` | Executes shard `index` of `total` with strict flags and writes `junit.xml` + SHA-256 `receipt.json`. |
 | `tests:reconcile` | `<discovery-dir> <shard-dir>...` | Verifies every shard `1..N`, SHA-256 bindings, exit status `0`, and exact 1:1 execution of all discovered tests. |

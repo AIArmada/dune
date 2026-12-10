@@ -115,7 +115,7 @@
         "tests/consumer.sh",
         "tests/CacheCheckTest.php"
       ],
-      "limitation": "Laravel CI verifies isolated route/config/platform/service/package caches by hooking artisan route:list --json -vv (preserving artisan bootstrap state and resolving the HTTP kernel so withMiddleware() groups expand), enforces APP_PLATFORM_CACHE preflight, checks written artifacts, rejects empty resolved middleware on routes matching project namespaces, source/route paths, or recorded project/RouteServiceProvider route provenance (catching project Route::redirect/Route::view, routes/ closures, and nested-host sibling package closures while allowing vendor routes and /up HealthCheck), compares route identities (reporting routesCached=false when no HTTP routes exist) and cleans temporary directories without touching live caches; fixture covers optimize lifecycle and console route/schedule preservation. Generated bootstrap caches are excluded from analysis, Pint and Rector. Production memoization and arbitrary runtime behavior need consumer proof."
+      "limitation": "The optional cache verifier isolates native Laravel route/config/service/package caches, resolves the HTTP kernel during artisan route:list --json -vv, compares route identity, expanded middleware order and multiplicity, verifies generated artifacts and cleans temporary files. Unchanged empty middleware is valid; access control and behavioral equivalence require consumer tests. Zero-route apps skip route caching."
     },
     {
       "id": "host-parsing",

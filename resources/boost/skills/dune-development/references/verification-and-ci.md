@@ -20,10 +20,9 @@ Gate conditions:
 ## 2. Laravel cache parity (`dune cache:check`)
 
 Behavior & invariants:
-- Isolates all 5 cache paths into a temporary `0700` directory via env vars: `APP_ROUTES_CACHE`, `APP_CONFIG_CACHE`, `APP_PLATFORM_CACHE`, `APP_SERVICES_CACHE`, `APP_PACKAGES_CACHE`. External `APP_PLATFORM_CACHE` rejects traversal, NUL bytes and symlinks anywhere along its full ancestor path, except validated Darwin system aliases `/tmp` to `/private/tmp` and `/var` to `/private/var`; descendant symlinks still fail. Pre-existing live cache files under `bootstrap/cache/` are never modified or deleted.
-- Runs an `APP_PLATFORM_CACHE` preflight probe on `App\Platform\FeatureCatalog::cachePath()` BEFORE invoking `platform:cache` or `platform:clear`. If missing or stale, run `vendor/bin/dune scaffold:sync <app-src> --apply`.
-- Zero-route applications skip `route:cache`, still run `platform:cache` (when present) and `config:cache`, verify `routesCached: false` and unchanged route snapshots, and exit `0`. Non-empty apps require route artifact verification and `routesCached: true`.
-- Instrumented uncached route capture requires complete, schema-valid, readable, non-symlinked registration and handler provenance with exact signature multiplicity. Project registration is governed even for vendor controllers, redirects, views and custom `/up` routes. Genuine framework health and vendor registrations remain exempt. Route verification checks route identity and middleware parity, not behavioral equivalence.
+- Isolates native Laravel `APP_ROUTES_CACHE`, `APP_CONFIG_CACHE`, `APP_SERVICES_CACHE`, and `APP_PACKAGES_CACHE` into a temporary `0700` directory without altering live caches.
+- Runs `config:cache`; zero-route apps skip `route:cache`. Non-empty apps require a verified route cache artifact and `routesCached: true`.
+- Resolves the HTTP kernel during artisan route capture so expanded middleware can be compared. Compare route identity, middleware order and multiplicity; unchanged empty middleware is valid. Verify authorization and behavior using consumer integration tests.
 - Feature console commands and schedules MUST be loaded cleanly once by `App\Platform\FeatureModule::boot()` under `$this->app->runningInConsole()` (`require $root.'/Routes/console.php'`)—never re-`require` it in `FeatureServiceProvider::boot()` and never call `loadRoutesFrom()`. Use non-static `Artisan::command(..., function (): int { ... })` closures so `php artisan optimize` preserves commands and schedules without duplication.
 
 ## 3. Verification maps (`verify/feature-map/*.md` + `dune verify:map`)
