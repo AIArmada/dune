@@ -111,7 +111,7 @@ final class OwnershipRule implements Rule
         'touchowners', 'push', 'pushquietly', 'statement', 'unprepared', 'affectingstatement',
     ];
 
-    private const array QUERY_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull', 'wherekey'];
+    private const array QUERY_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull'];
 
     private const array SQL_EXECUTION = ['exec', 'query', 'execute'];
 
@@ -348,6 +348,7 @@ final class OwnershipRule implements Rule
         if ($method === null || ! in_array($method, self::QUERY_MODIFIERS, true) || ! $this->nativeReceiver($this->receiverType($node, $scope), [QueryBuilder::class], $method)) {
             return false;
         }
+
         return array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
     }
 
@@ -400,13 +401,13 @@ final class OwnershipRule implements Rule
             return null;
         }
         $class = $classes[0];
-        $exact = $node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent'], true);
+        $exact = $node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true);
         if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
             $exact = true;
         }
         if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\StaticCall && $node->var->class instanceof Node\Name && $this->methodName($node->var, $scope) === 'query' && $this->isA($receiver, [EloquentBuilder::class])) {
             $class = $scope->resolveName($node->var->class);
-            $exact = ! in_array($node->var->class->toLowerString(), ['static', 'parent'], true);
+            $exact = ! in_array($node->var->class->toLowerString(), ['static', 'parent', 'self'], true);
         }
         if (! $this->isA(new ObjectType($class), [Model::class]) || ! $this->reflectionProvider->hasClass($class)) {
             return null;

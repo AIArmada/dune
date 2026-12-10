@@ -112,7 +112,7 @@ final class SqlSafety
         'PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS',
     ];
 
-    private const array SCHEMA_LEADING = ['ALTER', 'DROP', 'CREATE', 'REINDEX', 'CLUSTER', 'VACUUM'];
+    private const array SCHEMA_LEADING = ['ALTER', 'DROP', 'CREATE'];
 
     public static function isSchemaMutation(string $sql): bool
     {

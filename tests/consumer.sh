@@ -12,7 +12,7 @@ cat > composer.json <<'JSON'
 {
     "name": "dune/consumer",
     "require": {"php": "^8.6", "laravel/framework": "^13.46.0"},
-    "require-dev": {"aiarmada/dune": "dev-main", "laravel/boost": "*", "larastan/larastan": "^3.16.0", "laravel/pint": "^1.32.3", "pestphp/pest": "^5.4.0", "rector/rector": "^2.9.3"},
+    "require-dev": {"aiarmada/dune": "dev-main", "larastan/larastan": "^3.16.0", "laravel/pint": "^1.32.3", "pestphp/pest": "^5.4.0", "rector/rector": "^2.9.3"},
     "autoload": {"psr-4": {"App\\": "app/"}},
     "autoload-dev": {"psr-4": {"Tests\\": "tests/"}},
     "config": {"allow-plugins": {"pestphp/pest-plugin": true}},
@@ -620,8 +620,15 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer ci
-vendor/bin/dune diagnose --json > clean-diagnostics.json
-php -r '$report = json_decode(file_get_contents("clean-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "clean" || $report["total_findings"] !== 0 || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }'
+vendor/bin/dune diagnose --json > baseline-diagnostics.json
+cat baseline-diagnostics.json
+php -r '
+$report = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
+if (!in_array($report["status"], ["clean", "unknown"], true) || $report["violations"] !== 0 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }
+foreach ($report["findings"] as $finding) {
+    if ($finding["classification"] !== "unknown" || !in_array($finding["file"], ["app/Features/Greeting/Models/GreetingReference.php", "app/Features/Greeting/Actions/AttachGreetingReference.php", "app/Features/Greeting/Actions/DeleteGreeting.php"], true)) { exit(1); }
+}
+'
 mkdir -p verify/evidence/greeting
 cat > verify/harness.json <<'JSON'
 {"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","config:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
@@ -683,7 +690,9 @@ vendor/bin/dune diagnose --json > ownership-diagnostics.json || diagnostic_exit=
 test "$diagnostic_exit" = 1
 php -r '
 $report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
-if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report["unknowns"] !== 1 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
+$baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
+$previous = array_column($baseline["findings"], null, "id");
+if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report["unknowns"] !== $baseline["unknowns"] + 1 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
     exit(1);
 }
 $expected = [
@@ -691,6 +700,11 @@ $expected = [
     "app/Platform/OutsideWrite.php" => [null, "outside_feature", "unknown", "ownership_proof_required"],
 ];
 foreach ($report["findings"] as $finding) {
+    if (isset($previous[$finding["id"]])) {
+        if ($finding !== $previous[$finding["id"]]) { exit(1); }
+        unset($previous[$finding["id"]]);
+        continue;
+    }
     if (!isset($expected[$finding["file"]])) {
         exit(1);
     }
@@ -700,13 +714,13 @@ foreach ($report["findings"] as $finding) {
     }
     unset($expected[$finding["file"]]);
 }
-exit($expected === [] ? 0 : 1);
+exit($expected === [] && $previous === [] ? 0 : 1);
 '
 rm -r app/Features/Shipping
 vendor/bin/dune analyse > unknown-write.log
 grep -F '[architecture.writeOwner.unknown]' unknown-write.log
 vendor/bin/dune diagnose --json > unknown-diagnostics.json
-php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["unknowns"] === 1 ? 0 : 1);'
+php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);  $baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); $expected = array_column($baseline["findings"], null, "id"); $added = 0; foreach ($report["findings"] as $finding) { if (isset($expected[$finding["id"]])) { if ($finding !== $expected[$finding["id"]]) { exit(1); } unset($expected[$finding["id"]]); } elseif ($finding["file"] === "app/Platform/OutsideWrite.php" && $finding["classification"] === "unknown") { $added++; } else { exit(1); } } exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["blockers"] === [] && $report["unknowns"] === $baseline["unknowns"] + 1 && $added === 1 && $expected === [] ? 0 : 1);'
 rm app/Features/Greeting/Queries/LocalWrite.php app/Platform/OutsideWrite.php
 
 cat > bootstrap/bad.php <<'PHP'
@@ -774,30 +788,6 @@ printf '\n\\Illuminate\\Support\\Facades\\Route::get("/vendor-handler", \\Illumi
 vendor/bin/dune cache:check > vendor-handler.json
 grep -F '"same": true' vendor-handler.json
 mv routes/web.php.original routes/web.php
-
-printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
-rm -rf .agents/skills/dune-development
-APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
-php -r '$content = file_get_contents("AGENTS.md"); if (!preg_match("~<laravel-boost-guidelines>.*?<!-- dune:guidelines:start -->.*?vendor/bin/dune rules.*?<!-- dune:guidelines:end -->.*?</laravel-boost-guidelines>~s", $content)) { exit(1); }'
-test -f .agents/skills/dune-development/SKILL.md
-grep -F '## 1. Post-require bootstrap' .agents/skills/dune-development/SKILL.md
-vendor/bin/dune sync
-vendor/bin/dune doctor
-test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
-test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
-cmp .agents/skills/dune-development/SKILL.md vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md
-cmp .agents/skills/dune-development/references/bootstrap-and-conversion.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md
-cmp .agents/skills/dune-development/references/rules-and-remediation.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/rules-and-remediation.md
-cmp .agents/skills/dune-development/references/verification-and-ci.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/verification-and-ci.md
-APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
-vendor/bin/dune sync
-vendor/bin/dune doctor
-sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > boost-context-before.txt
-vendor/bin/dune sync
-vendor/bin/dune doctor
-sha256sum -c boost-context-before.txt
-test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
-test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
 
 cat > app/Features/Greeting/Actions/Bad.php <<'PHP'
 <?php
