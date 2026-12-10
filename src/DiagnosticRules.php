@@ -142,7 +142,7 @@ final readonly class DiagnosticRules
         ],
         'architecture.writeOwner' => [
             'risk' => 'semantic',
-            'remediation' => 'Resolve the actual durable resource and invoke the existing authorized writer; cross-feature callers use the owning feature public API. If ownership or the target is unresolved, stop and establish proof before changing code.',
+            'remediation' => 'Resolve the actual durable resource and invoke the existing authorized writer; callers outside the owning feature use its public API from an allowed entry point or composition boundary; core layers must not import a feature and should depend on a permitted shared contract. If ownership or the target is unresolved, stop and establish proof before changing code.',
             'correct_example' => 'An authorized owning Action uses DB::table(\'invoices\')->insert($values).',
             'incorrect_example' => 'A foreign feature writes directly to invoices or hides a mutation in an opaque callback.',
             'forbidden' => 'Do not invent an owner, expand permissions, retarget a builder, duplicate the write path or hide it behind dynamic dispatch.',

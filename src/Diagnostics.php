@@ -8,7 +8,12 @@ use RuntimeException;
 
 final readonly class Diagnostics
 {
-    public function __construct(private Project $project, private ?CatalogSet $catalogs) {}
+    private string $binary;
+
+    public function __construct(private Project $project, private ?CatalogSet $catalogs)
+    {
+        $this->binary = new Installer($project)->binary();
+    }
 
     /**
      * @param  list<string>  $messages
@@ -79,7 +84,7 @@ final readonly class Diagnostics
      * @param  list<string>  $checks
      * @return array<string, mixed>
      */
-    public static function report(array $findings, array $blockers, array $checks, ?string $rule = null, ?string $feature = null, ?string $id = null): array
+    public function report(array $findings, array $blockers, array $checks, ?string $rule = null, ?string $feature = null, ?string $id = null): array
     {
         usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
         $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
@@ -93,11 +98,11 @@ final readonly class Diagnostics
             'filters' => ['rule' => $rule, 'feature' => $feature, 'id' => $id],
             'total_findings' => count($findings),
             'selected_findings' => count($selected),
-            'blockers' => array_map(static fn (array $blocker): array => [
+            'blockers' => array_map(fn (array $blocker): array => [
                 ...$blocker,
                 'remediation' => match ($blocker['check']) {
                     'catalog' => 'Resolve the exact catalog error in the existing source mapping, module, resource or writer declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
-                    'doctor' => 'Run vendor/bin/dune sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
+                    'doctor' => 'Run '.$this->binary.' sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
                     'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the unfiltered native analysis; no ownership proof is available from a blocked check.',
                     'feature-map' => 'Repair the reported map or its regular-file path and verify the actual journey.',
                     default => 'Resolve the reported source or catalog failure before claiming architectural conformance.',
@@ -111,6 +116,7 @@ final readonly class Diagnostics
     /** @return array<string, mixed> */
     private function finding(string $engine, string $rule, string $file, ?int $line, string $message): array
     {
+        $file = str_replace('\\', '/', $file);
         $root = $this->project->root.'/';
         if (str_starts_with($file, $root)) {
             $file = substr($file, strlen($root));
@@ -150,7 +156,7 @@ final readonly class Diagnostics
         if ($rule === 'architecture.writeOwner') {
             if ($resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')) {
                 $resolution = 'ownership_proof_required';
-            } elseif (array_any($resources, static fn (array $resource): bool => $resource['relationship'] === 'foreign_feature')) {
+            } elseif (array_any($resources, static fn (array $resource): bool => $resource['relationship'] !== 'same_feature')) {
                 $resolution = 'delegate_via_public_api';
             } else {
                 $resolution = 'use_declared_writer';
@@ -172,7 +178,7 @@ final readonly class Diagnostics
             ...$policy,
             'auto_fixable' => false,
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
-            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run vendor/bin/dune doctor and composer ci'],
+            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and composer ci'],
         ];
     }
 }

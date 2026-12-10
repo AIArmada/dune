@@ -80,6 +80,7 @@ Run via `vendor/bin/dune <command>`:
 | `install` / `sync` `[--dry-run]` | Configure `.dune/*`, agent guidelines/skills, Composer scripts, and CI workflows cleanly |
 | `doctor` | Check managed configuration, script, and agent-resource integrity |
 | `check` / `architecture` / `analyse` | Run mandatory static gates, AST checks, or PHPStan/Larastan ownership analysis |
+| `diagnose` / `explain <diagnostic-id>` | Structured remediation and exact live finding lookup; see [diagnostic options](docs/cli-reference.md#structured-diagnostics) |
 | `lint` / `format` / `refactor` | Verify or apply Pint styling and Rector upgrades |
 | `tests` / `ci` | Execute strict Pest suite (no skips, TIA disabled) / full CI including Laravel `cache:check` |
 | `ci:prepare` | Invoke optional project-owned `dune:prepare` CI hook |

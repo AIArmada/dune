@@ -608,6 +608,19 @@ final readonly class BadWrite
     }
 }
 PHP
+cat > app/Platform/OutsideWrite.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Platform;
+use Illuminate\Database\ConnectionInterface;
+final readonly class OutsideWrite
+{
+    public function handle(ConnectionInterface $db): void
+    {
+        $db->table('greetings')->delete();
+    }
+}
+PHP
 if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
     echo "Dune accepted a non-owning PostgreSQL write" >&2
     exit 1
@@ -621,18 +634,23 @@ $report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512
 if ($report["status"] !== "violations" || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
     exit(1);
 }
+$expected = [
+    "app/Features/Greeting/Queries/BadWrite.php" => ["App\\Features\\Greeting", "same_feature", "use_declared_writer"],
+    "app/Platform/OutsideWrite.php" => [null, "outside_feature", "delegate_via_public_api"],
+];
 foreach ($report["findings"] as $finding) {
-    if ($finding["file"] !== "app/Features/Greeting/Queries/BadWrite.php" || $finding["rule"] !== "architecture.writeOwner") {
+    if (!isset($expected[$finding["file"]]) || $finding["rule"] !== "architecture.writeOwner") {
         continue;
     }
-    if ($finding["feature"] !== "App\\Features\\Greeting" || $finding["resolution"] !== "use_declared_writer" || $finding["resources"][0]["resource"] !== "table:greetings" || !in_array("App\\Features\\Greeting\\Actions\\RecordGreeting", $finding["resources"][0]["owner"]["writers"], true)) {
+    [$feature, $relationship, $resolution] = $expected[$finding["file"]];
+    if ($finding["feature"] !== $feature || $finding["resolution"] !== $resolution || $finding["resources"][0]["relationship"] !== $relationship || $finding["resources"][0]["resource"] !== "table:greetings" || !in_array("App\\Features\\Greeting\\Actions\\RecordGreeting", $finding["resources"][0]["owner"]["writers"], true)) {
         exit(1);
     }
-    exit(0);
+    unset($expected[$finding["file"]]);
 }
-exit(1);
+exit($expected === [] ? 0 : 1);
 '
-rm app/Features/Greeting/Queries/BadWrite.php
+rm app/Features/Greeting/Queries/BadWrite.php app/Platform/OutsideWrite.php
 
 cat > bootstrap/bad.php <<'PHP'
 <?php

@@ -34,7 +34,11 @@ final readonly class ProcessRunner implements ProcessExecutor
         try {
             $process->mustRun();
         } catch (ProcessFailedException $exception) {
-            throw new ProcessFailure($exception->getMessage(), $process->getOutput(), $process->getExitCode() ?? 2, $exception);
+            throw new ProcessFailure($exception->getMessage(), $process->getOutput(), $process->getExitCode() ?? 2, $process->getErrorOutput(), $exception);
+        }
+
+        if ($process->getErrorOutput() !== '') {
+            fwrite(STDERR, $process->getErrorOutput());
         }
 
         return $process->getOutput();

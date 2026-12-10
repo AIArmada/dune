@@ -20,7 +20,7 @@ final readonly class Installer
 
     public function __construct(private Project $project) {}
 
-    private function binary(): string
+    public function binary(): string
     {
         return ($this->project->manifest()['name'] ?? null) === 'aiarmada/dune'
             ? 'bin/dune'

@@ -3783,6 +3783,18 @@ it('reports structured architecture findings and does not let filters hide failu
         $filtered = new Process([...$command, 'diagnose', '--architecture-only', '--feature=Unknown'], $project->root);
         expect($filtered->run())->toBe(1)
             ->and(json_decode($filtered->getOutput(), true, 512, JSON_THROW_ON_ERROR)['selected_findings'])->toBe(0);
+        $fqcn = new Process([...$command, 'diagnose', '--architecture-only', '--feature=App\Features\Billing'], $project->root);
+        expect($fqcn->run())->toBe(1)
+            ->and(json_decode($fqcn->getOutput(), true, 512, JSON_THROW_ON_ERROR)['findings'])->toBe([$finding]);
+        $stale = new Process([...$command, 'explain', 'DUNE-'.str_repeat('0', 64), '--architecture-only'], $project->root);
+        expect($stale->run())->toBe(2)
+            ->and(json_decode($stale->getOutput(), true, 512, JSON_THROW_ON_ERROR)['selected_findings'])->toBe(0);
+        foreach ([['explain', 'invalid'], ['diagnose', '--json', '--json'], ['diagnose', '--rule=manifest', '--rule=manifest']] as $arguments) {
+            $invalid = new Process([...$command, ...$arguments], $project->root);
+            expect($invalid->run())->toBe(2)
+                ->and($invalid->getOutput())->toBe('')
+                ->and($invalid->getErrorOutput())->toContain('Usage: dune');
+        }
     });
 });
 
@@ -3806,7 +3818,10 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
             ->and($result['findings'][1]['resources'])->toBe([])
             ->and($result['findings'][1]['resolution'])->toBe('ownership_proof_required');
         expect(fn () => $diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":1}}', 1))->toThrow(RuntimeException::class);
-        expect($diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}', 1)['blockers'])->not->toBeEmpty();
+        expect($diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}', 1)['blockers'])->not->toBeEmpty()
+            ->and($diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}', 2)['blockers'])->not->toBeEmpty()
+            ->and($diagnostics->phpstan('{"files":[],"errors":["analysis failure"],"totals":{"errors":1,"file_errors":0}}', 1)['blockers'])->toBe(['analysis failure'])
+            ->and($diagnostics->phpstan($json, 0)['blockers'])->not->toBeEmpty();
     });
 });
 
@@ -3862,13 +3877,50 @@ it('retains unsuccessful process output and exit status behind the process drive
     expect($driver->capture([PHP_BINARY, '-r', 'echo "ok";'], dirname(__DIR__), []))->toBe('ok');
 
     try {
-        $driver->capture([PHP_BINARY, '-r', 'echo "diagnostic"; exit(1);'], dirname(__DIR__), []);
+        $driver->capture([PHP_BINARY, '-r', 'echo "diagnostic"; fwrite(STDERR, "failure reason"); exit(1);'], dirname(__DIR__), []);
     } catch (ProcessFailure $failure) {
         expect($failure->output)->toBe('diagnostic')
-            ->and($failure->exitStatus)->toBe(1);
+            ->and($failure->exitStatus)->toBe(1)
+            ->and($failure->errorOutput)->toBe('failure reason')
+            ->and($failure->diagnosticDetail())->toContain('status 1', 'failure reason');
 
         return;
     }
 
     throw new RuntimeException('A failed process must not be reported as successful.');
+});
+
+it('delegates outside-feature writes through the owning public API and normalizes paths', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $file = $project->root.'/app/Platform/Bad.php';
+        $message = ['message' => 'Unregistered durable mutation of table:invoices. Caller: App\Platform\Bad. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json. Delegate table:invoices through the owning feature public API.', 'line' => 7, 'identifier' => 'architecture.writeOwner'];
+        foreach ([$file, str_replace('/', '\\', $file)] as $path) {
+            $report = $diagnostics->phpstan(json_encode([
+                'totals' => ['errors' => 0, 'file_errors' => 1],
+                'files' => [$path => ['errors' => 1, 'messages' => [$message]]],
+                'errors' => [],
+            ], JSON_THROW_ON_ERROR), 1);
+            $finding = $report['findings'][0];
+            expect($finding['file'])->toBe('app/Platform/Bad.php')
+                ->and($finding['feature'])->toBeNull()
+                ->and($finding['resources'][0]['relationship'])->toBe('outside_feature')
+                ->and($finding['resolution'])->toBe('delegate_via_public_api');
+        }
+    });
+});
+
+it('preserves PHPStan crash details while blocking an invalid report', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/phpstan' => '<?php fwrite(STDERR, "simulated PHPStan fatal"); exit(2);',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(2);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $blockers = array_values(array_filter($report['blockers'], static fn (array $blocker): bool => $blocker['check'] === 'phpstan'));
+        expect($report['status'])->toBe('blocked')
+            ->and($report['checks'])->not->toContain('phpstan')
+            ->and($blockers[0]['message'])->toContain('status 2', 'simulated PHPStan fatal');
+    });
 });

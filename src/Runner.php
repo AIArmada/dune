@@ -255,26 +255,41 @@ final readonly class Runner
                         throw new RuntimeException('Missing tool: phpstan. Run composer install.');
                     }
                     $exit = 0;
+                    $failure = null;
                     try {
                         $output = $this->executor->capture([PHP_BINARY, $binary, ...$this->analysisArguments(), '--error-format=json'], $this->project->root, []);
                     } catch (ProcessFailure $exception) {
+                        $failure = $exception;
                         $output = $exception->output;
                         $exit = $exception->exitStatus;
                     }
-                    $analysis = $diagnostics->phpstan($output, $exit);
+                    try {
+                        $analysis = $diagnostics->phpstan($output, $exit);
+                    } catch (Throwable $exception) {
+                        if ($failure !== null) {
+                            throw new RuntimeException($failure->diagnosticDetail().' (invalid PHPStan report: '.$exception->getMessage().')', 0, $exception);
+                        }
+
+                        throw $exception;
+                    }
                     array_push($findings, ...$analysis['findings']);
                     foreach ($analysis['blockers'] as $blocker) {
                         $blockers[] = ['check' => 'phpstan', 'message' => $blocker];
                     }
                     if ($analysis['blockers'] === []) {
                         $checks[] = 'phpstan';
+                        if ($failure !== null && $failure->errorOutput !== '') {
+                            fwrite(STDERR, $failure->errorOutput);
+                        }
+                    } elseif ($failure !== null) {
+                        $blockers[] = ['check' => 'phpstan', 'message' => $failure->diagnosticDetail()];
                     }
                 } catch (Throwable $exception) {
                     $blockers[] = ['check' => 'phpstan', 'message' => $exception->getMessage()];
                 }
             }
         }
-        $report = Diagnostics::report($findings, $blockers, $checks, $rule, $feature, $id);
+        $report = $diagnostics->report($findings, $blockers, $checks, $rule, $feature, $id);
         $report['scope'] = $architectureOnly ? 'architecture-only' : 'architecture-and-phpstan';
         if ($explain && $report['selected_findings'] === 0) {
             $report['explanation'] = 'No current finding matches this diagnostic ID. Run diagnose again; IDs identify the current location and message.';
