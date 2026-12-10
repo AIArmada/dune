@@ -186,17 +186,6 @@
       "limitation": "Known host global mutations and App references are rejected in package runtime source, config, routes, database and bootstrap; tests are not runtime. Dynamic calls remain outside proof."
     },
     {
-      "id": "php-strict",
-      "source": ".ai/skills/laravel-dune/assets/starter/tests/Arch/ArchitectureTest.php",
-      "requirement": "Strict scalar types across production source",
-      "status": "retired",
-      "enforcement": [],
-      "evidence": [
-        "tests/ArchitectureTest.php"
-      ],
-      "limitation": "Scalar typing is a consumer PHP policy, not a Dune architecture boundary. Existing consumer quality tools may independently require strict typing."
-    },
-    {
       "id": "footguns",
       "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
       "requirement": "Sleep, debug helpers, env outside config, unguard and service locator restrictions",
