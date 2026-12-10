@@ -3996,3 +3996,54 @@ it('keeps clean diagnostic stdout separate from successful PHPStan stderr warnin
             ->and($report['checks'])->toContain('phpstan');
     });
 });
+
+it('discovers exact Composer workspace members through the same source and auxiliary inventory', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","autoload":{"psr-4":{"Example\\\\Root\\\\":"src/"}},"extra":{"dune":{"workspace":{"members":["modules/nested/billing","packages/audit","modules/nested/billing"]}}}}',
+        'src/Root.php' => '<?php declare(strict_types=1); namespace Example\Root; class Root {}',
+        'packages/audit/composer.json' => '{"name":"example/audit","autoload":{"psr-4":{"Example\\\\Audit\\\\":"src/"}}}',
+        'packages/audit/src/Audit.php' => '<?php declare(strict_types=1); namespace Example\Audit; class Audit {}',
+        'modules/nested/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"lib/"}}}',
+        'modules/nested/billing/lib/Invoice.php' => '<?php declare(strict_types=1); namespace Example\Billing; class Invoice {}',
+        'modules/nested/billing/config/billing.php' => '<?php declare(strict_types=1); return [];',
+        'modules/ignored/composer.json' => '{"name":"example/ignored","autoload":{"psr-4":{"Example\\\\Ignored\\\\":"src/"}}}',
+        'modules/ignored/src/Ignored.php' => '<?php declare(strict_types=1); namespace Example\Ignored; class Ignored {}',
+    ], function (Project $project): void {
+        $sources = array_column($project->sources(), 'path');
+        sort($sources, SORT_STRING);
+        expect($sources)->toBe(['modules/nested/billing/lib', 'packages/audit/src', 'src'])
+            ->and($project->paths())->toContain('modules/nested/billing/config')
+            ->and(array_keys($project->autoloadFilesByManifest()))->toContain('', 'modules/nested/billing', 'packages/audit');
+    });
+});
+
+it('rejects unsafe, missing and malformed workspace member declarations', function (string $workspace, string $message): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","autoload":{"psr-4":{"Example\\\\Root\\\\":"src/"}},"extra":{"dune":{"workspace":'.$workspace.'}}}',
+        'src/Root.php' => '<?php declare(strict_types=1); namespace Example\Root; class Root {}',
+    ], function (Project $project) use ($message): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, $message);
+    });
+})->with([
+    ['null', 'workspace must be an object'],
+    ['{"members":{}}', 'members must be a list'],
+    ['{"members":null}', 'members must be a list'],
+    ['{"members":[42]}', 'Unsafe workspace member directory'],
+    ['{"members":["../outside"]}', 'Unsafe workspace member directory'],
+    ['{"members":["/absolute"]}', 'Unsafe workspace member directory'],
+    ['{"members":["modules/*"]}', 'Unsafe workspace member directory'],
+    ['{"members":["modules//billing"]}', 'Unsafe workspace member directory'],
+    ['{"members":["modules/vendor/billing"]}', 'Unsafe workspace member directory'],
+    ['{"members":["modules/missing"]}', 'Missing or symlinked workspace member manifest'],
+]);
+
+it('rejects a symlinked explicitly declared workspace member', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","autoload":{"psr-4":{"Example\\\\Root\\\\":"src/"}},"extra":{"dune":{"workspace":{"members":["modules/linked"]}}}}',
+        'src/Root.php' => '<?php declare(strict_types=1); namespace Example\Root; class Root {}',
+        'modules/billing/composer.json' => '{"name":"example/billing"}',
+    ], function (Project $project): void {
+        symlink($project->root.'/modules/billing', $project->root.'/modules/linked');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Missing or symlinked workspace member manifest');
+    });
+});
