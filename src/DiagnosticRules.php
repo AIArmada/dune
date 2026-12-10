@@ -35,6 +35,13 @@ final readonly class DiagnosticRules
             'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
             'forbidden' => 'Do not duplicate implementation or export a private class merely to evade a boundary.',
         ],
+        'architecture.dependency.unknown' => [
+            'risk' => 'semantic',
+            'remediation' => 'Verify the actual member dependency and Composer installation. Use the owning public surface when a foreign target is proven.',
+            'correct_example' => 'Two independent applications resolve the same namespace in separate Composer installations.',
+            'incorrect_example' => 'Selecting an unrelated member by global namespace order.',
+            'forbidden' => 'Do not rename valid native application namespaces or suppress unresolved dependency evidence.',
+        ],
         'package-host' => [
             'risk' => 'semantic',
             'remediation' => 'Remove direct host application imports; expose a package contract or configuration and leave host composition to the host.',

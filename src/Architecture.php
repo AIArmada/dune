@@ -19,6 +19,7 @@ final readonly class Architecture
         'feature-map' => 'Validate the four required user-facing verification map sections.',
         'manifest' => 'Validate feature identity, unique resource ownership and public exports.',
         'feature-private' => 'Cross-feature dependencies must target the owning feature public Api or explicit export.',
+        'architecture.dependency.unknown' => 'A local class reference cannot be assigned to an unambiguous Composer dependency context.',
         'package-host' => 'Packages cannot import host application classes.',
         'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
         'no-suppression' => 'Reject inline static-analysis and test suppressions.',
@@ -72,7 +73,7 @@ final readonly class Architecture
                 throw new RuntimeException('Cannot read '.$file);
             }
             $ast = $traverser->traverse($this->parser->parse($code) ?? []);
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs->members));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs));
         }
 
         return array_values(array_unique($errors));
@@ -82,11 +83,11 @@ final readonly class Architecture
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  list<Catalog>  $targetsByNamespace
-     * @param  list<string>  $members
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, array $members): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs): array
     {
+        $members = $catalogs->members;
         $errors = [];
         $report = static function (string $rule, int $line, string $detail) use (&$errors, $file): void {
             $errors[] = $file.':'.$line.' ['.$rule.'] '.$detail;
@@ -136,44 +137,39 @@ final readonly class Architecture
             }
         }
         foreach ($dependencies as [$target, $line]) {
-            $targetCatalog = null;
-            foreach ($targetsByNamespace as $candidate) {
-                if (str_starts_with($target, $candidate->source['namespace'].'\\')) {
-                    $targetCatalog = $candidate;
-
-                    break;
-                }
-            }
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
-            if ($packageRuntime && $targetCatalog !== null && $targetCatalog->source['application']) {
-                $report('package-host', $line, 'Package cannot import '.$target);
+            $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
+            if ($runtime && $resolution['ambiguous']) {
+                $report('architecture.dependency.unknown', $line, 'Cannot establish the local dependency context for '.$target.'. Verify the declared dependency and actual Composer installation.');
             }
-            if ($targetCatalog === null) {
-                continue;
-            }
-            $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
-            $targetFeature = $targetCatalog->feature($targetRelative);
-            if ($targetFeature === null) {
-                continue;
-            }
-            if (! in_array($targetFeature, $targetCatalog->features, true)) {
-                if ($catalog === $targetCatalog) {
-                    $report('manifest', $line, 'Referenced feature has no valid manifest: '.$targetFeature);
+            foreach ($resolution['targets'] as $targetCatalog) {
+                if ($packageRuntime && $targetCatalog->source['application']) {
+                    $report('package-host', $line, 'Package cannot import '.$target);
                 }
+                $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
+                $targetFeature = $targetCatalog->feature($targetRelative);
+                if ($targetFeature === null) {
+                    continue;
+                }
+                if (! in_array($targetFeature, $targetCatalog->features, true)) {
+                    if ($catalog === $targetCatalog) {
+                        $report('manifest', $line, 'Referenced feature has no valid manifest: '.$targetFeature);
+                    }
 
-                continue;
-            }
-            $sameFeature = $catalog === $targetCatalog && $feature === $targetFeature;
-            $publicPrefix = $targetCatalog->featureNamespace($targetFeature).'\\Api\\';
-            if ($sameFeature || str_starts_with($target, $publicPrefix) || isset($targetCatalog->exports[$target])) {
-                continue;
-            }
-            if ($source !== null) {
-                $report('feature-private', $line, ($catalog === $targetCatalog ? 'Use the owning feature public Api or explicit export instead of ' : 'Cross-package feature access must use the public Api or explicit export: ').$target);
-            } elseif (preg_match('~^(?:routes|bootstrap|config)/~', $auxiliary)) {
-                $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
+                    continue;
+                }
+                $sameFeature = $catalog === $targetCatalog && $feature === $targetFeature;
+                $publicPrefix = $targetCatalog->featureNamespace($targetFeature).'\\Api\\';
+                if ($sameFeature || str_starts_with($target, $publicPrefix) || isset($targetCatalog->exports[$target])) {
+                    continue;
+                }
+                if ($source !== null) {
+                    $report('feature-private', $line, ($catalog === $targetCatalog ? 'Use the owning feature public Api or explicit export instead of ' : 'Cross-package feature access must use the public Api or explicit export: ').$target);
+                } elseif (preg_match('~^(?:routes|bootstrap|config)/~', $auxiliary)) {
+                    $report('feature-private', $line, 'Use the feature public Api or explicit export instead of '.$target);
+                }
             }
         }
         foreach (token_get_all($code) as $token) {

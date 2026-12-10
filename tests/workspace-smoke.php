@@ -107,6 +107,14 @@ try {
     $runner = new Runner($root, $executor);
     verify($runner->run(['routes:snapshot', 'apps/storefront']) === 0 && $runner->run(['routes:snapshot', 'apps/backoffice']) === 0, 'selected host runtime commands executed');
     verify($executor->directories === [$project->root.'/apps/storefront', $project->root.'/apps/backoffice'], 'runtime working directories isolated');
+    $manifest = $manifests['apps/backoffice/composer.json'];
+    $manifest['autoload']['psr-4'] = ['Storefront\\' => 'app/'];
+    file_put_contents($root.'/apps/backoffice/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    verify(count($project->sources()) === 3, 'independent contexts accept repeated namespaces');
+    $manifest = $manifests['composer.json'];
+    $manifest['require'] = ['example/storefront' => '*', 'example/backoffice' => '*'];
+    file_put_contents($root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    rejects(fn () => $project->sources(), 'Ambiguous PSR-4 namespace across source roots');
     $manifest = $manifests['composer.json'];
     $manifest['extra']['dune']['application'] = 'apps/storefront';
     file_put_contents($root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));

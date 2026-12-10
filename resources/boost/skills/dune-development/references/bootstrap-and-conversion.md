@@ -30,7 +30,7 @@ Never install Dune inside sub-packages of a monorepo; install once at the root. 
 Before running `vendor/bin/dune install`:
 1. Check `autoload.psr-4`:
    - Every namespace prefix MUST end with `\\` (canonical escaped `\\` in JSON).
-   - No overlapping source directories; no duplicate namespaces across paths.
+   - No overlapping source directories; no duplicate namespaces within one possible Composer dependency context. Independent applications may share native namespaces in separate installations.
    - Move any test namespaces (`Tests\`, `*\Tests\`, paths under `tests/`) from `autoload` to `autoload-dev`.
    - Keep `autoload.files` inside scanned PSR-4 source roots. Keep `autoload.classmap` inside scanned PSR-4 roots and free of non-`.php` executable extensions (`.inc`, `.hh`, etc.) and `.blade.php`.
    - Only canonical database mappings belong under `Database\Factories\` -> `database/factories/` and `Database\Seeders\` -> `database/seeders/`.

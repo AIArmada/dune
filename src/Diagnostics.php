@@ -183,10 +183,11 @@ final readonly class Diagnostics
             }
         }
         $policy = DiagnosticRules::for($rule);
-        $classification = $rule === 'architecture.writeOwner.unknown' ? 'unknown' : 'violation';
+        $classification = in_array($rule, ['architecture.writeOwner.unknown', 'architecture.dependency.unknown'], true) ? 'unknown' : 'violation';
         $resolution = match ($rule) {
             'architecture.writeOwner' => 'delegate_via_public_api',
             'architecture.writeOwner.unknown' => 'ownership_proof_required',
+            'architecture.dependency.unknown' => 'dependency_context_required',
             default => 'review_required',
         };
 

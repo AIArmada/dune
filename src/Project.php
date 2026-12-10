@@ -128,7 +128,8 @@ final readonly class Project
                 throw new RuntimeException('Cannot scan packages directory: '.$packagesRoot);
             }
             $packageManifests = [];
-            foreach ($entries as $entry) {
+            new WorkspaceContexts($this, $sources, $coordinates)->assertUnambiguous($sources, $members);
+        foreach ($entries as $entry) {
                 if ($entry === '.' || $entry === '..') {
                     continue;
                 }
@@ -510,16 +511,13 @@ final readonly class Project
             }
             $namespaces[$path] = $source['namespace'];
         }
-        foreach ($namespaces as $path => $namespace) {
-            foreach ($namespaces as $otherPath => $otherNamespace) {
+        foreach (array_keys($namespaces) as $path) {
+            foreach (array_keys($namespaces) as $otherPath) {
                 if ($path === $otherPath) {
                     continue;
                 }
                 if (str_starts_with($path, $otherPath.'/')) {
                     throw new RuntimeException('Overlapping PSR-4 source roots: '.$otherPath.' and '.$path);
-                }
-                if (strcasecmp($namespace, $otherNamespace) === 0) {
-                    throw new RuntimeException('Ambiguous PSR-4 namespace across source roots: '.$namespace);
                 }
             }
         }

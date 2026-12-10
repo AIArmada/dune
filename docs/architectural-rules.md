@@ -14,6 +14,7 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | `namespace-path` | Declared class/interface/trait/enum FQCN does not match its Composer PSR-4 prefix and file path | Rename or relocate the file or namespace to match PSR-4 conventions. |
 | `manifest` | Invalid feature metadata, duplicate resource ownership, unknown keys or invalid public exports | Correct the existing manifest using a unique resource list and exact public exports. |
 | `feature-private` | A reference to another feature's private class without an intentional public export | Use the owner's existing public API or intentional explicit export. Preserve native Laravel types. |
+| `architecture.dependency.unknown` | Local dependency context cannot be proven. | Verify actual Composer installation; do not guess an owner or rename valid namespaces. |
 | `package-host` | Package production code imports host application classes | Depend on public package contracts and let the native Laravel host perform composition. |
 
 ### Hygiene, code safety, and verification maps

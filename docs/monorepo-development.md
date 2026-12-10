@@ -2,7 +2,7 @@
 
 Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `vendor/bin/dune ci` and applicable behavioral/no-dev verification gates.
 
-In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`**—never run separate `dune install` passes inside individual sub-packages. Dune discovers the root workspace, every `packages/*/composer.json`, explicit members in `extra.dune.workspace.members`, including nested Laravel hosts. Current architecture analysis still requires unambiguous source namespaces across the workspace; separate host autoload contexts are not yet isolated.
+In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`**—never run separate `dune install` passes inside individual sub-packages. Dune discovers the root workspace, every `packages/*/composer.json`, explicit members in `extra.dune.workspace.members`, including nested Laravel hosts. Namespaces must be unambiguous within each declared or observed dependency context. Independent applications may use the same namespace when their Composer contexts do not overlap. Ownership analysis runs separately for each observed autoload installation; missing source coverage blocks the tool.
 
 ---
 
@@ -10,7 +10,7 @@ In a Composer monorepo, install `aiarmada/dune` **once in the root `require-dev`
 
 Keep PSR-4 declarations clean across root and packages:
 
-- Every root PSR-4 namespace and every `packages/*/composer.json` production root must resolve unambiguously without overlapping paths (`namespace-path`, overlapping-root checks).
+- Every production root must resolve unambiguously within its dependency context without overlapping paths (`namespace-path`, overlapping-root checks).
 - Move shared or centralized test namespaces (`Tests\*`, `*\Tests\*`) out of `autoload` into `autoload-dev`.
 - Keep any `autoload.files` or `autoload.classmap` entries inside scanned PSR-4 production directories, and never map symlinks or non-PHP files as classmaps.
 - Map `Database\Factories\` -> `database/factories/` and `Database\Seeders\` -> `database/seeders/` in the root or nested application manifest; inside `packages/*/`, use package-prefixed `<PackageNamespace>\Database\Factories\` -> `database/factories/` and `<PackageNamespace>\Database\Seeders\` -> `database/seeders/` so PSR-4 namespaces stay unique across packages.

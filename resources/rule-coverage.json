@@ -27,13 +27,14 @@
       "requirement": "Feature-to-feature access restricted to owning Api",
       "status": "partial",
       "enforcement": [
-        "feature-private"
+        "feature-private",
+        "architecture.dependency.unknown"
       ],
       "evidence": [
         "tests/ArchitectureTest.php",
         "tests/package-consumer.sh"
       ],
-      "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof."
+      "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof. Dependency resolution uses member-scoped possible Composer contexts; unresolved ambiguous local names remain unknown. Actual PHPStan execution partitions observed autoload contexts."
     },
     {
       "id": "resource-ownership",
@@ -89,7 +90,7 @@
         "tests/consumer.sh",
         "tests/CacheCheckTest.php"
       ],
-      "limitation": "The optional cache verifier isolates native Laravel route/config/service/package caches, resolves the HTTP kernel during artisan route:list --json -vv, compares route identity, expanded middleware order and multiplicity, verifies generated artifacts and cleans temporary files. Unchanged empty middleware is valid; access control and behavioral equivalence require consumer tests. Zero-route apps skip route caching."
+      "limitation": "The optional cache verifier isolates native Laravel route/config/service/package caches, resolves the HTTP kernel during artisan route:list --json -vv, compares route identity, expanded middleware order and multiplicity, verifies generated artifacts and cleans temporary files. Unchanged empty middleware is valid; access control and behavioral equivalence require consumer tests. Zero-route apps skip route caching. Runtime verification selects the exact application member; CI iterates all discovered applications."
     },
     {
       "id": "package-host",
@@ -103,7 +104,7 @@
         "tests/ArchitectureTest.php",
         "tests/package-consumer.sh"
       ],
-      "limitation": "Known App references are rejected in package runtime source and auxiliary files; test fixtures are not runtime. Host global changes are consumer behavioral concerns, not a structural proof."
+      "limitation": "Known discovered application namespace references are rejected in package runtime source and auxiliary files; tests are not runtime. Standalone App-prefixed package namespaces are not presumed to be hosts."
     },
     {
       "id": "ownership-uncertainty",

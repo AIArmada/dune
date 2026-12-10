@@ -29,6 +29,8 @@ final readonly class CatalogSet
     /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string}>> */
     private array $owners;
 
+    public WorkspaceContexts $contexts;
+
     public function __construct(Project $project)
     {
         $sources = $project->sources();
@@ -36,6 +38,7 @@ final readonly class CatalogSet
         $this->coordinates = $project->memberCoordinates($this->members);
         $this->declaredDependencies = $project->declaredLocalDependencies($this->coordinates);
         $this->installedDependencies = ComposerInstallation::evidence($project, $this->coordinates, $this->declaredDependencies);
+        $this->contexts = new WorkspaceContexts($project, $sources, $this->coordinates);
         $this->domains = $project->workspaceDomains($sources);
         $catalogs = [];
         $owners = [];
@@ -98,6 +101,8 @@ final readonly class CatalogSet
                     'domains' => $this->domainsForPath($path),
                     'declared_local_dependencies' => $this->declaredDependencies[$member],
                     'installed_local_dependency_evidence' => $this->installedDependencies[$member],
+                    'possible_composer_contexts' => $this->contextMembership($member, false),
+                    'observed_composer_contexts' => $this->contextMembership($member, true),
                     'manifest' => $path.'/feature.json',
                     'owns' => $resources,
                     'exports' => $exports,
@@ -109,6 +114,52 @@ final readonly class CatalogSet
         }
 
         throw new RuntimeException('Unknown feature ID: '.$id.'. Run inventory and use the exact repository-relative feature path, manifest or PHP file.');
+    }
+
+    /** @return list<string> */
+    public function contextMembership(string $member, bool $observed): array
+    {
+        $contexts = $observed ? $this->contexts->observed : $this->contexts->possible;
+
+        return array_keys(array_filter($contexts, static fn (array $members): bool => in_array($member, $members, true)));
+    }
+
+    /**
+     * @param  list<Catalog>  $ordered
+     * @return array{targets: list<Catalog>, ambiguous: bool}
+     */
+    public function dependencyTargets(string $member, string $class, array $ordered): array
+    {
+        $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with($class, $catalog->source['namespace'].'\\')));
+        if (count($matches) <= 1) {
+            return ['targets' => $matches, 'ambiguous' => false];
+        }
+
+        $targets = [];
+        $ambiguous = false;
+        foreach ($this->contexts->possible as $visible) {
+            if (! in_array($member, $visible, true)) {
+                continue;
+            }
+            $candidates = array_values(array_filter($matches, fn (Catalog $catalog): bool => in_array(Project::memberForPath($catalog->source['path'], $this->members), $visible, true)));
+            if ($candidates === []) {
+                $longest = strlen($matches[0]->source['namespace']);
+                $candidates = array_values(array_filter($matches, static fn (Catalog $catalog): bool => strlen($catalog->source['namespace']) === $longest));
+                if (count($candidates) !== 1) {
+                    $ambiguous = true;
+
+                    continue;
+                }
+            }
+            $candidate = $candidates[0];
+            $targets[$candidate->source['path']] = $candidate;
+        }
+
+        if ($targets === [] && array_all($matches, static fn (Catalog $catalog): bool => $catalog->source['application'])) {
+            return ['targets' => $matches, 'ambiguous' => $ambiguous];
+        }
+
+        return ['targets' => array_values($targets), 'ambiguous' => $ambiguous];
     }
 
     public function featureIdForPath(string $path): ?string
