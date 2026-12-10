@@ -44,8 +44,8 @@ foreach (['first', 'second'] as $member) {
     fixtureFile($root, $host.'/artisan', '<?php');
     fixtureFile($root, $host.'/app/Features/Billing/feature.json', ['schema' => 1, 'name' => 'Billing', 'owns' => ['table:'.$table], 'exports' => ['Models/Invoice.php']]);
     fixtureFile($root, $host.'/app/Features/Billing/Models/Invoice.php', '<?php namespace App\Features\Billing\Models; final class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = '.var_export($table, true).'; }');
-    fixtureFile($root, $host.'/app/Features/Billing/Actions/Save.php', '<?php namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final class Save { public function run(Invoice $invoice): void { $invoice->save(); } }');
+    fixtureFile($root, $host.'/app/Features/Billing/Actions/Save.php', '<?php namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final class Save { public function run(): void { (new Invoice)->save(); } }');
     fixtureFile($root, $host.'/app/Features/Shipping/feature.json', ['schema' => 1, 'name' => 'Shipping', 'owns' => []]);
     fixtureFile($root, $host.'/app/Features/Shipping/Actions/Read.php', '<?php namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice; final class Read { public function run(Invoice $invoice): string { return $invoice->getTable(); } }');
 }
-fixtureFile($root, 'apps/second/app/Features/Shipping/Actions/Write.php', '<?php namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice; final class Write { public function run(Invoice $invoice): void { $invoice->save(); } }');
+fixtureFile($root, 'apps/second/app/Features/Shipping/Actions/Write.php', '<?php namespace App\Features\Shipping\Actions; use App\Features\Billing\Models\Invoice; final class Write { public function run(): void { (new Invoice)->save(); } }');

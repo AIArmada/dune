@@ -51,5 +51,4 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
     {
         return array_any($tokens, static fn (PhpToken $token): bool => $token->is([T_EXTENDS, T_TRAIT]));
     }
-
 }

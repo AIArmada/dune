@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use Illuminate\Cache\CacheManager;
+use Illuminate\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -20,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
 use Illuminate\Redis\RedisManager;
@@ -168,6 +170,9 @@ final class OwnershipRule implements Rule
             return $this->ownershipFindings([], $relative, $scope, true);
         }
         if ($connection && in_array($method, [...self::SQL_READS, ...self::SQL_WRITES], true)) {
+            if (! $this->nativeReceiver($type, self::CONNECTION_RECEIVERS, $method)) {
+                return $this->ownershipFindings([], $relative, $scope, true);
+            }
             $argument = $this->targetArgument($node, 'query');
             $sql = $argument === null ? null : $this->constantString($scope->getType($argument->value));
             if ($sql !== null && SqlSafety::isSchemaMutation($sql)) {
@@ -182,15 +187,20 @@ final class OwnershipRule implements Rule
         }
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
+            $model = null;
             if (! in_array($method, self::UNRESOLVED_DB_METHODS, true) && ! $this->isA($type, [Relation::class, Factory::class])) {
-                $resource = $this->literalResource($node, true, $scope) ?? $this->modelResource($node, $scope);
+                if ($this->nativeReceiver($type, [QueryBuilder::class], $method)) {
+                    $resource = $this->literalResource($node, true, $scope);
+                }
+                $model = $resource === null ? $this->modelResource($node, $scope) : null;
+                $resource ??= $model['resource'] ?? null;
             }
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, confirmedTarget: $model['exact'] ?? true);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
-            if (! in_array($method, self::UNRESOLVED_STORE_METHODS, true)) {
+            if (! in_array($method, self::UNRESOLVED_STORE_METHODS, true) && $this->nativeReceiver($type, [...self::STORE_RECEIVERS, CacheRepository::class, FilesystemAdapter::class], $method)) {
                 $source = $this->literalResource($node, false, $scope);
                 if (in_array($method, ['copytodisk', 'movetodisk'], true)) {
                     $argument = $this->targetArgument($node, 'disk');
@@ -219,7 +229,7 @@ final class OwnershipRule implements Rule
      * @param  list<string>  $resources
      * @return list<IdentifierRuleError>
      */
-    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false): array
+    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true): array
     {
         sort($resources, SORT_STRING);
         $class = $scope->getClassReflection()?->getName() ?? '<none>';
@@ -238,7 +248,7 @@ final class OwnershipRule implements Rule
                 if ($featureId === $owner['feature_id']) {
                     continue;
                 }
-                if ($featureId !== null || $member !== $owner['member']) {
+                if ($confirmedTarget && ($featureId !== null || $member !== $owner['member'])) {
                     return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to a different declared owner. Caller: '.$class.'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->build()];
                 }
                 $unknown = true;
@@ -338,13 +348,21 @@ final class OwnershipRule implements Rule
         if ($method === null || ! in_array($method, self::QUERY_MODIFIERS, true) || ! $this->nativeReceiver($this->receiverType($node, $scope), [QueryBuilder::class], $method)) {
             return false;
         }
-        foreach ($node->args as $argument) {
-            if (! $argument instanceof Node\Arg || $argument->unpack || $argument->value instanceof Node\Expr\Closure || $argument->value instanceof Node\Expr\ArrowFunction || ! new ObjectType(\Closure::class)->isSuperTypeOf($scope->getType($argument->value))->no()) {
-                return false;
-            }
+        return array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
+    }
+
+    private function plainArgument(Node\Expr $value, Scope $scope): bool
+    {
+        if ($value instanceof Node\Expr\Array_) {
+            return array_all($value->items, fn (Node\ArrayItem $item): bool => ! $item->unpack && ! $item->byRef && ($item->key === null || $this->plainArgument($item->key, $scope)) && $this->plainArgument($item->value, $scope));
+        }
+        if ($value instanceof Node\Scalar || $value instanceof Node\Expr\ConstFetch || $value instanceof Node\Expr\ClassConstFetch || $value instanceof Node\Expr\Variable) {
+            $type = $scope->getType($value);
+
+            return $type->isScalar()->yes() || $type->isNull()->yes();
         }
 
-        return true;
+        return false;
     }
 
     /** @param list<string> $native */
@@ -373,7 +391,8 @@ final class OwnershipRule implements Rule
         return $name !== null && preg_match('/^[A-Za-z0-9_.:-]+$/D', $name) === 1 ? ($database ? 'table:' : 'store:').$name : null;
     }
 
-    private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?string
+    /** @return array{resource: string, exact: bool}|null */
+    private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
         $receiver = $this->receiverType($node, $scope);
         $classes = $receiver->getObjectClassNames();
@@ -400,7 +419,9 @@ final class OwnershipRule implements Rule
             $this->tables[$class] = $this->declaredModelTable($reflection);
         }
 
-        return $this->tables[$class];
+        $resource = $this->tables[$class];
+
+        return $resource === null ? null : ['resource' => $resource, 'exact' => $exact];
     }
 
     private function declaredModelTable(ClassReflection $model): ?string
@@ -513,5 +534,4 @@ final class OwnershipRule implements Rule
 
         return $target;
     }
-
 }

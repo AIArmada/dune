@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 use AIArmada\Dune\SqlSafety;
 
-it('rejects known PostgreSQL side effects in read queries and fragments', function (string $fragment): void {
-    expect(SqlSafety::isProvablyReadOnly('SELECT '.$fragment))->toBeFalse()
-        ->and(SqlSafety::isSafeRawFragment($fragment))->toBeFalse();
+it('does not recognize known PostgreSQL side effects as simple read shape', function (string $fragment): void {
+    expect(SqlSafety::hasReadShape('SELECT '.$fragment))->toBeFalse();
 })->with([
     "nextval('seq')",
     'pg_catalog."setval"(?, ?)',
@@ -19,13 +18,11 @@ it('rejects known PostgreSQL side effects in read queries and fragments', functi
     'lo_close(1)',
 ]);
 
-it('allows safe SQL expressions and ignores function names inside identifiers and literals', function (): void {
-    expect(SqlSafety::isProvablyReadOnly('SELECT "nextval", setval, lo_get(1) FROM invoices'))->toBeTrue()
-        ->and(SqlSafety::isSafeRawFragment('amount > ?'))->toBeTrue()
-        ->and(SqlSafety::isSafeRawFragment('COUNT(*)'))->toBeTrue()
-        ->and(SqlSafety::isSafeRawFragment("payload->>'nextval' = ? /* DROP TABLE */"))->toBeTrue()
-        ->and(SqlSafety::isSafeRawFragment("'a;b'"))->toBeTrue()
-        ->and(SqlSafety::isSafeRawFragment('id = 1;'))->toBeFalse()
-        ->and(SqlSafety::isSafeRawFragment('id = 1; DELETE FROM invoices'))->toBeFalse()
-        ->and(SqlSafety::isSafeRawFragment('/* unclosed'))->toBeFalse();
+it('recognizes SQL read expressions without claiming runtime safety', function (): void {
+    expect(SqlSafety::hasReadShape('SELECT "nextval", setval, lo_get(1) FROM invoices'))->toBeTrue()
+        ->and(SqlSafety::hasReadShape('SELECT COUNT(*) FROM invoices'))->toBeTrue()
+        ->and(SqlSafety::hasReadShape("SELECT payload->>'nextval' FROM invoices /* DROP TABLE */"))->toBeTrue()
+        ->and(SqlSafety::hasReadShape("SELECT 'a;b'"))->toBeTrue()
+        ->and(SqlSafety::hasReadShape('SELECT 1; DELETE FROM invoices'))->toBeFalse()
+        ->and(SqlSafety::hasReadShape('/* unclosed'))->toBeFalse();
 });

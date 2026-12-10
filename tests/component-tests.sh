@@ -9,7 +9,7 @@ php -r '
 $manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR);
 $manifest["require"]["php"] = "^8.4";
 unset($manifest["require-dev"]["laravel/framework"], $manifest["require-dev"]["larastan/larastan"]);
-foreach (["database", "cache", "filesystem", "redis", "process", "events"] as $component) {
+foreach (["database", "cache", "filesystem", "redis", "process", "events", "console"] as $component) {
     $manifest["require-dev"]["illuminate/".$component] = "^13.46.0";
 }
 file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
