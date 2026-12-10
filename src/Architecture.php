@@ -4,10 +4,6 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
-use ArrayObject;
-use Carbon\Carbon;
-use DateTime;
-use DateTimeInterface;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Container\Container as ContainerContract;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
@@ -38,9 +34,6 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use Psr\Container\ContainerInterface;
 use RuntimeException;
-use SplObjectStorage;
-use stdClass;
-use WeakMap;
 
 final readonly class Architecture
 {
@@ -53,9 +46,6 @@ final readonly class Architecture
         'feature-private' => 'Cross-feature dependencies must target the owning feature Api.',
         'layer-direction' => 'Platform, Host, Drivers and shared contracts must not depend on features.',
         'package-host' => 'Packages cannot import App or mutate Laravel host globals.',
-        'api-shape' => 'Public feature APIs and shared contracts must be immutable.',
-        'api-leak' => 'Public boundaries cannot reference Laravel runtime or private feature types.',
-        'action-shape' => 'Concrete feature actions must be final readonly.',
         'model-table' => 'Concrete feature models need a literal owned logical table; modular package models may use a finite fail-closed match over declared tables.',
         'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
         'banned-footgun' => 'Reject sleep, env outside config, global unguard, and service location in actions.',
@@ -294,7 +284,6 @@ final readonly class Architecture
         $auxiliary = $application !== null && $application !== '' && str_starts_with($file, $application.'/') ? substr($file, strlen($application) + 1) : $file;
         $namespace = $source['namespace'] ?? '';
         $feature = $catalog?->feature($relative);
-        $public = preg_match('~^(Features/[^/]+/Api|Shared/Contracts|Contracts|Data)/~', $relative) === 1;
         $action = preg_match('~^(Features/[^/]+/)?Actions/~', $relative) === 1;
         $configuration = ($source === null && preg_match('~^(?:packages/[^/]+/)?config/~', $auxiliary) === 1) || ($feature !== null && in_array($feature, $catalog->features, true) && preg_match('~^Features/[^/]+/Config/~', $relative) === 1);
         $runtime = $source !== null || preg_match('~^(?:packages/[^/]+/)?(?:routes|bootstrap|config|database)/~', $auxiliary) === 1;
@@ -341,12 +330,6 @@ final readonly class Architecture
                         }
                     }
                 }
-                if ($public && (! $class->isFinal() || ! $class->isReadonly())) {
-                    $report('api-shape', $class->getStartLine(), 'Use a final readonly boundary DTO, interface or enum.');
-                }
-                if ($action && ! $class->isAbstract() && (! $class->isFinal() || ! $class->isReadonly())) {
-                    $report('action-shape', $class->getStartLine(), 'Use a concrete final readonly action.');
-                }
                 $isEloquentModel = self::isEloquentModel($declared, $classes);
                 if ($source !== null && $source['application'] && $isEloquentModel) {
                     foreach ($class->getProperties() as $property) {
@@ -382,8 +365,6 @@ final readonly class Architecture
                         $report('model-table', $class->getStartLine(), 'Declare a protected literal table owned by this feature.');
                     }
                 }
-            } elseif ($public && $class instanceof Node\Stmt\Trait_) {
-                $report('api-shape', $class->getStartLine(), 'Traits are not public boundary contracts.');
             }
         }
         $dependencies = [];
@@ -436,9 +417,6 @@ final readonly class Architecture
                 if (! $other['application'] && ! $canonicalProvider && preg_match('/^(Host|Drivers)\\\\/', $otherLocal)) {
                     $report('layer-direction', $line, 'Depend on another package public contract, not its concrete adapter: '.$target);
                 }
-                if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $otherLocal)) {
-                    $report('api-leak', $line, 'Public contracts cannot expose another source root internal type: '.$target);
-                }
                 if (preg_match('/^Features\\\\[^\\\\]+\\\\(.+)$/D', $otherLocal, $match) === 1) {
                     if (preg_match('~^(Platform|Host|Drivers|Shared)/~', $relative) === 1) {
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on another package feature: '.$target);
@@ -464,8 +442,6 @@ final readonly class Architecture
                         $report('layer-direction', $line, 'Core or external boundary cannot depend on '.$target);
                     } elseif ($feature !== $match[1] && ! str_starts_with($match[2], 'Api\\')) {
                         $report('feature-private', $line, 'Use the owning feature public Api instead of '.$target);
-                    } elseif ($public && ! str_starts_with($match[2], 'Api\\')) {
-                        $report('api-leak', $line, 'Public contracts cannot expose '.$target);
                     }
                 }
                 if (str_starts_with($relative, 'Platform/') && (str_starts_with($local, 'Host\\') || str_starts_with($local, 'Drivers\\'))) {
@@ -480,19 +456,10 @@ final readonly class Architecture
                 if ($feature !== null && $source !== null && $source['application'] && ! preg_match('/^(Features|Platform|Shared|Host)\\\\/', $local)) {
                     $report('feature-private', $line, 'Move legacy application dependencies into their owning feature or a shared contract: '.$target);
                 }
-                if ($public && ! preg_match('/^(Features\\\\[^\\\\]+\\\\Api|Shared\\\\Contracts|Contracts|Data)(\\\\|$)/', $local)) {
-                    $report('api-leak', $line, 'Public contract references an internal type: '.$target);
-                }
             }
             $external = self::externalRuntime($target);
             if ($source !== null && ! $externalBoundary && $external) {
                 $report('layer-direction', $line, 'Move SDK or OS process dependencies into Host or Drivers behind a pure contract: '.$target);
-            }
-            if ($public && in_array($target, [DateTime::class, DateTimeInterface::class, Carbon::class, ArrayObject::class, SplObjectStorage::class, stdClass::class, WeakMap::class], true)) {
-                $report('api-leak', $line, 'Use an immutable boundary value instead of '.$target);
-            }
-            if ($public && ($external || str_starts_with($target, 'Illuminate\\') || str_starts_with($target, 'Psr\\Http\\Message\\') || str_starts_with($target, 'Symfony\\Component\\HttpFoundation\\'))) {
-                $report('api-leak', $line, 'Do not expose framework runtime types: '.$target);
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Expr\ShellExec::class) as $exec) {

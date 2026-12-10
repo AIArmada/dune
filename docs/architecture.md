@@ -13,7 +13,7 @@ The measure of a rule is whether it reduces agent decision space while preservin
 ## Five core design principles
 
 1. **Make the locally obvious path the globally safe path.** Entrypoints inject explicit concrete Actions (`App\Features\Billing\Actions\IssueInvoice`) rather than reaching into the service container dynamically.
-2. **Isolate cross-feature communication behind immutable contracts.** Features call each other through public `Api/` interfaces, enums, and `final readonly` DTOs—never private models, actions, or queries.
+2. **Make cross-feature communication explicit.** Features call each other through the owning public `Api/`; the API can expose native Laravel types and domain values. Direct imports of another feature's private classes remain prohibited.
 3. **Give every durable resource a single owning feature.** Every database table (`table:<name>`) and cache/filesystem store (`store:<name>`) is declared in one `feature.json` manifest with an explicit list of allowed writers.
 4. **Isolate new capabilities inside new feature folders.** Add features cleanly instead of cluttering global shared infrastructure.
 5. **Prove invariants statically and business logic with tests.** Rely on PHPStan level 8, AST rules, and real integration tests rather than suppressions or runtime guesswork.
@@ -27,8 +27,8 @@ app/ (or src/)
 ├── Platform/             # Generic feature loader & Artisan cache commands (scaffolded)
 ├── Features/<Feature>/
 │   ├── feature.json      # Manifest: schema, name, owns, extensions
-│   ├── Api/              # Public immutable DTOs, contracts, enums
-│   ├── Actions/          # Final readonly use-cases (own domain transactions)
+│   ├── Api/              # Public contracts and domain values
+│   ├── Actions/          # Use-cases (own domain transactions)
 │   ├── Persistence/      # Concrete repository/store/table write helpers
 │   ├── Queries/          # Read-only queries (must never mutate durable state)
 │   ├── Models/           # Final Eloquent models; declared native lifecycle if required
@@ -43,8 +43,8 @@ app/ (or src/)
 | Layer | What belongs here | What is forbidden |
 | --- | --- | --- |
 | **Platform** | Generic module discovery, extension registry, `platform:cache` / `platform:clear` | Importing any concrete `Features\*`, `Host\*`, or `Drivers\*` type |
-| **Api / Shared Contracts / Data** | Interfaces, enums, `final readonly` value objects using primitives & immutable dates | Mutable PHP/Carbon types (`DateTime`, `Carbon`, `stdClass`), `Illuminate\*` types, traits |
-| **Actions** | Concrete `final readonly` orchestration classes; `DB::transaction()` boundaries | Resolving dependencies via `app()`/`resolve()`/`Container` |
+| **Api / Shared Contracts / Data** | Public contracts, values, native Laravel types and owning feature entry surfaces | Direct dependencies on another feature's private classes |
+| **Actions** | Use-case orchestration classes; `DB::transaction()` boundaries | Resolving dependencies via `app()`/`resolve()`/`Container` |
 | **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Calling foreign feature resources or bypassing declared writers |
 | **Models** | `final` Eloquent models declaring literal `$table` (or finite config `match` in packages), relationships, casts; explicitly declared native parent lifecycle and inline same-connection local transaction only when needed | Mutating `$table`, overriding `setTable()`, `getTouchedRelations`/`setTouchedRelations`/`touches`/`touchOwners`/`$touches`, mass-mutating `$guarded = []` (in apps) |
 | **EntryPoints** | Request validation, authorization, invoking Actions/Queries, HTTP/UI response mapping | Direct durable writes or transaction orchestration outside Actions |

@@ -18,7 +18,6 @@ use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
 use AIArmada\Dune\SqlSafety;
 use AIArmada\Dune\VerificationMap;
-use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
 function duneFixture(array $files, Closure $test): void
@@ -145,7 +144,7 @@ it('looks up a declared resource deterministically using the canonical project c
     });
 });
 
-it('rejects private cross-feature dependencies, mutable contracts and undeclared tables', function (): void {
+it('rejects private cross-feature dependencies and undeclared tables', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
@@ -154,7 +153,7 @@ it('rejects private cross-feature dependencies, mutable contracts and undeclared
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[feature-private]', '[api-shape]', '[api-leak]', '[model-table]', '[banned-footgun]');
+        expect($result)->toContain('[feature-private]', '[model-table]', '[banned-footgun]');
     });
 });
 
@@ -191,7 +190,7 @@ it('rejects package dependencies on the host application', function (): void {
     });
 });
 
-it('rejects invalid platform dependencies, module boot, action shape and hygiene violations', function (): void {
+it('rejects invalid platform dependencies, module boot and verification violations', function (): void {
     duneFixture(duneApp([
         'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
@@ -199,7 +198,7 @@ it('rejects invalid platform dependencies, module boot, action shape and hygiene
         'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[layer-direction]', '[manifest]', '[action-shape]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
+        expect($result)->toContain('[layer-direction]', '[manifest]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
     });
 });
 
@@ -338,8 +337,6 @@ it('checks literal class references, fully qualified PHPDoc types and injected S
             'Ship.php:1 [feature-private]',
             'Ship.php:1 [layer-direction]',
             'Result.php:1 [feature-private]',
-            'Response.php:1 [api-leak]',
-            ResponseInterface::class,
         );
     });
 });
@@ -977,15 +974,15 @@ it('resolves constant dynamic mutation calls and explicit constant targets witho
     });
 });
 
-it('rejects mutable boundary objects but permits immutable date values', function (): void {
+it('accepts native Laravel public contracts, mutable values and extensible feature actions', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public \\DateTimeImmutable $date, public \\Carbon\\CarbonImmutable $carbon) {} }',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($project->root.'/app/Features/Billing/Api/InvoiceId.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; final readonly class InvoiceId { public function __construct(public \\DateTimeInterface $date, public \\Carbon\\Carbon $carbon, public \\ArrayObject $metadata) {} }');
-        $errors = new Architecture($project)->check();
-        expect($errors)->toHaveCount(3)
-            ->and(implode("\n", $errors))->toContain('[api-leak]', 'immutable boundary value');
+        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; class Issue { public function __construct(private \\Illuminate\\Http\\Request $request) {} }');
+        file_put_contents($project->root.'/app/Features/Billing/Api/NativeInvoice.php', '<?php declare(strict_types=1); namespace App\Features\Billing\Api; use App\Features\Billing\Models\Invoice; class NativeInvoice { public function __construct(public Invoice $invoice, public \\Illuminate\\Support\\Collection $items) {} }');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -3804,10 +3801,10 @@ it('publishes remediation guidance for every active Dune rule', function (): voi
 
 it('reports structured architecture findings and does not let filters hide failures', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Issue {}',
+        'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Other {}',
     ]), function (Project $project): void {
         $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune'];
-        $process = new Process([...$command, 'diagnose', '--json', '--architecture-only', '--rule=action-shape'], $project->root);
+        $process = new Process([...$command, 'diagnose', '--json', '--architecture-only', '--rule=namespace-path'], $project->root);
         expect($process->run())->toBe(1);
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $finding = $report['findings'][0];
@@ -3815,8 +3812,8 @@ it('reports structured architecture findings and does not let filters hide failu
             ->and($report['scope'])->toBe('architecture-only')
             ->and($report['status'])->toBe('violations')
             ->and($report['total_findings'])->toBe(1)
-            ->and($finding['rule'])->toBe('action-shape')
-            ->and($finding['file'])->toBe('app/Features/Billing/Actions/Issue.php')
+            ->and($finding['rule'])->toBe('namespace-path')
+            ->and($finding['file'])->toBe('app/Features/Billing/Actions/Wrong.php')
             ->and($finding['feature'])->toBe('App\Features\Billing')
             ->and($finding['manifest'])->toBe('app/Features/Billing/feature.json')
             ->and($finding['auto_fixable'])->toBeFalse();
@@ -3970,14 +3967,14 @@ it('preserves PHPStan crash details while blocking an invalid report', function 
 
 it('pins the architecture and verification-map producer formats and fails closed on an unknown format', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Issue {}',
+        'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Other {}',
         'verify/feature-map/invalid.md' => '# Invalid map',
     ]), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $messages = array_merge(new Architecture($project)->check(), VerificationMap::check($project));
         $findings = $diagnostics->architecture($messages);
         expect($findings)->toHaveCount(count($messages))
-            ->and(array_column($findings, 'rule'))->toContain('action-shape', 'feature-map');
+            ->and(array_column($findings, 'rule'))->toContain('namespace-path', 'feature-map');
         foreach ($findings as $index => $finding) {
             $location = $finding['file'].($finding['line'] === null ? '' : ':'.$finding['line']);
             expect($location.' ['.$finding['rule'].'] '.$finding['message'])->toBe($messages[$index]);

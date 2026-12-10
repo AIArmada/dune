@@ -44,10 +44,10 @@ final readonly class DiagnosticRules
         ],
         'feature-private' => [
             'risk' => 'semantic',
-            'remediation' => 'Use the owning feature Api contract or immutable DTO; bind the existing implementation at its provider boundary.',
+            'remediation' => 'Use the owning feature public Api; preserve its native Laravel contracts and bind the existing implementation where needed.',
             'correct_example' => 'Consumer depends on Billing\\Api\\InvoiceIssuer.',
             'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
-            'forbidden' => 'Do not duplicate the implementation or expose an internal model through the API.',
+            'forbidden' => 'Do not duplicate implementation or reference another feature's private classes.',
         ],
         'layer-direction' => [
             'risk' => 'semantic',
@@ -62,27 +62,6 @@ final readonly class DiagnosticRules
             'correct_example' => 'Package exposes a contract implemented by the consuming host.',
             'incorrect_example' => 'A package calls Model::unguard() or imports App classes.',
             'forbidden' => 'Do not move host-global mutation into a package bootstrap callback.',
-        ],
-        'api-shape' => [
-            'risk' => 'structural',
-            'remediation' => 'Use an interface, enum or final readonly boundary class; verify inheritance, mutable state and callers before changing a class.',
-            'correct_example' => 'final readonly class InvoiceData {}',
-            'incorrect_example' => 'A mutable boundary DTO or public API trait.',
-            'forbidden' => 'Do not change public signatures or silently remove supported extension points.',
-        ],
-        'api-leak' => [
-            'risk' => 'semantic',
-            'remediation' => 'Replace leaked runtime/private types with primitives or immutable public boundary types; migrate callers while preserving behavior.',
-            'correct_example' => 'A public DTO contains DateTimeImmutable.',
-            'incorrect_example' => 'A public contract returns an Eloquent model or HTTP request.',
-            'forbidden' => 'Do not add an opaque mixed return or facade wrapper to conceal the leaked type.',
-        ],
-        'action-shape' => [
-            'risk' => 'structural',
-            'remediation' => 'Use a concrete final readonly Action; inspect inheritance, traits, state and public extension contracts before changing its declaration.',
-            'correct_example' => 'final readonly class IssueInvoice {}',
-            'incorrect_example' => 'A mutable concrete Action.',
-            'forbidden' => 'Do not remove a supported inheritance contract or move the class solely to evade the rule.',
         ],
         'model-table' => [
             'risk' => 'semantic',

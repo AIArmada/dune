@@ -43,8 +43,8 @@ app/
 │   └── Orders/
 │       ├── feature.json             # Resource ownership & extensions manifest
 │       ├── FeatureServiceProvider.php
-│       ├── Api/                     # Public immutable DTOs, interfaces, enums
-│       ├── Actions/                 # Concrete final readonly use-cases & transactions
+│       ├── Api/                     # Public contracts and domain values
+│       ├── Actions/                 # Use-cases & transactions
 │       ├── Persistence/             # Dedicated table/store write helpers
 │       ├── Queries/                 # Read-only queries
 │       ├── Models/                  # Final Eloquent models with literal owned tables
