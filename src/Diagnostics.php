@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use RuntimeException;
+use Throwable;
 
 final readonly class Diagnostics
 {
@@ -12,7 +13,12 @@ final readonly class Diagnostics
 
     public function __construct(private Project $project, private ?CatalogSet $catalogs)
     {
-        $this->binary = new Installer($project)->binary();
+        try {
+            $binary = new Installer($project)->binary();
+        } catch (Throwable) {
+            $binary = 'dune';
+        }
+        $this->binary = $binary;
     }
 
     /**

@@ -17,6 +17,7 @@ use AIArmada\Dune\Project;
 use AIArmada\Dune\Runner;
 use AIArmada\Dune\Scaffolder;
 use AIArmada\Dune\SqlSafety;
+use AIArmada\Dune\VerificationMap;
 use Psr\Http\Message\ResponseInterface;
 use Symfony\Component\Process\Process;
 
@@ -3922,5 +3923,67 @@ it('preserves PHPStan crash details while blocking an invalid report', function 
         expect($report['status'])->toBe('blocked')
             ->and($report['checks'])->not->toContain('phpstan')
             ->and($blockers[0]['message'])->toContain('status 2', 'simulated PHPStan fatal');
+    });
+});
+
+it('pins the architecture and verification-map producer formats and fails closed on an unknown format', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Issue {}',
+        'verify/feature-map/invalid.md' => '# Invalid map',
+    ]), function (Project $project): void {
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $messages = array_merge(new Architecture($project)->check(), VerificationMap::check($project));
+        $findings = $diagnostics->architecture($messages);
+        expect($findings)->toHaveCount(count($messages))
+            ->and(array_column($findings, 'rule'))->toContain('action-shape', 'feature-map');
+        foreach ($findings as $index => $finding) {
+            $location = $finding['file'].($finding['line'] === null ? '' : ':'.$finding['line']);
+            expect($location.' ['.$finding['rule'].'] '.$finding['message'])->toBe($messages[$index]);
+        }
+        expect(fn () => $diagnostics->architecture([...$messages, 'unrecognized producer output']))->toThrow(RuntimeException::class);
+    });
+});
+
+it('keeps malformed project manifests in the structured blocked-report path', function (): void {
+    duneFixture(['composer.json' => '{invalid'], function (Project $project): void {
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(2);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('blocked')
+            ->and(array_column($report['blockers'], 'check'))->toContain('catalog', 'doctor', 'phpstan')
+            ->and($report['checks'])->not->toContain('architecture', 'phpstan');
+    });
+});
+
+it('preserves process details for valid but blocked PHPStan JSON and falls back when stderr is empty', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis terminated"); exit(2);',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(2);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('blocked')
+            ->and(implode(' ', array_column($report['blockers'], 'message')))->toContain('status 2', 'analysis terminated');
+    });
+
+    $failure = new ProcessFailure('fallback failure', '', 2, '', new RuntimeException('failure'));
+    expect($failure->diagnosticDetail())->toContain('status 2', 'fallback failure');
+    $failure = new ProcessFailure('failure', '', 2, str_repeat('x', 5000)."\xFF".'tail', new RuntimeException('failure'));
+    expect(strlen($failure->diagnosticDetail()))->toBeLessThan(4200)
+        ->and(json_encode($failure->diagnosticDetail(), JSON_THROW_ON_ERROR))->toContain('tail');
+});
+
+it('keeps clean diagnostic stdout separate from successful PHPStan stderr warnings', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis warning");',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(0)
+            ->and($process->getErrorOutput())->toContain('analysis warning');
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('clean')
+            ->and($report['checks'])->toContain('phpstan');
     });
 });
