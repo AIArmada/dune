@@ -3295,7 +3295,8 @@ it('reports unassociated outside-feature writes and normalizes paths', function 
 
 it('preserves PHPStan crash details while blocking an invalid report', function (): void {
     duneFixture(duneApp([
-        'vendor/bin/phpstan' => '<?php fwrite(STDERR, "simulated PHPStan fatal"); exit(2);',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '<?php fwrite(STDERR, "simulated PHPStan fatal"); exit(2);',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
@@ -3339,7 +3340,8 @@ it('keeps malformed project manifests in the structured blocked-report path', fu
 
 it('preserves process details for valid but blocked PHPStan JSON and falls back when stderr is empty', function (): void {
     duneFixture(duneApp([
-        'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis terminated"); exit(2);',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis terminated"); exit(2);',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
@@ -3358,7 +3360,8 @@ it('preserves process details for valid but blocked PHPStan JSON and falls back 
 
 it('keeps clean diagnostic stdout separate from successful PHPStan stderr warnings', function (): void {
     duneFixture(duneApp([
-        'vendor/bin/phpstan' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis warning");',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '<?php echo \'{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}\'; fwrite(STDERR, "analysis warning");',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
