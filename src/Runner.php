@@ -29,7 +29,7 @@ final readonly class Runner
         if (count($args) === 2 && in_array($args[0], ['install', 'sync'], true) && $args[1] === '--dry-run') {
             return $this->output($this->installer->changes());
         }
-        if (in_array($args[0], ['scaffold:app', 'scaffold:package', 'scaffold:focused', 'scaffold:sync', 'scaffold:feature'], true)) {
+        if (in_array($args[0], ['scaffold:focused', 'scaffold:feature'], true)) {
             return $this->scaffold($args);
         }
         if (count($args) === 2 && $args[0] === 'verify:run') {
@@ -92,7 +92,7 @@ final readonly class Runner
 
     private function usage(int $code): int
     {
-        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:app [--apply]\n       dune scaffold:package <source-root> [--apply]\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:sync <source-root> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
+        fwrite($code === 0 ? STDOUT : STDERR, "Usage: dune install|sync [--dry-run]\n       dune doctor|check|lint|format|analyse|refactor|architecture|tests|test|ci|ci:prepare|inventory|rules|coverage|verify:map|routes:snapshot|cache:check\n       dune inventory <table:name|store:name> [domain]\n       dune feature:context <repository-relative-feature-path-or-file>\n       dune diagnose [--json] [--architecture-only] [--rule=<id>] [--feature=<name>]\n       dune explain <diagnostic-id> [--architecture-only]\n       dune routes:compare <before> <after>\n       dune scaffold:focused <source-root> <Name> [--apply]\n       dune scaffold:feature <source-root> <Name> [--apply]\n       dune verify:run <journey> [--dry-run]\n       dune tests:discover <new-directory>\n       dune tests:shard <discovery-directory> <index/total> <new-directory>\n       dune tests:reconcile <discovery-directory> <shard-directory>...\n");
 
         return $code;
     }
@@ -352,17 +352,13 @@ final readonly class Runner
             array_pop($args);
         }
         $scaffolder = new Scaffolder($this->project);
-        $application = $this->project->applicationDirectory();
         $files = match ($args[0]) {
-            'scaffold:app' => count($args) === 1 && $application !== null ? $scaffolder->platform(ltrim($application.'/app', '/'), true) : throw new RuntimeException('Use scaffold:app in a Laravel application.'),
-            'scaffold:package' => count($args) === 2 ? $scaffolder->platform($args[1], false) : throw new RuntimeException('Supply a production package source root.'),
             'scaffold:focused' => count($args) === 3 ? $scaffolder->focusedPackage($args[1], $args[2]) : throw new RuntimeException('Supply a package source root and provider name.'),
-            'scaffold:sync' => count($args) === 2 ? $scaffolder->platform($args[1]) : throw new RuntimeException('Supply the production source root to synchronize.'),
             'scaffold:feature' => count($args) === 3 ? $scaffolder->feature($args[1], $args[2]) : throw new RuntimeException('Supply a source root and feature name.'),
             default => throw new RuntimeException('Unknown scaffold command.'),
         };
 
-        return $this->output($scaffolder->plan($files, $apply, $args[0] === 'scaffold:sync'));
+        return $this->output($scaffolder->plan($files, $apply));
     }
 
     /** @return array{root: ?string, pestRoot: ?string, files: array<string, mixed>, identities: array<string, mixed>} */

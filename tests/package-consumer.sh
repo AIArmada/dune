@@ -6,7 +6,7 @@ consumer="$(mktemp -d)"
 trap 'rm -rf "$consumer"' EXIT
 cd "$consumer"
 
-mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/{Platform,Features/Billing/{Actions,Api,Models}}
+mkdir -p src/Actions src/Data tests bootstrap packages/ledger/src/Features/Billing/{Actions,Api,Models}
 printf '%s\n' '<?php declare(strict_types=1); return [];' > bootstrap/providers.php
 
 cat > composer.json <<'JSON'
@@ -63,46 +63,23 @@ cat > packages/ledger/src/LedgerServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace Example\Ledger;
-use Example\Ledger\Platform\FeatureCatalog;
-use Example\Ledger\Platform\FeatureModule;
-use Example\Ledger\Platform\ExtensionRegistry;
-use Illuminate\Contracts\Foundation\Application;
-use RuntimeException;
+use Example\Ledger\Features\Billing\FeatureServiceProvider;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 final class LedgerServiceProvider extends PackageServiceProvider
 {
-    /** @var list<FeatureModule> */
-    private array $modules = [];
-
     public function configurePackage(Package $package): void
     {
         $package->name('dune-ledger');
     }
+
     public function packageRegistered(): void
     {
-        $catalog = FeatureCatalog::load(dirname(__DIR__), __NAMESPACE__);
-        $this->app->singleton(ExtensionRegistry::class, fn (Application $app): ExtensionRegistry => new ExtensionRegistry($app, $catalog['extensions']));
-        foreach (array_keys($catalog['features']) as $feature) {
-            $module = __NAMESPACE__.'\\Features\\'.$feature.'\\FeatureModule';
-            if (! is_subclass_of($module, FeatureModule::class)) {
-                throw new RuntimeException('Invalid module.');
-            }
-            $instance = new $module;
-            $instance->register($this->app);
-            $this->modules[] = $instance;
-        }
-    }
-
-    public function packageBooted(): void
-    {
-        foreach ($this->modules as $module) {
-            $module->boot($this->app);
-        }
+        $this->app->register(FeatureServiceProvider::class);
     }
 }
 PHP
-printf '%s\n' '{"schema":1,"name":"Billing","owns":{"table:ledger_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"],"table:archived_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"]}}' > packages/ledger/src/Features/Billing/feature.json
+printf '%s\n' '{"schema":1,"name":"Billing","owns":{"table:ledger_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"],"table:archived_entries":["Example\\Ledger\\Features\\Billing\\Actions\\RecordEntry","Example\\Ledger\\Features\\Billing\\Actions\\DeleteEntry"]},"exports":["FeatureServiceProvider.php"]}' > packages/ledger/src/Features/Billing/feature.json
 cat > packages/ledger/src/Features/Billing/Api/Fee.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -200,22 +177,19 @@ final readonly class DeleteEntry
     }
 }
 PHP
-cat > packages/ledger/src/Features/Billing/FeatureModule.php <<'PHP'
+cat > packages/ledger/src/Features/Billing/FeatureServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace Example\Ledger\Features\Billing;
 use Example\Ledger\Features\Billing\Actions\CalculateFee;
 use Example\Ledger\Features\Billing\Api\Fee;
-use Example\Ledger\Platform\FeatureModule as Module;
-use Illuminate\Contracts\Foundation\Application;
-final class FeatureModule implements Module
+use Illuminate\Support\ServiceProvider;
+final class FeatureServiceProvider extends ServiceProvider
 {
-    public function register(Application $app): void
+    public function register(): void
     {
-        $app->bind(Fee::class, CalculateFee::class);
+        $this->app->bind(Fee::class, CalculateFee::class);
     }
-
-    public function boot(Application $app): void {}
 }
 PHP
 cat > src/QuotesServiceProvider.php <<'PHP'
@@ -356,9 +330,7 @@ XML
 
 ln -s vendor/bin/testbench artisan
 composer install --no-interaction --prefer-dist
-vendor/bin/dune scaffold:package packages/ledger/src
-test ! -f packages/ledger/src/Platform/FeatureCatalog.php
-vendor/bin/dune scaffold:package packages/ledger/src --apply
+test ! -d packages/ledger/src/Platform
 vendor/bin/dune install
 test -f .agents/skills/dune-development/SKILL.md
 grep -F 'vendor/bin/dune rules' AGENTS.md
@@ -484,15 +456,8 @@ PHP
     rm tests/ParallelFailureTest.php
 done
 
-find packages/ledger/src/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > package-platform-before-sync.txt
-sha256sum packages/ledger/src/Features/Billing/feature.json packages/ledger/src/Features/Billing/FeatureModule.php packages/ledger/src/LedgerServiceProvider.php > package-feature-before-sync.txt
-vendor/bin/dune scaffold:sync packages/ledger/src
-sha256sum -c package-platform-before-sync.txt
-vendor/bin/dune scaffold:sync packages/ledger/src --apply
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
-sha256sum -c package-platform-before-sync.txt
+sha256sum packages/ledger/src/Features/Billing/feature.json packages/ledger/src/Features/Billing/FeatureServiceProvider.php packages/ledger/src/LedgerServiceProvider.php > package-feature-before-sync.txt
+vendor/bin/dune sync
 sha256sum -c package-feature-before-sync.txt
 vendor/bin/dune check
 
@@ -546,11 +511,23 @@ use Illuminate\Foundation\Application;
 return Application::configure(basePath: dirname(__DIR__))->withRouting(web: __DIR__.'/../routes/web.php')->withMiddleware()->withExceptions()->create();
 PHP
 printf '<?php\n\ndeclare(strict_types=1);\n' > host/routes/web.php
-printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > host/bootstrap/providers.php
+printf '%s\n' '<?php declare(strict_types=1); return [App\Features\Greeting\FeatureServiceProvider::class];' > host/bootstrap/providers.php
 ln -s ../vendor host/vendor
 php -r '$file = "composer.json"; $data = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $data["extra"]["dune"]["application"] = "host"; $data["autoload"]["psr-4"]["App\\"] = "host/app/"; $data["autoload"]["psr-4"]["Database\\Factories\\"] = "host/database/factories/"; $data["autoload"]["psr-4"]["Database\\Seeders\\"] = "host/database/seeders/"; file_put_contents($file, json_encode($data, JSON_THROW_ON_ERROR));'
-vendor/bin/dune scaffold:app --apply
 vendor/bin/dune scaffold:feature host/app Greeting --apply
+cat > host/app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Greeting;
+use Illuminate\Support\ServiceProvider;
+final class FeatureServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $this->loadRoutesFrom(__DIR__.'/Routes/web.php');
+    }
+}
+PHP
 mkdir -p host/app/Features/Greeting/Routes
 cat > host/app/Features/Greeting/Routes/web.php <<'PHP'
 <?php
@@ -590,6 +567,7 @@ echo 'Testbench monorepo and nested Laravel host consumer passed.'
 mkdir -p runtime-packages/{quotes,ledger}
 cp -a src runtime-packages/quotes/
 cp -a packages/ledger/src packages/ledger/config packages/ledger/database runtime-packages/ledger/
+rm runtime-packages/ledger/src/Features/Billing/feature.json
 php -r '
 $quotes = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR);
 $ledger = json_decode(file_get_contents("packages/ledger/composer.json"), true, 512, JSON_THROW_ON_ERROR);

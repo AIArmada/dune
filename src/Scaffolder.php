@@ -4,37 +4,11 @@ declare(strict_types=1);
 
 namespace AIArmada\Dune;
 
-use Illuminate\Contracts\Foundation\Application;
 use RuntimeException;
 
 final readonly class Scaffolder
 {
     public function __construct(private Project $project) {}
-
-    /** @return array<string, string> */
-    public function platform(string $sourcePath, ?bool $application = null): array
-    {
-        $source = $this->source($sourcePath);
-        if ($application !== null && $application !== $source['application']) {
-            throw new RuntimeException('Scaffold kind does not match the selected source root.');
-        }
-        $kind = $source['application'] ? 'app' : 'package';
-        $templates = ['FeatureCatalog.php', 'FeatureModule.php', 'ExtensionRegistry.php', 'CatalogScanner.php'];
-        if ($source['application']) {
-            array_push($templates, 'PlatformServiceProvider.php', 'Console/CacheCommand.php', 'Console/ClearCommand.php');
-        }
-        $files = [];
-        foreach ($templates as $template) {
-            $templateKind = in_array($template, ['ExtensionRegistry.php', 'CatalogScanner.php'], true) ? 'common' : $kind;
-            $contents = file_get_contents(dirname(__DIR__).'/resources/scaffold/'.$templateKind.'/'.$template.'.stub');
-            if ($contents === false) {
-                throw new RuntimeException('Missing Dune scaffold template: '.$template);
-            }
-            $files[$source['path'].'/Platform/'.$template] = str_replace('__PACKAGE_NAMESPACE__', $source['namespace'], $contents);
-        }
-
-        return $files;
-    }
 
     /** @return array<string, string> */
     public function focusedPackage(string $sourcePath, string $name): array
@@ -58,24 +32,11 @@ final readonly class Scaffolder
         }
         $namespace = $source['namespace'].'\\Features\\'.$name;
         $directory = $source['path'].'/Features/'.$name;
-        $contract = $source['namespace'].'\\Platform\\FeatureModule';
-        $header = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$namespace.";\n\n";
-        if ($source['application']) {
-            $module = $header.'use '.$contract.";\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n";
-            $file = 'FeatureServiceProvider.php';
-        } else {
-            $imports = [
-                $contract.' as FeatureModuleContract',
-                Application::class,
-            ];
-            usort($imports, strcasecmp(...));
-            $module = $header.'use '.implode(";\nuse ", $imports).";\n\nfinal class FeatureModule implements FeatureModuleContract\n{\n    public function register(Application \$app): void {}\n\n    public function boot(Application \$app): void {}\n}\n";
-            $file = 'FeatureModule.php';
-        }
+        $provider = "<?php\n\ndeclare(strict_types=1);\n\nnamespace ".$namespace.";\n\nuse Illuminate\\Support\\ServiceProvider;\n\nfinal class FeatureServiceProvider extends ServiceProvider {}\n";
 
         return [
-            $directory.'/feature.json' => json_encode(['schema' => 1, 'name' => $name, 'owns' => (object) [], 'extensions' => (object) []], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n",
-            $directory.'/'.$file => $module,
+            $directory.'/feature.json' => json_encode(['schema' => 1, 'name' => $name, 'owns' => (object) [], 'exports' => ['FeatureServiceProvider.php']], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n",
+            $directory.'/FeatureServiceProvider.php' => $provider,
         ];
     }
 
@@ -83,7 +44,7 @@ final readonly class Scaffolder
      * @param  array<string, string>  $files
      * @return array<string, string>
      */
-    public function plan(array $files, bool $apply, bool $replace = false): array
+    public function plan(array $files, bool $apply): array
     {
         $changes = [];
         foreach ($files as $path => $content) {
@@ -101,12 +62,7 @@ final readonly class Scaffolder
                 if (file_get_contents($target) === $content) {
                     continue;
                 }
-                if (! $replace) {
-                    throw new RuntimeException('Scaffold collision: '.$path.'. Review the existing implementation explicitly.');
-                }
-                $changes[$path] = 'replace';
-
-                continue;
+                throw new RuntimeException('Scaffold collision: '.$path.'. Review the existing implementation explicitly.');
             }
             for ($parent = dirname($target); $parent !== $this->project->root; $parent = dirname($parent)) {
                 if (file_exists($parent) && ! is_dir($parent)) {
@@ -121,20 +77,6 @@ final readonly class Scaffolder
                 $parent = dirname($target);
                 if (! is_dir($parent) && ! mkdir($parent, 0775, true)) {
                     throw new RuntimeException('Cannot create scaffold directory: '.$parent);
-                }
-                if ($changes[$path] === 'replace') {
-                    $temporary = $target.'.'.bin2hex(random_bytes(16)).'.tmp';
-                    try {
-                        if (file_put_contents($temporary, $files[$path], LOCK_EX) !== strlen($files[$path]) || ! rename($temporary, $target)) {
-                            throw new RuntimeException('Cannot replace scaffold file: '.$path);
-                        }
-                    } finally {
-                        if (is_file($temporary)) {
-                            unlink($temporary);
-                        }
-                    }
-
-                    continue;
                 }
                 $handle = fopen($target, 'x');
                 if ($handle === false) {

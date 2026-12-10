@@ -571,34 +571,11 @@ it('requires every finite configured table to declare its native model lifecycle
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'src/Features/Ledger/Models/Entry.php'], $project->root);
         $process->run();
         expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput());
-        $scaffolder = new Scaffolder($project);
-        $scaffolder->plan($scaffolder->platform('src/', false), true);
-        $probe = <<<'PHP'
-require $argv[1];
-$root = $argv[2];
-spl_autoload_register(static function (string $class) use ($root): void {
-    $prefix = 'Example\\Library\\';
-    if (str_starts_with($class, $prefix)) {
-        $file = $root.'/src/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
-        if (is_file($file)) {
-            require $file;
-        }
-    }
-});
-$catalog = \Example\Library\Platform\CatalogScanner::scan($root.'/src', 'Example\\Library', 'FeatureModule');
-echo json_encode($catalog['writes'], JSON_THROW_ON_ERROR);
-PHP;
-        $runtime = new Process([PHP_BINARY, '-r', $probe, dirname(__DIR__).'/vendor/autoload.php', $project->root], $project->root);
-        $runtime->mustRun();
-        $writer = 'Example\Library\Features\Ledger\Models\Entry';
-        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries', 'table:custom_entries']]);
         $path = 'src/Features/Ledger/feature.json';
         $manifest = $project->manifest($path);
         unset($manifest['owns']['table:custom_entries']);
         file_put_contents($project->root.'/'.$path, json_encode($manifest, JSON_THROW_ON_ERROR));
         expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'must declare all possible model tables');
-        $runtime->mustRun();
-        expect(json_decode($runtime->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => ['table:entries']]);
     });
 });
 
@@ -749,7 +726,7 @@ PHP;
     }
 });
 
-it('keeps generated runtime catalog literal lifecycle table checks aligned with static declarations', function (): void {
+it('validates literal lifecycle table declarations in the development catalog', function (): void {
     $model = <<<'PHP'
 <?php declare(strict_types=1);
 namespace App\Features\Billing\Models;
@@ -758,25 +735,6 @@ final class Invoice extends Model
 {
     protected $table = 'invoices';
     public function delete(): ?bool { return parent::delete(); }
-}
-PHP;
-    $probe = <<<'PHP'
-require $argv[1];
-$root = $argv[2];
-spl_autoload_register(static function (string $class) use ($root): void {
-    if (str_starts_with($class, 'App\\')) {
-        $file = $root.'/app/'.str_replace('\\', '/', substr($class, 4)).'.php';
-        if (is_file($file)) {
-            require $file;
-        }
-    }
-});
-try {
-    $catalog = \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider');
-    echo json_encode($catalog['writes'], JSON_THROW_ON_ERROR);
-} catch (\RuntimeException $exception) {
-    fwrite(STDERR, $exception->getMessage());
-    exit(1);
 }
 PHP;
     foreach ([
@@ -795,19 +753,12 @@ PHP;
         if ($trait) {
             $files['app/Features/Billing/Models/ImportedDelete.php'] = '<?php declare(strict_types=1); namespace App\Features\Billing\Models; trait ImportedDelete { public function delete(): ?bool { return parent::delete(); } }';
         }
-        duneFixture($files, function (Project $project) use ($probe, $valid, $writer, $resource): void {
-            $scaffolder = new Scaffolder($project);
-            $scaffolder->plan($scaffolder->platform('app/', true), true);
-            $process = new Process([PHP_BINARY, '-r', $probe, dirname(__DIR__).'/vendor/autoload.php', $project->root], $project->root);
-            $process->run();
+        duneFixture($files, function (Project $project) use ($valid, $writer, $resource): void {
             if ($valid) {
                 expect(new Architecture($project)->check())->toBe([])
-                    ->and($process->isSuccessful())->toBeTrue($process->getErrorOutput())
-                    ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([$writer => [$resource]]);
+                    ->and((new CatalogSet($project))->catalogs[0]->writers[$writer])->toBe([$resource]);
             } else {
-                expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer')
-                    ->and($process->isSuccessful())->toBeFalse()
-                    ->and($process->getErrorOutput())->toContain('Invalid native model lifecycle');
+                expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer');
             }
         });
     }
@@ -1780,24 +1731,20 @@ it('supports externally orchestrated CI without modifying consumer workflows', f
     });
 });
 
-it('previews and generates canonical runtime files without overwriting consumer code', function (): void {
+it('previews native feature scaffolds without overwriting consumer code', function (): void {
     duneFixture(duneApp(['artisan' => '<?php declare(strict_types=1);']), function (Project $project): void {
         $scaffolder = new Scaffolder($project);
-        $platform = $scaffolder->platform('app');
-        expect($scaffolder->plan($platform, false))->toHaveCount(7)
-            ->and(is_dir($project->root.'/app/Platform'))->toBeFalse();
-        expect($scaffolder->plan($platform, true))->toHaveCount(7)
-            ->and($scaffolder->plan($platform, true))->toBe([]);
         $feature = $scaffolder->feature('app', 'Shipping');
+        expect($scaffolder->plan($feature, false))->toHaveCount(2)
+            ->and(is_dir($project->root.'/app/Features/Shipping'))->toBeFalse();
         expect($scaffolder->plan($feature, true))->toHaveCount(2)
-            ->and(new Architecture($project)->check())->toBe([]);
-        file_put_contents($project->root.'/app/Platform/FeatureCatalog.php', 'consumer content');
-        expect(fn () => $scaffolder->plan($platform, true))->toThrow(RuntimeException::class, 'Scaffold collision')
-            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
-        expect($scaffolder->plan($platform, false, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
-            ->and(file_get_contents($project->root.'/app/Platform/FeatureCatalog.php'))->toBe('consumer content');
-        expect($scaffolder->plan($platform, true, true))->toBe(['app/Platform/FeatureCatalog.php' => 'replace'])
-            ->and($scaffolder->plan($platform, false, true))->toBe([])
+            ->and($scaffolder->plan($feature, true))->toBe([])
+            ->and(new Architecture($project)->check())->toBe([])
+            ->and(is_dir($project->root.'/app/Platform'))->toBeFalse()
+            ->and($feature['app/Features/Shipping/FeatureServiceProvider.php'])->toContain('extends ServiceProvider');
+        file_put_contents($project->root.'/app/Features/Shipping/FeatureServiceProvider.php', 'consumer content');
+        expect(fn () => $scaffolder->plan($feature, true))->toThrow(RuntimeException::class, 'Scaffold collision')
+            ->and(file_get_contents($project->root.'/app/Features/Shipping/FeatureServiceProvider.php'))->toBe('consumer content')
             ->and(file_get_contents($project->root.'/app/Features/Shipping/feature.json'))->toBe($feature['app/Features/Shipping/feature.json']);
     });
 });
@@ -2000,7 +1947,7 @@ it('rejects missing trailing PSR-4 slashes, non-PHP classmap files, unknown mani
     });
 });
 
-it('generates Pint-clean scaffolds and isolates runtime FeatureCatalog cache and scanner checks', function (): void {
+it('generates Pint-clean native scaffolds in each source root and validates metadata', function (): void {
     duneFixture([
         'composer.json' => json_encode([
             'name' => 'example/monorepo',
@@ -2024,10 +1971,7 @@ it('generates Pint-clean scaffolds and isolates runtime FeatureCatalog cache and
     ], function (Project $project): void {
         new Installer($project)->install();
         $scaffolder = new Scaffolder($project);
-        $scaffolder->plan($scaffolder->platform('app/', true), true);
         $scaffolder->plan($scaffolder->feature('app/', 'Orders'), true);
-        $scaffolder->plan($scaffolder->platform('packages/ledger/src/', false), true);
-        $scaffolder->plan($scaffolder->platform('packages/zeta/src/', false), true);
         $scaffolder->plan($scaffolder->feature('packages/zeta/src/', 'Orders'), true);
         $scaffolder->plan($scaffolder->focusedPackage('packages/quotes/src/', 'Quotes'), true);
 
@@ -2036,129 +1980,21 @@ it('generates Pint-clean scaffolds and isolates runtime FeatureCatalog cache and
         $pint = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/pint', '--test', '-v', '--config=.dune/pint.json'], $project->root);
         $pint->mustRun();
 
-        $probe = <<<'PHP'
-namespace Illuminate\Support {
-    abstract class ServiceProvider {}
-}
-namespace Illuminate\Console {
-    abstract class Command {
-        public const int SUCCESS = 0;
-        protected $signature = '';
-        protected $description = '';
-        public object $components;
-        public function __construct() {
-            $this->components = new class { public function info(string $m): void {} };
+        $path = $project->root.'/app/Features/Orders/feature.json';
+        $good = file_get_contents($path);
+        foreach (['{"schema":1,"schema":1,"name":"Orders","owns":{}}', '{"schema":1,"name":"Orders","owns":{},"unknown":1}'] as $invalid) {
+            file_put_contents($path, $invalid);
+            expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class);
         }
-    }
-}
-namespace Illuminate\Contracts\Foundation {
-    interface Application {}
-}
-namespace {
-    $root = $argv[1];
-    function base_path(): string { global $root; return $root; }
-    require_once $root.'/app/Platform/FeatureModule.php';
-    require_once $root.'/app/Features/Orders/FeatureServiceProvider.php';
-    require_once $root.'/app/Platform/CatalogScanner.php';
-    require_once $root.'/app/Platform/FeatureCatalog.php';
-    require_once $root.'/app/Platform/Console/CacheCommand.php';
-
-    if (\App\Platform\FeatureCatalog::cachePath($root) !== $root.'/bootstrap/cache/platform.php') { exit(11); }
-    $alt = $root.'/alt-platform.php';
-    $_SERVER['APP_PLATFORM_CACHE'] = $alt;
-    if (\App\Platform\FeatureCatalog::cachePath($root) !== $alt) { exit(12); }
-
-    $cmd = new \App\Platform\Console\CacheCommand();
-    $cmd->handle();
-    if (!is_file($alt) || is_file($root.'/bootstrap/cache/platform.php')) { exit(13); }
-    $altLoaded = \App\Platform\FeatureCatalog::load($root);
-    file_put_contents($alt, "<?php return ['features' => ['Fake' => 'Features/Fake'], 'owners' => [], 'writes' => [], 'extensions' => []];\n");
-    $alt2 = $root.'/alt2-platform.php';
-    file_put_contents($alt2, "<?php return ['features' => ['Alt2' => 'Features/Alt2'], 'owners' => [], 'writes' => [], 'extensions' => []];\n");
-    $_SERVER['APP_PLATFORM_CACHE'] = $alt2;
-    $alt2Loaded = \App\Platform\FeatureCatalog::load($root);
-    if ($altLoaded['features'] !== ['Orders' => 'Features/Orders'] || $alt2Loaded['features'] !== ['Alt2' => 'Features/Alt2']) { exit(14); }
-
-    unset($_SERVER['APP_PLATFORM_CACHE']);
-    \App\Platform\FeatureCatalog::flushMemory();
-    $cmd->handle();
-    if (!is_file($root.'/bootstrap/cache/platform.php')) { exit(15); }
-    unlink($root.'/bootstrap/cache/platform.php');
-    rmdir($root.'/bootstrap/cache');
-    symlink($alt2, $root.'/bootstrap/cache');
-    try {
-        $cmd->handle();
-        exit(16);
-    } catch (\RuntimeException) {}
-
-    $good = file_get_contents($root.'/app/Features/Orders/feature.json');
-    file_put_contents($root.'/app/Features/Orders/feature.json', '{"schema":1,"schema":1,"name":"Orders","owns":{}}');
-    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(17); } catch (\RuntimeException) {}
-    file_put_contents($root.'/app/Features/Orders/feature.json', '{"schema":1,"name":"Orders","owns":{},"unknown":1}');
-    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(18); } catch (\RuntimeException) {}
-    file_put_contents($root.'/app/Features/Orders/feature.json', $good);
-    file_put_contents($root.'/target.json', $good);
-    unlink($root.'/app/Features/Orders/feature.json');
-    symlink($root.'/target.json', $root.'/app/Features/Orders/feature.json');
-    try { \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider'); exit(19); } catch (\RuntimeException) {}
-    unlink($root.'/app/Features/Orders/feature.json');
-    file_put_contents($root.'/app/Features/Orders/feature.json', $good);
-
-    $outside = sys_get_temp_dir().'/dune-ext-'.bin2hex(random_bytes(8));
-    mkdir($outside.'/real/deep', 0775, true);
-    file_put_contents($outside.'/real/deep/cache.php', "<?php return [];\n");
-    symlink($outside.'/real', $outside.'/link');
-    \App\Platform\FeatureCatalog::assertNoSymlink($outside.'/real/deep/cache.php', $root);
-    try {
-        \App\Platform\FeatureCatalog::assertNoSymlink($outside.'/link/deep/cache.php', $root);
-        exit(20);
-    } catch (\RuntimeException) {}
-    unlink($outside.'/link');
-    unlink($outside.'/real/deep/cache.php');
-    rmdir($outside.'/real/deep');
-    rmdir($outside.'/real');
-    rmdir($outside);
-
-    rename($root.'/app/Features', $root.'/app/FeatureStorage');
-    symlink($root.'/app/FeatureStorage', $root.'/app/Features');
-    try {
-        \App\Platform\CatalogScanner::scan($root.'/app', 'App', 'FeatureServiceProvider');
-        exit(21);
-    } catch (\RuntimeException) {}
-    unlink($root.'/app/Features');
-    rename($root.'/app/FeatureStorage', $root.'/app/Features');
-
-    $symlinkParent = sys_get_temp_dir().'/dune-root-'.bin2hex(random_bytes(8));
-    mkdir($symlinkParent, 0775, true);
-    $symlinkedRoot = $symlinkParent.'/release';
-    symlink($root, $symlinkedRoot);
-    try {
-        \App\Platform\FeatureCatalog::assertNoSymlink($symlinkedRoot.'/bootstrap/cache/platform.php', $symlinkedRoot);
-        exit(22);
-    } catch (\RuntimeException) {}
-    unlink($symlinkedRoot);
-    rmdir($symlinkParent);
-
-    if (DIRECTORY_SEPARATOR === '/') {
-        $slashOutside = sys_get_temp_dir().'/dune-slash-'.bin2hex(random_bytes(8));
-        mkdir($slashOutside.'/real', 0775, true);
-        file_put_contents($slashOutside.'/real/cache.php', "<?php return [];\n");
-        $backslashLink = $slashOutside.'/foo\\bar';
-        symlink($slashOutside.'/real', $backslashLink);
-        try {
-            \App\Platform\FeatureCatalog::assertNoSymlink($backslashLink.'/cache.php', $root);
-            exit(23);
-        } catch (\RuntimeException) {}
-        unlink($backslashLink);
-        unlink($slashOutside.'/real/cache.php');
-        rmdir($slashOutside.'/real');
-        rmdir($slashOutside);
-    }
-    exit(0);
-}
-PHP;
-        $runProbe = new Process([PHP_BINARY, '-r', $probe, $project->root], $project->root);
-        $runProbe->mustRun();
+        unlink($path);
+        file_put_contents($project->root.'/target.json', $good);
+        symlink($project->root.'/target.json', $path);
+        expect(fn () => new CatalogSet($project))->toThrow(RuntimeException::class);
+        unlink($path);
+        file_put_contents($path, $good);
+        expect(new Architecture($project)->check())->toBe([])
+            ->and(is_dir($project->root.'/app/Platform'))->toBeFalse()
+            ->and(is_dir($project->root.'/packages/zeta/src/Platform'))->toBeFalse();
     });
 });
 
@@ -2841,62 +2677,6 @@ PHP,
     });
 });
 
-it('discovers regular features under POSIX source paths containing literal backslashes', function (): void {
-    if (DIRECTORY_SEPARATOR !== '/') {
-        return;
-    }
-
-    duneFixture(duneApp(), function (Project $project): void {
-        new Installer($project)->install();
-        $scaffolder = new Scaffolder($project);
-        $scaffolder->plan($scaffolder->platform('app/', true), true);
-        $slashBase = sys_get_temp_dir().'/dune-scanner-'.bin2hex(random_bytes(8));
-        $source = $slashBase.'/foo\\bar/app';
-        mkdir($source.'/Features/Orders', 0775, true);
-        file_put_contents($source.'/Features/Orders/feature.json', '{"schema":1,"name":"Orders","owns":{}}');
-        file_put_contents(
-            $source.'/Features/Orders/FeatureServiceProvider.php',
-            '<?php declare(strict_types=1); namespace App\\Features\\Orders; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
-        );
-
-        try {
-            $probe = <<<'PHP'
-namespace Illuminate\Support {
-    abstract class ServiceProvider {}
-}
-namespace Illuminate\Contracts\Foundation {
-    interface Application {}
-}
-namespace {
-    function base_path(): string
-    {
-        global $argv;
-
-        return $argv[1];
-    }
-    require_once $argv[1].'/app/Platform/FeatureModule.php';
-    require_once $argv[1].'/app/Platform/CatalogScanner.php';
-    require_once $argv[2].'/Features/Orders/FeatureServiceProvider.php';
-    $catalog = \App\Platform\CatalogScanner::scan($argv[2], 'App', 'FeatureServiceProvider');
-    if (($catalog['features'] ?? null) !== ['Orders' => 'Features/Orders']) {
-        exit(1);
-    }
-}
-PHP;
-            new Process([PHP_BINARY, '-r', $probe, $project->root, $source], $project->root)->mustRun();
-        } finally {
-            @unlink($source.'/Features/Orders/FeatureServiceProvider.php');
-            @unlink($source.'/Features/Orders/feature.json');
-            @rmdir($source.'/Features/Orders');
-            @rmdir($source.'/Features');
-            @rmdir($source);
-            @rmdir($slashBase.'/foo\\bar');
-            @rmdir($slashBase);
-        }
-        expect(true)->toBeTrue();
-    });
-});
-
 it('accepts native model trait guard calls', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Concern.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait Concern { public static function reset(): void { self::unguard(); static::unguarded(static fn (): bool => true); } }',
@@ -2917,7 +2697,7 @@ it('accepts native package traits without inferring model receivers', function (
     });
 });
 
-it('allows read-only touches checks in owned models and passes standalone package PHPStan on generated ExtensionRegistry', function (): void {
+it('allows read-only touches checks in owned models and passes standalone package PHPStan', function (): void {
     duneFixture([
         'composer.json' => json_encode([
             'name' => 'example/pkg',
@@ -2927,20 +2707,10 @@ it('allows read-only touches checks in owned models and passes standalone packag
         'src/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function hasTouchTargets(): bool { return $this->touches !== []; } }',
         'src/Features/Billing/Actions/SaveInvoice.php' => '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing\\Actions; use Example\\Pkg\\Features\\Billing\\Models\\Invoice; final readonly class SaveInvoice { public function handle(Invoice $invoice): bool { return $invoice->save(); } }',
     ], function (Project $project): void {
-        $scaffolder = new Scaffolder($project);
-        $scaffolder->plan($scaffolder->platform('src', false), true);
-        file_put_contents(
-            $project->root.'/src/Features/Billing/FeatureModule.php',
-            '<?php declare(strict_types=1); namespace Example\\Pkg\\Features\\Billing; final class FeatureModule implements \\Example\\Pkg\\Platform\\FeatureModule { public function register(\\Illuminate\\Contracts\\Foundation\\Application $app): void {} public function boot(\\Illuminate\\Contracts\\Foundation\\Application $app): void {} }',
-        );
         new Installer($project)->install();
         $stan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src'], $project->root);
         $stan->mustRun();
         expect($stan->getExitCode())->toBe(0);
-
-        $standaloneStan = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--no-progress', 'src/Platform/ExtensionRegistry.php'], $project->root);
-        $standaloneStan->mustRun();
-        expect($standaloneStan->getExitCode())->toBe(0);
 
         file_put_contents(
             $project->root.'/src/Features/Billing/Models/Invoice.php',

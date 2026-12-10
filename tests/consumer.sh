@@ -510,17 +510,17 @@ No authentication required.
 MD
 touch .env
 composer install --no-interaction --prefer-dist
-vendor/bin/dune scaffold:app
-test ! -f app/Platform/FeatureCatalog.php
-vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature app Greeting
+test ! -f app/Features/Greeting/FeatureServiceProvider.php
 vendor/bin/dune scaffold:feature app Greeting --apply
-printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting","App\\Features\\Greeting\\Models\\GreetingReference"]}}' > app/Features/Greeting/feature.json
-printf '%s\n' '<?php declare(strict_types=1); return [App\Platform\PlatformServiceProvider::class];' > bootstrap/providers.php
-mkdir -p app/Features/Greeting/Extensions
-cat > app/Features/Greeting/Extensions/Welcome.php <<'PHP'
+vendor/bin/dune scaffold:feature app Greeting --apply
+printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting","App\\Features\\Greeting\\Models\\GreetingReference"]},"exports":["FeatureServiceProvider.php"]}' > app/Features/Greeting/feature.json
+printf '%s\n' '<?php declare(strict_types=1); return [App\Features\Greeting\FeatureServiceProvider::class];' > bootstrap/providers.php
+mkdir -p app/Features/Greeting/Services
+cat > app/Features/Greeting/Services/Welcome.php <<'PHP'
 <?php
 declare(strict_types=1);
-namespace App\Features\Greeting\Extensions;
+namespace App\Features\Greeting\Services;
 final readonly class Welcome
 {
     public function message(): string
@@ -529,16 +529,35 @@ final readonly class Welcome
     }
 }
 PHP
-php -r '$file = "app/Features/Greeting/feature.json"; $manifest = json_decode(file_get_contents($file), true, 512, JSON_THROW_ON_ERROR); $manifest["extensions"] = ["greeting.messages" => ["App\\Features\\Greeting\\Extensions\\Welcome"]]; file_put_contents($file, json_encode($manifest, JSON_THROW_ON_ERROR));'
-cat > tests/ExtensionTest.php <<'PHP'
+cat > app/Features/Greeting/FeatureServiceProvider.php <<'PHP'
 <?php
 declare(strict_types=1);
-use App\Platform\ExtensionRegistry;
+namespace App\Features\Greeting;
+use App\Features\Greeting\Services\Welcome;
+use Illuminate\Support\ServiceProvider;
+final class FeatureServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->app->singleton(Welcome::class);
+    }
+
+    public function boot(): void
+    {
+        $this->loadRoutesFrom(__DIR__.'/Routes/web.php');
+        if ($this->app->runningInConsole()) {
+            require __DIR__.'/Routes/console.php';
+        }
+    }
+}
+PHP
+cat > tests/NativeProviderTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use App\Features\Greeting\Services\Welcome;
 uses(Tests\TestCase::class);
-it('resolves a manifest extension from the generated runtime platform', function (): void {
-    $registry = $this->app->make(ExtensionRegistry::class);
-    $extensions = $registry->resolve('greeting.messages');
-    expect($extensions)->toHaveCount(1)->and($extensions[0]->message())->toBe('Hello Dune');
+it('resolves a native Laravel provider binding', function (): void {
+    expect($this->app->make(Welcome::class)->message())->toBe('Hello Dune');
 });
 PHP
 composer dump-autoload
@@ -587,7 +606,7 @@ vendor/bin/dune diagnose --json > clean-diagnostics.json
 php -r '$report = json_decode(file_get_contents("clean-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "clean" || $report["total_findings"] !== 0 || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }'
 mkdir -p verify/evidence/greeting
 cat > verify/harness.json <<'JSON'
-{"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","platform:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
+{"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","config:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
 JSON
 vendor/bin/dune verify:run greeting --dry-run
 test ! -f verify/evidence/greeting/tests.xml
@@ -608,6 +627,7 @@ final readonly class BadWrite
     }
 }
 PHP
+mkdir -p app/Platform
 cat > app/Platform/OutsideWrite.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -691,15 +711,8 @@ if grep -E '[1-9][0-9]* failed' skipped.log; then
 fi
 rm tests/RuntimeSkipTest.php
 
-find app/Platform -type f -name '*.php' -print0 | sort -z | xargs -0 sha256sum > platform-before-sync.txt
 sha256sum app/Features/Greeting/feature.json app/Features/Greeting/FeatureServiceProvider.php bootstrap/providers.php > feature-before-sync.txt
-vendor/bin/dune scaffold:sync app
-sha256sum -c platform-before-sync.txt
-vendor/bin/dune scaffold:sync app --apply
-vendor/bin/dune format
-vendor/bin/dune refactor
-vendor/bin/dune format
-sha256sum -c platform-before-sync.txt
+vendor/bin/dune sync
 sha256sum -c feature-before-sync.txt
 vendor/bin/dune check
 
@@ -709,26 +722,17 @@ grep -F '"same": true' cache-comparison.json
 vendor/bin/dune routes:snapshot > after.json
 vendor/bin/dune routes:compare before.json after.json
 test ! -e bootstrap/cache/platform.php
-php artisan platform:cache
-mkdir -p relocated/bootstrap/cache
-cp bootstrap/cache/platform.php relocated/bootstrap/cache/platform.php
-php -r 'require "vendor/autoload.php"; $catalog = App\Platform\FeatureCatalog::load(getcwd()."/relocated"); if ($catalog["features"] !== ["Greeting" => "Features/Greeting"]) { exit(1); }'
-rm -r relocated
 mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
-php -d auto_prepend_file=vendor/aiarmada/dune/bin/route-snapshot.php artisan route:list --json -vv > platform-cached.json
-mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
-vendor/bin/dune routes:compare before.json platform-cached.json
 php artisan greeting:say | grep -F 'Hello Console'
 php artisan schedule:list | grep -F 'greeting:say'
-php artisan platform:clear
 php artisan optimize
-test -f bootstrap/cache/platform.php
+test ! -e bootstrap/cache/platform.php
 php artisan greeting:say | grep -F 'Hello Console'
 php artisan schedule:list | grep -F 'greeting:say'
 php -d auto_prepend_file=vendor/aiarmada/dune/bin/route-snapshot.php artisan route:list --json -vv > optimized.json
 vendor/bin/dune routes:compare before.json optimized.json
 php artisan optimize:clear
-test ! -e bootstrap/cache/platform.php
+mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
 
 # Native route parity does not require middleware on every route.
 cp routes/web.php routes/web.php.original
@@ -791,9 +795,12 @@ test ! -e vendor/aiarmada/dune
 test ! -e vendor/laravel/boost
 php -r '$packages = require "bootstrap/cache/packages.php"; if (isset($packages["aiarmada/dune"]) || isset($packages["laravel/boost"])) { exit(1); }'
 php artisan route:list --json | grep -F 'greeting'
-php artisan platform:cache
+mv app/Features/Greeting/feature.json app/Features/Greeting/feature.json.hidden
+php artisan config:cache
+php artisan route:cache
 php artisan route:list --json | grep -F 'greeting'
-php artisan platform:clear
+php artisan optimize:clear
+mv app/Features/Greeting/feature.json.hidden app/Features/Greeting/feature.json
 
 cat > database/migrations/2026_01_02_000000_create_production_probe_table.php <<'PHP'
 <?php
