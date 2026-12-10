@@ -11,7 +11,7 @@ vendor/bin/dune ci
 Consumer `composer test` is an intermediate development command; full adoption additionally requires applicable route comparisons, verification maps/journeys and clean no-dev runtime proof. Report unexecuted checks rather than claiming completion.
 
 Gate conditions:
-- The dedicated `.dune/phpstan.neon` profile loads Dune custom rules without a prescribed ordinary PHPStan level or ignore list. Consumer quality profiles and dependencies remain consumer-owned. Run the project's ordinary analysis, formatting and refactoring commands independently; install Pest explicitly for Dune's reconciled tests.
+- The dedicated `.dune/phpstan.neon` profile loads Dune custom rules without a prescribed ordinary PHPStan level or ignore list. Dune runs the custom rules independently in each observed Composer context; missing source coverage blocks the result. Separate application installations may share a namespace. Consumer quality profiles and dependencies remain consumer-owned. Run the project's ordinary analysis, formatting and refactoring commands independently; install Pest explicitly for Dune's reconciled tests.
 - Never hand-edit `.dune/phpstan.neon` or reserved `dune-development/` skill files; update via `vendor/bin/dune sync` (preview with `--dry-run`). Run `vendor/bin/dune sync && vendor/bin/dune doctor` after `php artisan boost:install` or `boost:update`.
 - `vendor/bin/dune ci` runs Dune check and reconciled tests directly, then `cache:check` for every discovered application member. Consumer Composer scripts and CI workflows remain untouched; invoke the appropriate Dune commands from your own workflow. `doctor` also verifies the integrity of managed agent resources.
 

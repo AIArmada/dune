@@ -96,7 +96,7 @@ Invoke commands directly via `vendor/bin/dune`. Define your own Composer aliases
 
 - **Laravel Applications:** Register ordinary feature providers in `bootstrap/providers.php` or compose them in an existing application provider. Optional `scaffold:feature app <Name> --apply` creates a native provider and feature metadata; verify route/cache parity with `vendor/bin/dune cache:check`.
 - **Focused & Modular Packages:** Recognized when `artisan` is absent or symlinked to Testbench. Compose native providers using Composer package discovery and Laravel registration. Optional `scaffold:focused` and `scaffold:feature` create source templates without a runtime catalog.
-- **Composer Monorepos:** Install Dune once at the root. Configure an optional nested Laravel host app via `"extra": { "dune": { "application": "demo" } }`, move test namespaces to `autoload-dev`, keep database factories/seeders in canonical paths, and keep resource ownership (`table:*`, `store:*`) unique across all discovered roots.
+- **Composer Monorepos:** Install Dune once at the root. Declare extra workspace members using `extra.dune.workspace.members`, including nested Laravel applications. Independent Composer contexts may reuse a namespace; declare deployment domains for independent resource owners. Move test namespaces to `autoload-dev` and keep database factories/seeders in canonical paths.
 - **Consumer-owned CI:** Configure your own workflow, services, database isolation and application keys. Invoke `vendor/bin/dune ci` or explicit architecture and reconciled test commands from that workflow.
 
 ---

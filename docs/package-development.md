@@ -49,7 +49,7 @@ See the executable reference implementation in [the Testbench consumer fixture](
 
 ## Package-specific rules
 
-- **Never import `App\*`.** Publish pure contracts, events, or config keys so packages remain independent of any specific host app (`package-host`).
+- **Never depend on an actual host application.** Publish contracts, events or config keys so packages remain independent of the host (`package-host`). The rule uses discovered application coordinates, not a reserved namespace spelling.
 - Host-wide configuration belongs to the consumer application's own composition. Verify intentional package integration and its effect on the host with tests.
 - **Make public APIs explicit.** Publish intentional entry surfaces under `Api/`, `Contracts/`, and `Data/`, or declare exact feature-relative PHP class files in `feature.json` `exports`; native Laravel types and mutable contracts are permitted. Do not import another feature's private implementation.
 - **Keep tests in `autoload-dev`.** Place test suites under `tests/` and package factories/seeders under standard `database/factories/` and `database/seeders/`.

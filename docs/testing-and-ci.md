@@ -14,7 +14,8 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | `vendor/bin/dune analyse` | Runs the dedicated PHPStan custom-rule profile (with optional installed Larastan inference) and classifies Dune ownership and schema evidence. Unknown ownership alone does not block; tool failures and other analysis errors do. |
 | `vendor/bin/dune check` | Combines `architecture`, `analyse`, and `verify:map` (when feature maps exist). |
 | `vendor/bin/dune tests` | Runs Pest with strict flags and reconciles JUnit identities against discovered tests. |
-| `vendor/bin/dune ci` | Runs the explicit Dune check and fully reconciled test suite, then `cache:check` for a configured Laravel app. |
+| `vendor/bin/dune analyse` | Runs the Dune custom-rule profile separately in observed Composer contexts with isolated PHPStan configuration and cache; uncovered source members block analysis. |
+| `vendor/bin/dune ci` | Runs the explicit Dune check and fully reconciled test suite, then `cache:check` for every discovered Laravel application. |
 
 ---
 

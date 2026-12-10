@@ -9,7 +9,7 @@ Dune enforces a **clean, single-path architecture**: rather than maintaining leg
 Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) for the complete sequence and acceptance criteria. This guide expands the existing-project migration steps.
 
 1. **Pin a clean git baseline, require Dune, and snapshot existing routes.**
-   Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). For nested-host monorepos, set `extra.dune.application` in root `composer.json` **before** capturing route snapshots. Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
+   Require `aiarmada/dune` strictly in root `require-dev` (never in sub-packages of a monorepo). For nested-host monorepos, declare exact host directories in `extra.dune.workspace.members` in root `composer.json` **before** capturing route snapshots. Where several applications exist, supply the member directory to `routes:snapshot` and `cache:check`; capture a separate baseline for each. Then, in Laravel applications, record the exact route table before refactoring so you can verify zero accidental route drift afterward:
    ```sh
    composer config repositories.dune vcs https://github.com/AIArmada/dune
    composer require aiarmada/dune:dev-main --dev
