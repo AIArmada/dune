@@ -26,7 +26,7 @@ Every durable resource—whether a database table (`table:<name>`) or a cache/fi
 Manifest validation enforces strict rules (`manifest`):
 - Only top-level keys `schema` (`1`), `name` (matching the feature folder name), `owns`, and optional `extensions` are accepted; duplicate JSON keys and symlinks fail immediately.
 - Every listed writer must be a concrete PHP class matching its PSR-4 path under that feature's `Actions\` or `Persistence\` directory, or an explicitly declared native lifecycle model in `Models\` as described below.
-- Across an entire project or monorepo, no two features can claim the same `table:*` or `store:*` resource.
+- Within a deployment domain, no two features can claim the same `table:*` or `store:*` resource. By default the workspace is one domain. For independent deployments, declare `extra.dune.workspace.domains` as a map from domain name to exact member directories (`.` for the root). A package may participate in multiple domains. Use `dune inventory <resource> <domain>` when an unqualified lookup is ambiguous. These declarations describe logical ownership, not physical database connection identity.
 
 ---
 

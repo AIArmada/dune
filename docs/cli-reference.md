@@ -22,7 +22,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `tests` | — | Runs Pest with strict flags (`--no-tia`, `--fail-on-skipped`, `--fail-on-incomplete`, `--fail-on-risky`, `--fail-on-empty-test-suite`) and JUnit identity reconciliation. |
 | `ci` | — | Executes `composer test` (with root `COMPOSER` pinned and `COMPOSER_SKIP_SCRIPTS` cleared) plus `cache:check` when an application directory exists. |
 | `ci:prepare` | — | Runs the optional project-defined `dune:prepare` Composer script before CI gates. |
-| `inventory` | Optional exact resource, e.g. `table:invoices` | Prints source roots sorted by path, features, resource owners and writers with deterministic key/resource ordering as JSON; with a resource, returns its owning feature, source path, manifest path and sorted authorized writers. Unknown resource exits 2. |
+| `inventory` | Optional exact resource and deployment domain, e.g. `table:invoices storefront` | Prints source roots sorted by path, member directories, deployment domains, features, explicit exports, resource owners and writers as deterministic JSON; with a resource, returns its owner, source path, manifest and sorted writers. Specify a domain when ownership differs across deployments. Unknown or ambiguous resource exits 2. |
 | `rules` | — | Prints active architectural and static rule IDs alongside remediation summaries. |
 | `coverage` | — | Prints the machine-readable [rule coverage registry](../resources/rule-coverage.json). |
 | `verify:map` | — | Validates H2 section structure, `Preconditions:`, code fences, HTML comments, and regular-file constraints under `verify/feature-map/*.md`. |

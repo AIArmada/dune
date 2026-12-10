@@ -159,7 +159,7 @@ final readonly class Project
     /** @return list<string> */
     public function memberDirectories(): array
     {
-        return array_map(static fn (string $manifest): string => dirname($manifest), $this->manifestPaths());
+        return array_map(dirname(...), $this->manifestPaths());
     }
 
     /** @param list<string> $members */

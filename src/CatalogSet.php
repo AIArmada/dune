@@ -17,7 +17,7 @@ final readonly class CatalogSet
     /** @var array<string, list<string>> */
     public array $domains;
 
-    /** @var array<string, array<string, array{path: string, feature: string}>> */
+    /** @var array<string, array<string, array{resource: string, path: string, feature: string, manifest: string, writers: list<string>}>> */
     private array $owners;
 
     public function __construct(Project $project)
@@ -32,12 +32,28 @@ final readonly class CatalogSet
         }
         foreach ($sources as $source) {
             $catalog = new Catalog($project, $source);
-            foreach ($this->domainsForPath($source['path']) as $domain) {
-                foreach ($catalog->owners as $resource => $feature) {
+            $domains = $this->domainsForPath($source['path']);
+            $writersByResource = [];
+            foreach ($catalog->writers as $writer => $resources) {
+                foreach ($resources as $resource) {
+                    $writersByResource[$resource][] = $writer;
+                }
+            }
+            foreach ($catalog->owners as $resource => $feature) {
+                $writers = $writersByResource[$resource] ?? [];
+                sort($writers, SORT_STRING);
+                $record = [
+                    'resource' => $resource,
+                    'path' => $source['path'],
+                    'feature' => $source['namespace'].'\\Features\\'.$feature,
+                    'manifest' => $source['path'].'/Features/'.$feature.'/feature.json',
+                    'writers' => $writers,
+                ];
+                foreach ($domains as $domain) {
                     if (isset($owners[$domain][$resource])) {
                         throw new RuntimeException('Duplicate resource across project source roots in deployment domain '.$domain.': '.$resource.' ('.$owners[$domain][$resource]['path'].' and '.$source['path'].').');
                     }
-                    $owners[$domain][$resource] = ['path' => $source['path'], 'feature' => $source['namespace'].'\\Features\\'.$feature];
+                    $owners[$domain][$resource] = $record;
                 }
             }
             $catalogs[] = $catalog;
@@ -67,7 +83,7 @@ final readonly class CatalogSet
     {
         $owners = [];
         foreach ($this->domainsForPath($path) as $domain) {
-            $owners[$domain] = $this->resource($resource, $domain);
+            $owners[$domain] = $this->owners[$domain][$resource] ?? null;
         }
 
         return $owners;
@@ -92,29 +108,7 @@ final readonly class CatalogSet
             throw new RuntimeException('Resource '.$resource.' has different owners across deployment domains; specify a domain.');
         }
         $owner = reset($owners);
-        if ($owner === false) {
-            return null;
-        }
-        foreach ($this->catalogs as $catalog) {
-            if ($catalog->source['path'] !== $owner['path']) {
-                continue;
-            }
-            $writers = [];
-            foreach ($catalog->writers as $writer => $owned) {
-                if (in_array($resource, $owned, true)) {
-                    $writers[] = $writer;
-                }
-            }
-            sort($writers, SORT_STRING);
 
-            return [
-                'resource' => $resource,
-                ...$owner,
-                'manifest' => $owner['path'].'/Features/'.$catalog->owners[$resource].'/feature.json',
-                'writers' => $writers,
-            ];
-        }
-
-        throw new RuntimeException('Missing catalog for declared resource: '.$resource);
+        return $owner === false ? null : $owner;
     }
 }
