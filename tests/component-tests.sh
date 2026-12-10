@@ -3,7 +3,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-git -C "$here" archive HEAD | tar -x -C "$root"
+git -C "$here" ls-files -z | tar -C "$here" --null -T - -cf - | tar -x -C "$root"
 cd "$root"
 php -r '
 $manifest = json_decode(file_get_contents("composer.json"), true, 512, JSON_THROW_ON_ERROR);
