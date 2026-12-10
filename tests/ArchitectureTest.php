@@ -60,7 +60,6 @@ it('accepts valid feature boundaries and ownership', function (): void {
     });
 });
 
-
 it('preserves explanatory comments in native Laravel source while detecting suppression directives', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; /** Preserve original payment identity. */ final readonly class Issue { public function handle(): void { /* Keep the provider identity stable across retries. */ } }',
@@ -346,9 +345,9 @@ it('rejects private feature imports across monorepo packages while allowing thei
         'packages/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"src/"}}}',
         'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{}}',
         'packages/billing/src/Features/Ledger/FeatureModule.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureModule implements \\Example\\Billing\\Platform\\FeatureModule {}',
-        'packages/billing/src/Features/Ledger/Api/Balance.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Api; final readonly class Balance {}',
-        'packages/billing/src/Features/Ledger/Actions/Adjust.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Actions; final readonly class Adjust {}',
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Api\\Balance; final readonly class Issue { public function run(Balance $balance): void {} }',
+        'packages/billing/src/Features/Ledger/Api/Balance.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Api; class Balance { public function __construct(public \\Illuminate\\Support\\Collection $entries) {} }',
+        'packages/billing/src/Features/Ledger/Actions/Adjust.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger\\Actions; class Adjust {}',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Api\\Balance; class Issue { public function run(Balance $balance): void {} }',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Example\\Billing\\Features\\Ledger\\Actions\\Adjust; final readonly class Issue { public function run(Adjust $adjust): void {} }');
