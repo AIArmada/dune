@@ -9,6 +9,7 @@
         "ext-libxml": "*",
         "ext-tokenizer": "*",
         "league/commonmark": "^2.10.11",
+        "nette/neon": "^4.0.1",
         "nikic/php-parser": "^5.10.0",
         "phpstan/phpstan": "^2.4.0",
         "symfony/process": "^8.2.0"

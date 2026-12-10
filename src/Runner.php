@@ -342,7 +342,14 @@ final readonly class Runner
                 throw new RuntimeException('Cannot write isolated PHPStan configuration.');
             }
             $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=dune'];
-            foreach ($context['paths'] as $path) {
+            $evidence = new AnalysisEvidence($this->project)->collect($member, $context['members']);
+            $paths = $context['paths'];
+            foreach ($evidence['paths'] as $path) {
+                if (! array_any($paths, static fn (string $existing): bool => $path === $existing || str_starts_with($path, $existing.'/'))) {
+                    $paths[] = $path;
+                }
+            }
+            foreach ($paths as $path) {
                 $command[] = $this->project->root.'/'.$path;
             }
             $exit = 0;

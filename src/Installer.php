@@ -62,6 +62,16 @@ final readonly class Installer
                 }
             }
         }
+        $evidence = new AnalysisEvidence($this->project)->collect($member, $members);
+        foreach (['stubFiles', 'scanFiles'] as $key) {
+            if ($evidence[$key] === []) {
+                continue;
+            }
+            $stan .= '    '.$key.":\n";
+            foreach ($evidence[$key] as $path) {
+                $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+            }
+        }
         $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.resultCacheMetaExtension\n";

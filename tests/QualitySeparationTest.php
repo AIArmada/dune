@@ -97,3 +97,84 @@ PHP,
             ->and($drift->getErrorOutput())->toContain('.dune/phpstan.neon');
     });
 });
+
+it('uses native local type evidence without importing consumer enforcement settings', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => <<<'PHP'
+<?php
+namespace Example\Library;
+final class Entry
+{
+    public function value(\External\Sdk $sdk): int
+    {
+        return $sdk->value();
+    }
+}
+PHP,
+        'vendor/autoload.php' => '<?php',
+        'phpstan.neon' => "includes:\n    - types.neon\nparameters:\n    level: 0\n    ignoreErrors:\n        - '#.*#'\n    excludePaths:\n        - src\n    treatPhpDocTypesAsCertain: false\n    paths:\n        - evidence/Harness.php\n",
+        'types.neon' => "parameters:\n    stubFiles:\n        - evidence/Sdk.stub.php\n    scanFiles:\n        - evidence/Sdk.php\n",
+        'evidence/Sdk.php' => '<?php namespace External; final class Sdk { /** @return string */ public function value() { return 1; } }',
+        'evidence/Sdk.stub.php' => '<?php namespace External; final class Sdk { /** @return int */ public function value() {} }',
+        'evidence/Harness.php' => '<?php namespace Evidence; final class Harness { public function invalid(): int { return "bad"; } }',
+    ], function (Project $project): void {
+        mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
+        symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
+        $installer = new Installer($project);
+        $profile = $installer->managedFiles()['.dune/phpstan.neon'];
+        expect($profile)->toContain('level: 8', 'evidence/Sdk.stub.php', 'evidence/Sdk.php')
+            ->not->toContain('#.*#', 'excludePaths', 'treatPhpDocTypesAsCertain');
+        $installer->install();
+        $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'];
+        $process = new Process($command, $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['blockers'])->toBe([])
+            ->and(array_column($report['findings'], 'file'))->toBe(['evidence/Harness.php'])
+            ->and(array_column($report['findings'], 'rule'))->toBe(['return.type']);
+        file_put_contents($project->root.'/evidence/Harness.php', '<?php namespace Evidence; final class Harness { public function value(): int { return 1; } }');
+        $good = new Process($command, $project->root);
+        expect($good->run())->toBe(0, $good->getErrorOutput());
+        file_put_contents($project->root.'/src/Entry.php', '<?php namespace Example\Library; final class Entry { public function value(): int { return "bad"; } }');
+        $bad = new Process($command, $project->root);
+        expect($bad->run())->toBe(1);
+        $report = json_decode($bad->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect(array_column($report['findings'], 'file'))->toBe(['src/Entry.php'])
+            ->and(array_column($report['findings'], 'rule'))->toBe(['return.type']);
+    });
+});
+
+it('rejects symlinked or missing configured type evidence', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
+        'phpstan.neon.dist' => "parameters:\n    stubFiles:\n        - evidence.php\n",
+        'actual.php' => '<?php',
+    ], function (Project $project): void {
+        $installer = new Installer($project);
+        expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'Invalid local PHPStan stubFiles evidence');
+        symlink($project->root.'/actual.php', $project->root.'/evidence.php');
+        expect(fn () => $installer->managedFiles())->toThrow(RuntimeException::class, 'Invalid local PHPStan stubFiles evidence');
+    });
+});
+
+it('deduplicates identical diagnostics without collapsing distinct Composer contexts', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
+        $message = ['message' => 'Unresolved resource.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown'];
+        $json = json_encode([
+            'totals' => ['errors' => 0, 'file_errors' => 2],
+            'files' => [$path => ['errors' => 2, 'messages' => [$message, $message]]],
+            'errors' => [],
+        ], JSON_THROW_ON_ERROR);
+        $root = $diagnostics->phpstan($json, 1, '.')['findings'];
+        $host = $diagnostics->phpstan($json, 1, 'apps/host')['findings'];
+        $report = $diagnostics->report([...$root, ...$host], [], ['phpstan']);
+        expect($report['total_findings'])->toBe(2)
+            ->and($report['unknowns'])->toBe(2)
+            ->and($report['violations'])->toBe(0)
+            ->and(array_unique(array_column($report['findings'], 'context')))->toHaveCount(2);
+    });
+});

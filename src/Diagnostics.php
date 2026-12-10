@@ -109,6 +109,11 @@ final readonly class Diagnostics
      */
     public function report(array $findings, array $blockers, array $checks, ?string $rule = null, ?string $feature = null, ?string $id = null): array
     {
+        $unique = [];
+        foreach ($findings as $finding) {
+            $unique[hash('sha256', serialize($finding))] = $finding;
+        }
+        $findings = array_values($unique);
         usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
         $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
             && ($feature === null || $finding['feature_id'] === $feature || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))

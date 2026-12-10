@@ -2043,3 +2043,34 @@ it('does not assign an invisible longer namespace to a private feature', functio
         expect(implode("\n", new Architecture($project)->check()))->toContain('[feature-private]');
     });
 });
+
+it('does not treat PHPDoc-only resource names as confirmed foreign writes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Write.php' => <<<'PHP'
+<?php
+namespace App\Features\Shipping\Actions;
+
+use Illuminate\Database\Query\Builder;
+
+final class Write
+{
+    /** @param 'invoices' $table */
+    public function write(Builder $query, string $table): void
+    {
+        $query->from($table)->delete();
+        $query->from('invoices')->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Write.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Shipping/Actions/Write.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner']);
+    });
+});

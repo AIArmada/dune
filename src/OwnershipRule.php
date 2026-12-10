@@ -174,7 +174,7 @@ final class OwnershipRule implements Rule
                 return $this->ownershipFindings([], $relative, $scope, true);
             }
             $argument = $this->targetArgument($node, 'query');
-            $sql = $argument === null ? null : $this->constantString($scope->getType($argument->value));
+            $sql = $argument === null ? null : $this->constantString($scope->getNativeType($argument->value));
             if ($sql !== null && SqlSafety::isSchemaMutation($sql)) {
                 return $this->schemaMutation();
             }
@@ -387,7 +387,7 @@ final class OwnershipRule implements Rule
 
     private function resourceName(Node\Expr $value, bool $database, Scope $scope): ?string
     {
-        $name = $this->constantString($scope->getType($value));
+        $name = $this->constantString($scope->getNativeType($value));
 
         return $name !== null && preg_match('/^[A-Za-z0-9_.:-]+$/D', $name) === 1 ? ($database ? 'table:' : 'store:').$name : null;
     }
