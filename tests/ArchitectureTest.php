@@ -3760,6 +3760,7 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
         expect($result['blockers'])->toBe([])
             ->and($result['findings'][0]['resources'][0]['owner']['writers'])->toBe(['App\Features\Billing\Actions\Issue'])
             ->and($result['findings'][0]['resolution'])->toBe('use_declared_writer')
+            ->and($result['findings'][0]['resources'][0]['relationship'])->toBe('same_feature')
             ->and($result['findings'][1]['resources'])->toBe([])
             ->and($result['findings'][1]['resolution'])->toBe('ownership_proof_required');
         expect(fn () => $diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":1}}', 1))->toThrow(RuntimeException::class);
@@ -3788,5 +3789,28 @@ it('does not require a verification map where the existing static gate does not 
         expect($report['status'])->toBe('clean')
             ->and($report['findings'])->toBe([])
             ->and($report['checks'])->not->toContain('feature-map');
+    });
+});
+
+it('distinguishes foreign resource ownership from local writers and undeclared targets', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":{}}',
+        'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \App\Platform\FeatureModule {}',
+    ]), function (Project $project): void {
+        $diagnostics = new \AIArmada\Dune\Diagnostics($project, new \AIArmada\Dune\CatalogSet($project));
+        $file = $project->root.'/app/Features/Shipping/Actions/Dispatch.php';
+        $messages = [
+            ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner'],
+            ['message' => 'Unregistered durable mutation of table:missing. Caller: App\Features\Shipping\Actions\Dispatch. table:missing: no declared owner.', 'line' => 6, 'identifier' => 'architecture.writeOwner'],
+        ];
+        $report = $diagnostics->phpstan(json_encode([
+            'totals' => ['errors' => 0, 'file_errors' => 2],
+            'files' => [$file => ['errors' => 2, 'messages' => $messages]],
+            'errors' => [],
+        ], JSON_THROW_ON_ERROR), 1);
+        expect($report['findings'][0]['resolution'])->toBe('delegate_via_public_api')
+            ->and($report['findings'][0]['resources'][0]['relationship'])->toBe('foreign_feature')
+            ->and($report['findings'][1]['resolution'])->toBe('ownership_proof_required')
+            ->and($report['findings'][1]['resources'][0]['owner'])->toBeNull();
     });
 });

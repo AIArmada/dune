@@ -136,16 +136,25 @@ final readonly class Diagnostics
             foreach ($names as $name) {
                 $owner = $this->catalogs->resource($name);
                 $resources[] = $owner === null
-                    ? ['resource' => $name, 'status' => 'undeclared', 'owner' => null]
-                    : ['resource' => $name, 'status' => 'declared', 'owner' => $owner];
+                    ? ['resource' => $name, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
+                    : [
+                        'resource' => $name,
+                        'status' => 'declared',
+                        'owner' => $owner,
+                        'relationship' => $feature === null ? 'outside_feature' : ($feature === $owner['feature'] ? 'same_feature' : 'foreign_feature'),
+                    ];
             }
         }
         $policy = DiagnosticRules::for($rule);
         $resolution = 'review_required';
         if ($rule === 'architecture.writeOwner') {
-            $resolution = $resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')
-                ? 'ownership_proof_required'
-                : 'use_declared_writer';
+            if ($resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')) {
+                $resolution = 'ownership_proof_required';
+            } elseif (array_any($resources, static fn (array $resource): bool => $resource['relationship'] === 'foreign_feature')) {
+                $resolution = 'delegate_via_public_api';
+            } else {
+                $resolution = 'use_declared_writer';
+            }
         }
 
         return [

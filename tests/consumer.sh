@@ -778,6 +778,10 @@ if vendor/bin/dune doctor > drift.log 2>&1; then
     exit 1
 fi
 grep -F '.dune/phpstan.neon' drift.log
+diagnostic_exit=0
+vendor/bin/dune diagnose --json > drift-diagnostics.json || diagnostic_exit=$?
+test "$diagnostic_exit" = 2
+php -r '$report = json_decode(file_get_contents("drift-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "blocked" || !in_array("doctor", array_column($report["blockers"], "check"), true) || in_array("phpstan", $report["checks"], true)) { exit(1); }'
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
