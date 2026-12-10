@@ -43,39 +43,11 @@ it('rejects default suite and group filters while allowing ordinary test suite d
     });
 });
 
-it('uses the active PHPUnit database declaration and rejects conflicting or unsafe CI targets', function (): void {
+it('does not impose a database driver or connection on consumer test configuration', function (): void {
     duneFixture(duneApp([
-        'phpunit.xml.dist' => '<phpunit><php><env name="DB_DATABASE" value="commerce_test"/></php></phpunit>',
+        'phpunit.xml' => '<phpunit><php><env name="DB_CONNECTION" value="sqlite"/><env name="DB_DATABASE" value=":memory:"/></php></phpunit>',
     ]), function (Project $project): void {
-        $inventory = new TestInventory($project);
-        expect($inventory->ciDatabase())->toBe('commerce_test');
-        $file = $project->root.'/phpunit.xml';
-        file_put_contents($file, '<phpunit><php><env name="DB_DATABASE" value="ilmu360_test" force="true"/><server name="DB_DATABASE" value="ilmu360_test"/><env name="DB_CONNECTION" value="pgsql"/><env name="DB_URL" value=""/></php></phpunit>');
-        expect($inventory->ciDatabase())->toBe('ilmu360_test');
-        foreach ([
-            '<env name="DB_DATABASE" value="one"/><server name="DB_DATABASE" value="two"/>' => 'Conflicting DB_DATABASE',
-            '<env name="DB_DATABASE" value="template1"/>' => 'dedicated PostgreSQL CI database',
-            '<env name="DB_DATABASE" value="unsafe;name"/>' => 'safe identifier',
-            '<env name="DB_CONNECTION" value="sqlite"/>' => 'requires DB_CONNECTION=pgsql',
-            '<env name="DB_URL" value="pgsql://external/db"/>' => 'requires an empty DB_URL',
-            '<server name="DB_HOST" value="external.example"/>' => 'Forced DB_HOST conflicts',
-            '<env name="DB_PORT" value="5433" force="1"/>' => 'Forced DB_PORT conflicts',
-            '<env name="DB_USERNAME" value="other" force="true"/>' => 'Forced DB_USERNAME conflicts',
-            '<server name="DB_PASSWORD" value="not-the-ci-password"/>' => 'Forced DB_PASSWORD conflicts',
-        ] as $php => $message) {
-            file_put_contents($file, '<phpunit><php>'.$php.'</php></phpunit>');
-            expect(fn () => $inventory->ciDatabase())->toThrow(RuntimeException::class, $message);
-        }
-        file_put_contents($file, '<phpunit><php><env name="DB_HOST" value="local-dev"/><env name="DB_PASSWORD" value="local-dev-password"/><server name="DB_HOST" value="localhost"/><env name="DB_PORT" value="5432" force="true"/><env name="DB_USERNAME" value="dune" force="true"/><env name="DB_PASSWORD" value="dune-test" force="true"/></php></phpunit>');
-        expect($inventory->ciDatabase())->toBe('dune');
-        file_put_contents($file, '<phpunit><php><env name="DB_PASSWORD" value="do-not-print-this-password" force="true"/></php></phpunit>');
-        try {
-            $inventory->ciDatabase();
-            throw new LogicException('Expected an invalid password override to fail.');
-        } catch (RuntimeException $exception) {
-            expect($exception->getMessage())->toContain('Forced DB_PASSWORD conflicts')
-                ->not->toContain('do-not-print-this-password');
-        }
+        expect(new TestInventory($project)->configurationErrors())->toBe([]);
     });
 });
 
@@ -259,7 +231,7 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
         $vendorTarget = dirname(__DIR__).'/vendor';
         $sharedPestRoot = dirname(__DIR__);
         $files = [
-            'phpunit.xml' => '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
+            'phpunit.xml' => '<phpunit bootstrap="dependencies/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
             'tests/AlphaTest.php' => "<?php declare(strict_types=1);\nit('alpha', fn () => expect(true)->toBeTrue());\n",
             'tests/BetaTest.php' => "<?php declare(strict_types=1);\nit('beta', fn () => expect(true)->toBeTrue());\n",
             'tests/GammaTest.php' => "<?php declare(strict_types=1);\nit('gamma', fn () => expect(true)->toBeTrue());\n",
@@ -273,8 +245,8 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
             foreach ($files as $relative => $content) {
                 file_put_contents($dir.'/'.$relative, $content);
             }
-            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
-            symlink($vendorTarget, $dir.'/vendor');
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}},"config":{"vendor-dir":"dependencies"}}');
+            symlink($vendorTarget, $dir.'/dependencies');
         };
 
         $checkoutA = $base->root.'/checkout-a';
@@ -448,5 +420,46 @@ it('reconciles a generated Pest test class even when a native PHPUnit class shar
             [$sharedPestRoot],
             $pestFiles,
         ))->toBe([]);
+    });
+});
+
+it('lets consumers select parallel worker counts beyond the previous ceiling', function (): void {
+    duneFixture(duneApp([
+        'vendor/bin/pest' => '',
+        'discovery/discovery.xml' => '<testSuite><testMethod id="one"/></testSuite>',
+        'discovery/metadata.json' => '{"files":{},"identities":{"one":"Example::one"}}',
+    ]), function (Project $project): void {
+        $executor = new class implements ProcessExecutor
+        {
+            /** @var list<string> */
+            public array $command = [];
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->command = $command;
+
+                return 1;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                throw new LogicException('Unexpected capture.');
+            }
+        };
+        $previous = getenv('DUNE_TEST_PROCESSES');
+        try {
+            putenv('DUNE_TEST_PROCESSES=128');
+            $runner = new Runner($project->root, $executor);
+            expect($runner->run(['tests:shard', $project->root.'/discovery', '1/1', $project->root.'/shard']))->toBe(1)
+                ->and($executor->command)->toContain('--parallel', '--processes=128');
+
+            foreach (['0', '-1', '1.5', '01', (string) PHP_INT_MAX.'0'] as $invalid) {
+                putenv('DUNE_TEST_PROCESSES='.$invalid);
+                expect(fn () => $runner->run(['tests:shard', $project->root.'/discovery', '1/1', $project->root.'/invalid-'.$invalid]))
+                    ->toThrow(RuntimeException::class, 'DUNE_TEST_PROCESSES must be an integer');
+            }
+        } finally {
+            putenv($previous === false ? 'DUNE_TEST_PROCESSES' : 'DUNE_TEST_PROCESSES='.$previous);
+        }
     });
 });

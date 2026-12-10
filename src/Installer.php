@@ -8,16 +8,9 @@ use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 use RuntimeException;
-use stdClass;
 
 final readonly class Installer
 {
-    private const string TIMEOUT = 'Composer\\Config::disableProcessTimeout';
-
-    private const array TEST_GATE = [self::TIMEOUT, '@dune:check', '@dune:tests'];
-
-    private const array CI_GATE = [self::TIMEOUT, '@dune:ci'];
-
     public function __construct(private Project $project) {}
 
     public function binary(): string
@@ -28,146 +21,67 @@ final readonly class Installer
     }
 
     /** @return array<string, string> */
-    public function managedScripts(): array
-    {
-        $scripts = [];
-        foreach (['check', 'tests', 'ci', 'ci:prepare', 'architecture', 'analyse', 'lint', 'format', 'refactor', 'doctor', 'sync', 'inventory', 'rules', 'coverage', 'verify:map', 'cache:check', 'routes:snapshot', 'routes:compare'] as $command) {
-            $scripts['dune:'.$command] = '@php '.$this->binary().' '.$command;
-        }
-
-        return $scripts;
-    }
-
-    /** @return array<string, string> */
     public function managedFiles(): array
     {
-        $manifest = $this->project->manifest();
+        $sources = $this->project->sources();
+        $coordinates = $this->project->memberCoordinates($this->project->memberDirectories());
+        $contexts = new WorkspaceContexts($this->project, $sources, $coordinates);
+
+        return ['.dune/phpstan.neon' => $this->analysisProfile('.', $contexts->observed['.'])];
+    }
+
+    /** @param list<string> $members */
+    public function analysisProfile(string $member, array $members, bool $temporary = false): string
+    {
+        $manifestPath = $member === '.' ? 'composer.json' : $member.'/composer.json';
+        $manifest = $this->project->manifest($manifestPath);
         $requirements = $manifest['require'] ?? [];
         $dev = $manifest['require-dev'] ?? [];
-        $laravel = $this->project->applicationDirectory() !== null || (is_array($dev) && isset($dev['orchestra/testbench'])) || (is_array($requirements) && isset($requirements['laravel/framework']));
-        $stan = $laravel && ! $this->larastanAutomaticallyIncluded()
-            ? "includes:\n    - ../vendor/larastan/larastan/extension.neon\n\n"
+        $laravel = in_array($member, $this->project->applicationDirectories(), true)
+            || (is_array($dev) && isset($dev['orchestra/testbench']))
+            || (is_array($requirements) && isset($requirements['laravel/framework']));
+        $vendor = ComposerInstallation::vendorDirectory($manifest);
+        $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
+        $vendorPath = $vendor === null ? null : $directory.'/'.$vendor;
+        $automatic = $laravel && $vendorPath !== null && $this->larastanAutomaticallyIncluded($vendorPath);
+        $larastan = $laravel && $vendorPath !== null && ($automatic || is_file($vendorPath.'/larastan/larastan/extension.neon'));
+        $root = '%currentWorkingDirectory%'.($member === '.' ? '' : str_repeat('/..', count(explode('/', $member))));
+        $stan = $larastan && ! $automatic
+            ? "includes:\n    - ".json_encode(($temporary ? $vendorPath : '../'.$vendor).'/larastan/larastan/extension.neon', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n\n"
             : '';
-        $stan .= "parameters:\n    level: 8\n    reportUnmatchedIgnoredErrors: true\n    ignoreErrors:\n        -\n            identifier: missingType.generics\n            reportUnmatched: false\n";
-        $projectPaths = $this->project->qualityPaths();
-        if ($laravel) {
-            $configDirectories = $this->configurationDirectories($projectPaths);
+        $stan .= "parameters:\n    customRulesetUsed: true\n    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n";
+        if ($temporary) {
+            $stan .= "    tmpDir: cache\n";
+        }
+        if ($larastan) {
+            $configDirectories = $this->configurationDirectories($this->project->qualityPaths(), $members);
             if ($configDirectories !== []) {
                 $stan .= "    configDirectories:\n";
                 foreach ($configDirectories as $path) {
-                    $stan .= '        - '.json_encode('%currentWorkingDirectory%/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+                    $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
                 }
             }
         }
-        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.rules.rule\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: %currentWorkingDirectory%\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\MethodCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $stan .= "    -\n        class: AIArmada\\Dune\\StaticCallableOwnershipRule\n        tags:\n            - phpstan.rules.rule\n";
-        $paths = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path, true), $projectPaths);
-        $rector = "<?php\n\ndeclare(strict_types=1);\n\nuse Rector\\Config\\RectorConfig;\n\nreturn RectorConfig::configure()\n    ->withPaths([\n        ".implode(",\n        ", $paths).",\n    ])\n    ->withPhpSets();\n";
-        $cachePaths = [];
-        foreach ($projectPaths as $path) {
-            if (preg_match('~(^|/)bootstrap$~D', $path)) {
-                $cachePaths[] = $path.'/cache';
-            }
-        }
-        if ($cachePaths !== []) {
-            $skip = array_map(static fn (string $path): string => '__DIR__.'.var_export('/../'.$path.'/*', true), $cachePaths);
-            $rector = str_replace('    ->withPhpSets();', '    ->withSkip(['.implode(', ', $skip)."])\n    ->withPhpSets();", $rector);
-        }
-        $pint = json_encode(['preset' => 'laravel', 'exclude' => array_values(array_unique(['bootstrap/cache', 'storage/framework', ...$cachePaths]))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
-        $files = ['.dune/phpstan.neon' => $stan, '.dune/rector.php' => $rector, '.dune/pint.json' => $pint];
-        if ($this->project->usesExternalCi()) {
-            if ($this->project->hasSymlink('.github/workflows/dune.yml') || is_file($this->project->root.'/.github/workflows/dune.yml')) {
-                throw new RuntimeException('External CI mode requires removing the managed .github/workflows/dune.yml workflow. Preserve consumer-owned workflows separately.');
-            }
+        $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n        tags:\n            - phpstan.rules.rule\n";
+        $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
 
-            return $files;
-        }
-
-        $binary = $this->binary();
-        $events = $binary === 'bin/dune' ? "on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:" : 'on: [push, pull_request]';
-        $workflow = "name: Dune\n".$events."\npermissions:\n  contents: read\njobs:\n  dune:\n    runs-on: ubuntu-latest\n    timeout-minutes: 20\n    steps:\n      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          persist-credentials: false\n      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2\n        with:\n          php-version: '8.6'\n          tools: composer:v2\n          coverage: none\n      - run: composer install --no-interaction --prefer-dist\n      - name: Prepare consumer CI services\n        run: php ".$binary." ci:prepare\n      - run: php ".$binary." doctor\n      - run: composer ci\n        env:\n          DUNE_TEST_PROCESSES: \${{ vars.DUNE_TEST_PROCESSES || '1' }}\n";
-
-        if ($laravel) {
-            $service = <<<'YAML'
-    env:
-      APP_ENV: testing
-      CACHE_STORE: array
-      SESSION_DRIVER: array
-      QUEUE_CONNECTION: sync
-      DB_CONNECTION: pgsql
-      DB_URL: ''
-      DB_HOST: 127.0.0.1
-      DB_PORT: 5432
-      DB_DATABASE: '__DUNE_DATABASE__'
-      DB_USERNAME: dune
-      DB_PASSWORD: dune-test
-    services:
-      postgres:
-        image: postgres:19
-        env:
-          POSTGRES_DB: '__DUNE_DATABASE__'
-          POSTGRES_USER: dune
-          POSTGRES_PASSWORD: dune-test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U dune -d __DUNE_DATABASE__"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-YAML;
-            $verify = <<<'YAML'
-      - name: Verify PostgreSQL major version
-        run: >-
-          php -r '$db = new PDO("pgsql:host=".getenv("DB_HOST").";port=".getenv("DB_PORT").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD")); $version = (int) $db->query("SHOW server_version_num")->fetchColumn(); if (intdiv($version, 10000) !== 19) { fwrite(STDERR, "Expected PostgreSQL 19\n"); exit(1); } echo "PostgreSQL ".$version.PHP_EOL;'
-YAML;
-            $database = new TestInventory($this->project)->ciDatabase();
-            $service = str_replace('__DUNE_DATABASE__', $database, $service);
-            $workflow = str_replace("    steps:\n", $service."\n    steps:\n", $workflow);
-            $workflow = str_replace('        run: php '.$binary." ci:prepare\n", '        run: php '.$binary." ci:prepare\n        env:\n          DUNE_POSTGRES_CONTAINER: \${{ job.services.postgres.id }}\n", $workflow);
-            $workflow = str_replace("          coverage: none\n", "          extensions: pdo_pgsql\n          coverage: none\n".$verify."\n", $workflow);
-            if ($this->project->applicationDirectory() !== null) {
-                $key = <<<'YAML'
-      - name: Generate disposable application key
-        run: php -r 'echo "APP_KEY=base64:".base64_encode(random_bytes(32)).PHP_EOL;' >> "$GITHUB_ENV"
-YAML;
-                $workflow = str_replace('      - run: composer install', $key."\n      - run: composer install", $workflow);
-            }
-        }
-
-        if ($binary === 'bin/dune') {
-            $workflow .= <<<'YAML'
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
-        with:
-          php-version: '8.6'
-          tools: composer:v2
-          coverage: none
-      - run: composer install --no-interaction --prefer-dist
-      - run: vendor/bin/pest tests/PlatformPathSafetyTest.php --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
-YAML;
-            $workflow .= "\n";
-        }
-
-        return [...$files, '.github/workflows/dune.yml' => $workflow];
+        return $stan."    errorFormatter.dune:\n        class: AIArmada\\Dune\\AnalysisErrorFormatter\n";
     }
 
     /**
      * @param  list<string>  $projectPaths
+     * @param  list<string>  $members
      * @return list<string>
      */
-    private function configurationDirectories(array $projectPaths): array
+    private function configurationDirectories(array $projectPaths, array $members): array
     {
-        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => preg_match('~^(?:packages/[^/]+/)?config$~D', $this->project->auxiliaryPath($path)) === 1));
+        $allMembers = $this->project->memberDirectories();
+        $directories = array_values(array_filter($projectPaths, fn (string $path): bool => in_array(Project::memberForPath($path, $allMembers), $members, true) && preg_match('~^config$~D', $this->project->auxiliaryPath($path)) === 1));
         foreach ($this->project->sources() as $source) {
+            if (! in_array(Project::memberForPath($source['path'], $allMembers), $members, true)) {
+                continue;
+            }
             $featuresRoot = $this->project->root.'/'.$source['path'].'/Features';
             if (! is_dir($featuresRoot)) {
                 continue;
@@ -197,9 +111,9 @@ YAML;
         return $directories;
     }
 
-    private function larastanAutomaticallyIncluded(): bool
+    private function larastanAutomaticallyIncluded(string $vendor): bool
     {
-        $file = $this->project->root.'/vendor/phpstan/extension-installer/src/GeneratedConfig.php';
+        $file = $vendor.'/phpstan/extension-installer/src/GeneratedConfig.php';
         if (! is_file($file)) {
             return false;
         }
@@ -231,23 +145,7 @@ YAML;
         if ($errors !== []) {
             throw new RuntimeException(implode(PHP_EOL, $errors));
         }
-        $manifest = $this->project->manifestObject();
-        $scriptObject = $manifest->scripts ?? new stdClass;
-        if (! $scriptObject instanceof stdClass) {
-            throw new RuntimeException('Invalid Composer scripts.');
-        }
-        $scripts = get_object_vars($scriptObject);
-        $existing = $scripts['test'] ?? ['pest'];
-        $existing = is_array($existing) ? $existing : [$existing];
-        $scripts = array_replace($scripts, $this->managedScripts());
-        $steps = array_values(array_filter($existing, static fn (mixed $script): bool => ! in_array($script, self::TEST_GATE, true) && ! self::isFullTestRunner($script, $scripts)));
-        $scripts['test'] = [...self::TEST_GATE, ...$steps];
-        $ci = $scripts['ci'] ?? [];
-        $ci = is_array($ci) ? $ci : [$ci];
-        $ci = array_values(array_filter($ci, fn (mixed $step): bool => ! in_array($step, [...self::CI_GATE, '@php '.$this->binary().' ci'], true)));
-        $scripts['ci'] = [...self::CI_GATE, ...$ci];
-        $manifest->scripts = (object) $scripts;
-        $files = ['composer.json' => json_encode($manifest, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n", ...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
+        $files = [...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
         $this->validateDestinations(array_keys($files));
 
         return $files;
@@ -350,21 +248,7 @@ YAML;
     {
         $errors = $this->project->developmentDependencyErrors();
         $files = [...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
-        $this->validateDestinations(['composer.json', ...array_keys($files)]);
-        $scripts = $this->project->manifest()['scripts'] ?? [];
-        foreach ($this->managedScripts() as $name => $command) {
-            if (! is_array($scripts) || ($scripts[$name] ?? null) !== $command) {
-                $errors[] = 'composer.json: managed script '.$name.' changed or missing.';
-            }
-        }
-        $test = is_array($scripts) ? ($scripts['test'] ?? null) : null;
-        if (! is_array($test) || array_slice($test, 0, count(self::TEST_GATE)) !== self::TEST_GATE) {
-            $errors[] = 'composer.json: test must begin with the process-timeout hook, @dune:check and @dune:tests (full Pest suite).';
-        }
-        $ci = is_array($scripts) ? ($scripts['ci'] ?? null) : null;
-        if (! is_array($ci) || array_slice($ci, 0, count(self::CI_GATE)) !== self::CI_GATE) {
-            $errors[] = 'composer.json: ci must begin with the process-timeout hook and @dune:ci.';
-        }
+        $this->validateDestinations(array_keys($files));
         foreach ($files as $path => $content) {
             if ($this->status($path, $content) !== null) {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
@@ -372,29 +256,6 @@ YAML;
         }
 
         return $errors;
-    }
-
-    /**
-     * @param  array<string, mixed>  $scripts
-     * @param  list<string>  $seen
-     */
-    private static function isFullTestRunner(mixed $step, array $scripts, array $seen = []): bool
-    {
-        if (! is_string($step)) {
-            return false;
-        }
-        if (preg_match('~^(?:@php )?(?:(?:vendor/bin/)?pest|artisan test)(?: --(?:parallel|compact|no-tia))*$~D', $step) === 1) {
-            return true;
-        }
-        if (preg_match('~^@([A-Za-z0-9:_-]+)$~D', $step, $match) !== 1 || in_array($match[1], $seen, true)) {
-            return false;
-        }
-        $target = $scripts[$match[1]] ?? null;
-        if (is_array($target)) {
-            $target = count($target) === 1 ? reset($target) : null;
-        }
-
-        return self::isFullTestRunner($target, $scripts, [...$seen, $match[1]]);
     }
 
     private function write(string $path, string $content): void

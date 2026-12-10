@@ -7,6 +7,19 @@ on:
 permissions:
   contents: read
 jobs:
+  context-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.6'
+          tools: composer:v2
+          coverage: none
+      - run: bash tests/context-isolation.sh
   dune:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -19,10 +32,10 @@ jobs:
           php-version: '8.6'
           tools: composer:v2
           coverage: none
+      - name: Validate tracked PHP syntax before dependency installation
+        run: |
+          git ls-files -z '*.php' bin/dune | xargs -0 -n 1 php -l
       - run: composer install --no-interaction --prefer-dist
-      - name: Prepare consumer CI services
-        run: php bin/dune ci:prepare
-      - run: php bin/dune doctor
       - run: composer ci
         env:
           DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES || '1' }}
@@ -39,4 +52,4 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: composer install --no-interaction --prefer-dist
-      - run: vendor/bin/pest tests/PlatformPathSafetyTest.php --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
+      - run: vendor/bin/pest tests/ArchitectureTest.php --filter='previews native feature scaffolds|rejects a symlinked explicitly declared workspace member|accepts canonical nested host database mappings' --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky

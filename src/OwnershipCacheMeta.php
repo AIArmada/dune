@@ -9,7 +9,8 @@ use PhpToken;
 
 final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
 {
-    public function __construct(private string $projectRoot) {}
+    /** @param list<string>|null $contextMembers */
+    public function __construct(private string $projectRoot, private ?array $contextMembers = null) {}
 
     public function getKey(): string
     {
@@ -20,9 +21,9 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
     {
         $project = new Project($this->projectRoot);
         $catalogs = new CatalogSet($project);
-        $state = [];
+        $state = [$catalogs->coordinates, $catalogs->domains, $catalogs->installedDependencies, $this->contextMembers];
         foreach ($catalogs->catalogs as $catalog) {
-            $state[] = [$catalog->source, $catalog->features, $catalog->owners, $catalog->writers];
+            $state[] = [$catalog->source, $catalog->features, $catalog->owners, $catalog->rootFeature, $catalog->exports];
         }
         $fileState = [];
         foreach ($project->sources() as $source) {
@@ -37,12 +38,10 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
 
                     continue;
                 }
-                $fileState[$file] = ['sig', hash('sha256', self::functionSignatures($tokens))];
             }
         }
         ksort($fileState, SORT_STRING);
         $state[] = $fileState;
-        $state[] = BuilderMacroInventory::names($project);
 
         return hash('sha256', serialize($state));
     }
@@ -51,45 +50,5 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
     private static function hasInheritanceOrTrait(array $tokens): bool
     {
         return array_any($tokens, static fn (PhpToken $token): bool => $token->is([T_EXTENDS, T_TRAIT]));
-    }
-
-    /** @param array<PhpToken> $tokens */
-    private static function functionSignatures(array $tokens): string
-    {
-        $signatures = '';
-        $inSignature = false;
-        $startedParens = false;
-        $depth = 0;
-        foreach ($tokens as $token) {
-            if ($token->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT])) {
-                continue;
-            }
-            if (! $inSignature) {
-                if ($token->is(T_FUNCTION)) {
-                    $inSignature = true;
-                    $startedParens = false;
-                    $depth = 0;
-                    $signatures .= 'function ';
-                }
-
-                continue;
-            }
-            $signatures .= $token->text.' ';
-            if ($token->text === '(') {
-                $startedParens = true;
-                $depth++;
-            } elseif ($token->text === ')') {
-                $depth--;
-                if ($startedParens && $depth <= 0) {
-                    $inSignature = false;
-                    $signatures .= "\n";
-                }
-            } elseif (! $startedParens && ($token->text === ';' || $token->text === '{')) {
-                $inSignature = false;
-                $signatures .= "\n";
-            }
-        }
-
-        return $signatures;
     }
 }

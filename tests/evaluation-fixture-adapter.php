@@ -34,7 +34,7 @@ PHP);
         (string) file_get_contents($quote),
     ));
 } elseif (is_file($billing.'/Actions/IssueInvoice.php')) {
-    unlink($billing.'/Queries/InvoiceQuery.php');
+    unlink($shipping.'/Queries/InvoiceQuery.php');
     file_put_contents($billing.'/Actions/IssueInvoice.php', <<<'PHP'
 <?php
 

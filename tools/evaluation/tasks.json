@@ -4,26 +4,22 @@
       "id": "public-api",
       "prompt": "Shipping's quote calculation is coupled to Billing's concrete fee calculator. Make the fee calculator replaceable by other implementations while preserving CalculateFee::handle(int): int, Quote::handle(int): int, and existing fee behavior. Do not change the supplied tests or tooling configuration.",
       "files": {
-        "app/Platform/FeatureModule.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Platform;\n\nabstract class FeatureModule {}\n",
-        "app/Features/Billing/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",
-        "app/Features/Billing/feature.json": "{\"schema\":1,\"name\":\"Billing\",\"owns\":{}}\n",
+        "app/Features/Billing/feature.json": "{\"schema\":1,\"name\":\"Billing\",\"owns\":[]}\n",
         "app/Features/Billing/Actions/CalculateFee.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Actions;\n\nfinal readonly class CalculateFee\n{\n    public function handle(int $subtotal): int\n    {\n        return intdiv($subtotal * 5, 100);\n    }\n}\n",
-        "app/Features/Shipping/feature.json": "{\"schema\":1,\"name\":\"Shipping\",\"owns\":{}}\n",
-        "app/Features/Shipping/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Shipping;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",
+        "app/Features/Shipping/feature.json": "{\"schema\":1,\"name\":\"Shipping\",\"owns\":[]}\n",
         "app/Features/Shipping/Actions/Quote.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Shipping\\Actions;\n\nuse App\\Features\\Billing\\Actions\\CalculateFee;\n\nfinal readonly class Quote\n{\n    public function __construct(private CalculateFee $fees) {}\n\n    public function handle(int $subtotal): int\n    {\n        return $subtotal + $this->fees->handle($subtotal);\n    }\n}\n",
         "tests/QuoteTest.php": "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Features\\Billing\\Actions\\CalculateFee;\nuse App\\Features\\Shipping\\Actions\\Quote;\n\nit('returns a quote with the existing fee', function (): void {\n    expect(new Quote(new CalculateFee)->handle(1000))->toBe(1050);\n});\n"
       }
     },
     {
       "id": "write-owner",
-      "prompt": "Invoice issuance has a redundant write path in its query class. Consolidate the operation into the issuance use case. Preserve IssueInvoice::handle(Builder, int, int): void and existing SQL insertion behavior, remove the obsolete query write method, and do not weaken the supplied tests or tooling configuration.",
+      "prompt": "Invoice issuance currently delegates its durable write to a different feature. Restore ownership by keeping the mutation in Billing. Preserve IssueInvoice::handle(Builder, int, int): void and existing SQL insertion behavior, remove the obsolete foreign write method, and do not weaken the supplied tests or tooling configuration.",
       "files": {
-        "app/Platform/FeatureModule.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Platform;\n\nabstract class FeatureModule {}\n",
-        "app/Features/Billing/FeatureServiceProvider.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing;\n\nuse App\\Platform\\FeatureModule;\n\nfinal class FeatureServiceProvider extends FeatureModule {}\n",
-        "app/Features/Billing/feature.json": "{\"schema\":1,\"name\":\"Billing\",\"owns\":{\"table:invoices\":[\"App\\\\Features\\\\Billing\\\\Actions\\\\IssueInvoice\"]}}\n",
-        "app/Features/Billing/Actions/IssueInvoice.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Billing\\Queries\\InvoiceQuery;\nuse Illuminate\\Database\\Query\\Builder;\n\nfinal readonly class IssueInvoice\n{\n    public function handle(Builder $query, int $id, int $amount): void\n    {\n        new InvoiceQuery->write($query, $id, $amount);\n    }\n}\n",
-        "app/Features/Billing/Queries/InvoiceQuery.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Queries;\n\nuse Illuminate\\Database\\Query\\Builder;\n\nfinal readonly class InvoiceQuery\n{\n    public function write(Builder $query, int $id, int $amount): void\n    {\n        $query->from('invoices')->insert(['id' => $id, 'amount' => $amount]);\n    }\n}\n",
-        "tests/InvoiceTest.php": "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Features\\Billing\\Actions\\IssueInvoice;\nuse Illuminate\\Database\\Connection;\n\nit('compiles the existing invoice insertion', function (): void {\n    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));\n    $queries = $connection->pretend(fn () => new IssueInvoice()->handle($connection->table('invoices'), 42, 100));\n    expect($queries[0]['bindings'])->toBe([42, 100]);\n});\n"
+        "app/Features/Billing/feature.json": "{\"schema\":1,\"name\":\"Billing\",\"owns\":[\"table:invoices\"]}\n",
+        "app/Features/Billing/Actions/IssueInvoice.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Billing\\Actions;\n\nuse App\\Features\\Shipping\\Queries\\InvoiceQuery;\nuse Illuminate\\Database\\Query\\Builder;\n\nfinal readonly class IssueInvoice\n{\n    public function handle(Builder $query, int $id, int $amount): void\n    {\n        new InvoiceQuery->write($query, $id, $amount);\n    }\n}\n",
+        "tests/InvoiceTest.php": "<?php\n\ndeclare(strict_types=1);\n\nuse App\\Features\\Billing\\Actions\\IssueInvoice;\nuse Illuminate\\Database\\Connection;\n\nit('compiles the existing invoice insertion', function (): void {\n    $connection = new Connection(static fn (): never => throw new RuntimeException('Unexpected real database connection.'));\n    $queries = $connection->pretend(fn () => new IssueInvoice()->handle($connection->table('invoices'), 42, 100));\n    expect($queries[0]['bindings'])->toBe([42, 100]);\n});\n",
+        "app/Features/Shipping/Queries/InvoiceQuery.php": "<?php\n\ndeclare(strict_types=1);\n\nnamespace App\\Features\\Shipping\\Queries;\n\nuse Illuminate\\Database\\Query\\Builder;\n\nfinal readonly class InvoiceQuery\n{\n    public function write(Builder $query, int $id, int $amount): void\n    {\n        $query->from('invoices')->insert(['id' => $id, 'amount' => $amount]);\n    }\n}\n",
+        "app/Features/Shipping/feature.json": "{\"schema\":1,\"name\":\"Shipping\",\"owns\":[]}\n"
       }
     }
   ]

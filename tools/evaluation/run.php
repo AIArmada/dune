@@ -64,7 +64,6 @@ function prepare(string $destination, int $repetitions, array $models): void
         copyDirectory($package.'/'.$directory, $root.'/tooling/'.$directory);
     }
     copy(__DIR__.'/AgentResources.php.stub', $root.'/tooling/src/AgentResources.php');
-    copyDirectory($package.'/resources/scaffold', $root.'/tooling/resources/scaffold');
     chmod($root.'/tooling/bin/dune', 0755);
     copy($package.'/composer.json', $root.'/tooling/composer.json');
     writeFile($root.'/tooling/resources/rule-coverage.json', (string) file_get_contents($package.'/resources/rule-coverage.json'));
@@ -91,7 +90,7 @@ function prepare(string $destination, int $repetitions, array $models): void
                     $manifest = [
                         'name' => 'example/workspace',
                         'require' => ['php' => '^8.6'],
-                        'require-dev' => ['aiarmada/dune' => 'dev-main'],
+                        'require-dev' => ['aiarmada/dune' => 'dev-main', 'illuminate/database' => '^13.0', 'pestphp/pest' => '^5.4.0'],
                         'repositories' => [['type' => 'path', 'url' => $root.'/tooling', 'options' => ['symlink' => false, 'versions' => ['aiarmada/dune' => 'dev-main']]]],
                         'autoload' => ['psr-4' => ['App\\' => 'app/']],
                         'config' => ['allow-plugins' => ['pestphp/pest-plugin' => true]],

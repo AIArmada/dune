@@ -12,7 +12,11 @@ use PHPUnit\Event\TestSuite\LoadedSubscriber;
 
 $workingDirectory = getcwd() ?: throw new RuntimeException('Cannot determine working directory.');
 $root = rtrim(str_replace('\\', '/', realpath($workingDirectory) ?: $workingDirectory), '/');
-require_once $root.'/vendor/autoload.php';
+$autoload = getenv('DUNE_TEST_DISCOVERY_AUTOLOAD');
+if ($autoload === false || ! is_file($autoload)) {
+    throw new RuntimeException('Missing Composer autoload for Pest discovery.');
+}
+require_once $autoload;
 
 $subscriber = new class($root) implements LoadedSubscriber
 {

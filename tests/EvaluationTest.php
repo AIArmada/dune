@@ -25,8 +25,7 @@ it('prepares balanced neutral trials without claiming agent performance', functi
         }
         expect(is_dir($root.'/tooling/tools/evaluation'))->toBeFalse()
             ->and(is_dir($root.'/tooling/resources/boost'))->toBeFalse()
-            ->and(is_dir($root.'/tooling/resources/scaffold'))->toBeTrue()
-            ->and(is_file($root.'/tooling/resources/scaffold/app/FeatureCatalog.php.stub'))->toBeTrue();
+            ->and(is_dir($root.'/tooling/resources/scaffold'))->toBeFalse();
         $score = new Process([PHP_BINARY, $script, 'score', $root]);
         $score->mustRun();
         $report = json_decode($score->getOutput(), true, 512, JSON_THROW_ON_ERROR);

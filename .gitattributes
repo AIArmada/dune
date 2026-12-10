@@ -4,3 +4,10 @@
 /.dune export-ignore
 /AGENTS.md export-ignore
 /.agents export-ignore
+
+/docs/laravel-native-rectification.md export-ignore
+/docs/test-suite-audit.md export-ignore
+/docs/tooling-audit.md export-ignore
+/phpunit.xml export-ignore
+/pint.json export-ignore
+/rector.php export-ignore

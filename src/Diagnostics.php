@@ -39,7 +39,7 @@ final readonly class Diagnostics
     }
 
     /** @return array{findings: list<array<string, mixed>>, blockers: list<string>} */
-    public function phpstan(string $json, int $exit): array
+    public function phpstan(string $json, int $exit, ?string $context = null): array
     {
         $report = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         if (! is_array($report) || ! is_array($report['files'] ?? null) || ! is_array($report['errors'] ?? null) || ! is_array($report['totals'] ?? null)) {
@@ -53,6 +53,8 @@ final readonly class Diagnostics
             }
             $blockers[] = $error;
         }
+        $globalCount = count($blockers);
+        $fileCount = 0;
         foreach ($report['files'] as $file => $entry) {
             if (! is_string($file) || ! is_array($entry) || ! is_array($entry['messages'] ?? null)) {
                 throw new RuntimeException('Invalid PHPStan file report.');
@@ -67,14 +69,29 @@ final readonly class Diagnostics
                 if (! is_string($rule) || ($line !== null && ! is_int($line))) {
                     throw new RuntimeException('Invalid PHPStan diagnostic identity.');
                 }
-                $findings[] = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                if ($line !== null && ! str_starts_with($rule, 'phpstan.') && preg_match('/^[a-zA-Z][a-zA-Z0-9.]+$/D', $rule) === 1) {
+                    $metadata = $message['metadata'] ?? [];
+                    $names = is_array($metadata) ? ($metadata['resources'] ?? []) : null;
+                    if (! is_array($names) || ! array_is_list($names) || ! array_all($names, static fn (mixed $name): bool => is_string($name))) {
+                        throw new RuntimeException('Invalid PHPStan resource metadata.');
+                    }
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names);
+                    if ($context !== null) {
+                        $finding['context'] = $context;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.$context);
+                    }
+                    $findings[] = $finding;
+                } else {
+                    $blockers[] = $file.':'.($line ?? 0).' ['.$rule.'] '.$message['message'];
+                }
                 $count++;
+                $fileCount++;
             }
             if (($entry['errors'] ?? null) !== $count) {
                 throw new RuntimeException('PHPStan file diagnostic count mismatch.');
             }
         }
-        if (($report['totals']['file_errors'] ?? null) !== count($findings) || ($report['totals']['errors'] ?? null) !== count($blockers)) {
+        if (($report['totals']['file_errors'] ?? null) !== $fileCount || ($report['totals']['errors'] ?? null) !== $globalCount) {
             throw new RuntimeException('PHPStan diagnostic count mismatch.');
         }
         if (! in_array($exit, [0, 1], true) || ($exit === 0 && ($findings !== [] || $blockers !== [])) || ($exit === 1 && $findings === [] && $blockers === [])) {
@@ -94,22 +111,28 @@ final readonly class Diagnostics
     {
         usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
         $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
-            && ($feature === null || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
+            && ($feature === null || $finding['feature_id'] === $feature || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
             && ($id === null || $finding['id'] === $id)));
+
+        $violations = count(array_filter($findings, static fn (array $finding): bool => $finding['classification'] === 'violation'));
+        $unknowns = count($findings) - $violations;
 
         return [
             'schema' => 1,
-            'status' => $blockers !== [] ? 'blocked' : ($findings === [] ? 'clean' : 'violations'),
+            'status' => $blockers !== [] ? 'blocked' : ($violations > 0 ? 'violations' : ($unknowns > 0 ? 'unknown' : 'clean')),
+            'violations' => $violations,
+            'unknowns' => $unknowns,
             'checks' => $checks,
             'filters' => ['rule' => $rule, 'feature' => $feature, 'id' => $id],
             'total_findings' => count($findings),
             'selected_findings' => count($selected),
             'blockers' => array_map(fn (array $blocker): array => [
                 ...$blocker,
+                'classification' => 'tool_blocked',
                 'remediation' => match ($blocker['check']) {
-                    'catalog' => 'Resolve the exact catalog error in the existing source mapping, module, resource or writer declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
+                    'catalog' => 'Resolve the exact catalog error in the existing source mapping, feature metadata or resource declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
                     'doctor' => 'Run '.$this->binary.' sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
-                    'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the unfiltered native analysis; no ownership proof is available from a blocked check.',
+                    'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the complete Level 8 analysis; a blocked check does not establish conformance.',
                     'feature-map' => 'Repair the reported map or its regular-file path and verify the actual journey.',
                     default => 'Resolve the reported source or catalog failure before claiming architectural conformance.',
                 },
@@ -119,8 +142,11 @@ final readonly class Diagnostics
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function finding(string $engine, string $rule, string $file, ?int $line, string $message): array
+    /**
+     * @param  list<string>  $names
+     * @return array<string, mixed>
+     */
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = []): array
     {
         $file = str_replace('\\', '/', $file);
         $root = $this->project->root.'/';
@@ -128,63 +154,70 @@ final readonly class Diagnostics
             $file = substr($file, strlen($root));
         }
         $feature = null;
+        $featureId = null;
+        $member = $this->catalogs === null ? null : Project::memberForPath($file, $this->catalogs->members);
         $manifest = null;
         $resources = [];
-        foreach ($this->catalogs->catalogs ?? [] as $catalog) {
-            $prefix = $catalog->source['path'].'/Features/';
-            if (str_starts_with($file, $prefix)) {
-                $name = explode('/', substr($file, strlen($prefix)), 2)[0];
-                if (in_array($name, $catalog->features, true)) {
-                    $feature = $catalog->source['namespace'].'\\Features\\'.$name;
-                    $manifest = $prefix.$name.'/feature.json';
+        $featureId = $this->catalogs?->featureIdForPath($file);
+        if ($featureId !== null) {
+            foreach ($this->catalogs->catalogs as $catalog) {
+                foreach ($catalog->features as $name) {
+                    if ($catalog->featurePath($name) === $featureId) {
+                        $feature = $catalog->featureNamespace($name);
+                        $manifest = $featureId.'/feature.json';
+
+                        break 2;
+                    }
                 }
-                break;
             }
         }
-        if ($rule === 'architecture.writeOwner' && $this->catalogs !== null) {
-            preg_match_all('~(?:^| )((?:table|store):[A-Za-z0-9_.:-]+): (?:owner |no declared owner\.)~', $message, $matches);
-            $names = array_unique($matches[1]);
+        if (in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true) && $this->catalogs !== null) {
+            $names = array_unique($names);
             sort($names, SORT_STRING);
             foreach ($names as $name) {
-                $owner = $this->catalogs->resource($name);
-                $resources[] = $owner === null
-                    ? ['resource' => $name, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
-                    : [
-                        'resource' => $name,
-                        'status' => 'declared',
-                        'owner' => $owner,
-                        'relationship' => $feature === null ? 'outside_feature' : ($feature === $owner['feature'] ? 'same_feature' : 'foreign_feature'),
-                    ];
+                $owners = $this->catalogs->resourcesForPath($name, $file);
+                foreach ($owners === [] ? ['unscoped' => null] : $owners as $domain => $owner) {
+                    $resources[] = $owner === null
+                        ? ['resource' => $name, 'domain' => $domain, 'status' => 'undeclared', 'owner' => null, 'relationship' => 'unresolved']
+                        : [
+                            'resource' => $name,
+                            'domain' => $domain,
+                            'status' => 'declared',
+                            'owner' => $owner,
+                            'relationship' => $feature === null ? 'outside_feature' : ($featureId === $owner['feature_id'] ? 'same_feature' : 'foreign_feature'),
+                        ];
+                }
             }
         }
         $policy = DiagnosticRules::for($rule);
-        $resolution = 'review_required';
-        if ($rule === 'architecture.writeOwner') {
-            if ($resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')) {
-                $resolution = 'ownership_proof_required';
-            } elseif (array_any($resources, static fn (array $resource): bool => $resource['relationship'] !== 'same_feature')) {
-                $resolution = 'delegate_via_public_api';
-            } else {
-                $resolution = 'use_declared_writer';
-            }
-        }
+        $classification = in_array($rule, ['architecture.writeOwner.unknown', 'architecture.dependency.unknown'], true) ? 'unknown' : 'violation';
+        $resolution = match ($rule) {
+            'architecture.writeOwner' => 'delegate_via_public_api',
+            'architecture.writeOwner.unknown' => 'ownership_proof_required',
+            'architecture.dependency.unknown' => 'dependency_context_required',
+            default => 'review_required',
+        };
 
         return [
             'id' => 'DUNE-'.hash('sha256', json_encode([$engine, $rule, $file, $line, $message], JSON_THROW_ON_ERROR)),
             'engine' => $engine,
             'rule' => $rule,
+            'classification' => $classification,
             'file' => $file,
             'line' => $line,
             'message' => $message,
             'principle' => Architecture::RULES[$rule] ?? 'Resolve the original analysis diagnostic.',
             'feature' => $feature,
+            'feature_id' => $featureId,
+            'member' => $member,
+            'package' => $member === null ? null : ($this->catalogs?->coordinates[$member]['package'] ?? null),
             'manifest' => $manifest,
             'resources' => $resources,
             'resolution' => $resolution,
             ...$policy,
             'auto_fixable' => false,
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
-            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and composer ci'],
+            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
     }
 }

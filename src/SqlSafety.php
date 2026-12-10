@@ -112,13 +112,13 @@ final class SqlSafety
         'PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS',
     ];
 
-    private const array SCHEMA_LEADING = ['ALTER', 'DROP', 'CREATE', 'REINDEX', 'CLUSTER', 'VACUUM'];
+    private const array SCHEMA_LEADING = ['ALTER', 'DROP', 'CREATE'];
 
     public static function isSchemaMutation(string $sql): bool
     {
         $tokens = self::tokenize($sql);
         if ($tokens === null) {
-            return true;
+            return false;
         }
         $statementStart = true;
         foreach ($tokens as $index => $token) {
@@ -145,7 +145,67 @@ final class SqlSafety
         return false;
     }
 
-    public static function isProvablyReadOnly(string $sql): bool
+    public static function literalMutationTable(string $sql): ?string
+    {
+        $tokens = self::tokenize($sql);
+        if ($tokens === null || $tokens === [] || $tokens[0]['type'] !== 'WORD') {
+            return null;
+        }
+        if (array_last($tokens)['type'] === 'SEMI') {
+            array_pop($tokens);
+        }
+        if (array_any($tokens, static fn (array $token): bool => $token['type'] === 'SEMI')) {
+            return null;
+        }
+
+        $operation = $tokens[0]['value'];
+        $index = match ($operation) {
+            'INSERT' => ($tokens[1]['value'] ?? null) === 'INTO' && $tokens[1]['type'] === 'WORD' ? 2 : null,
+            'DELETE' => ($tokens[1]['value'] ?? null) === 'FROM' && $tokens[1]['type'] === 'WORD' ? 2 : null,
+            'UPDATE' => 1,
+            default => null,
+        };
+        if ($index === null) {
+            return null;
+        }
+        $parts = [];
+        do {
+            $token = $tokens[$index] ?? null;
+            if ($token === null || ! in_array($token['type'], ['WORD', 'IDENT'], true)) {
+                return null;
+            }
+            if ($token['type'] === 'WORD' && in_array($token['value'], ['ONLY', 'SET', 'WHERE', 'FROM', 'INTO', 'VALUES', 'SELECT', 'DEFAULT', 'RETURNING', 'USING'], true)) {
+                return null;
+            }
+            $identifier = $token['identifier'] ?? '';
+            if ($token['type'] === 'WORD' && $identifier !== strtolower($identifier)) {
+                return null;
+            }
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $identifier) !== 1) {
+                return null;
+            }
+            $parts[] = $identifier;
+            $index++;
+            if (($tokens[$index]['type'] ?? null) !== 'OTHER' || $tokens[$index]['value'] !== '.') {
+                break;
+            }
+            if (count($parts) === 2) {
+                return null;
+            }
+            $index++;
+        } while (true);
+
+        $next = $tokens[$index] ?? null;
+        $valid = match ($operation) {
+            'INSERT' => $next !== null && (($next['type'] === 'OTHER' && $next['value'] === '(') || ($next['type'] === 'WORD' && in_array($next['value'], ['VALUES', 'DEFAULT', 'SELECT'], true))),
+            'UPDATE' => $next !== null && $next['type'] === 'WORD' && $next['value'] === 'SET',
+            default => $next === null || ($next['type'] === 'WORD' && in_array($next['value'], ['WHERE', 'USING', 'RETURNING'], true)),
+        };
+
+        return $valid ? implode('.', $parts) : null;
+    }
+
+    public static function hasReadShape(string $sql): bool
     {
         $tokens = self::tokenize($sql);
         if ($tokens === null || $tokens === []) {
@@ -170,14 +230,7 @@ final class SqlSafety
         return self::hasSafeReadTokens($tokens) && ($tokens[0]['value'] !== 'WITH' || array_any($tokens, fn (array $token): bool => $token['type'] === 'WORD' && in_array($token['value'], ['SELECT', 'VALUES', 'TABLE'], true)));
     }
 
-    public static function isSafeRawFragment(string $sql): bool
-    {
-        $tokens = self::tokenize($sql);
-
-        return $tokens !== null && $tokens !== [] && ! array_any($tokens, fn (array $token): bool => $token['type'] === 'SEMI') && self::hasSafeReadTokens($tokens);
-    }
-
-    /** @param list<array{type: string, value: string}> $tokens */
+    /** @param list<array{type: string, value: string, identifier?: string}> $tokens */
     private static function hasSafeReadTokens(array $tokens): bool
     {
         foreach ($tokens as $index => $token) {
@@ -232,7 +285,7 @@ final class SqlSafety
         return true;
     }
 
-    /** @return list<array{type: string, value: string}>|null */
+    /** @return list<array{type: string, value: string, identifier?: string}>|null */
     private static function tokenize(string $sql): ?array
     {
         $length = strlen($sql);
@@ -355,7 +408,7 @@ final class SqlSafety
                 if (! $closed) {
                     return null;
                 }
-                $tokens[] = ['type' => 'IDENT', 'value' => strtoupper($identifier)];
+                $tokens[] = ['type' => 'IDENT', 'value' => strtoupper($identifier), 'identifier' => $identifier];
 
                 continue;
             }
@@ -390,7 +443,7 @@ final class SqlSafety
                 continue;
             }
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*/', substr($sql, $index), $wordMatch) === 1) {
-                $tokens[] = ['type' => 'WORD', 'value' => strtoupper($wordMatch[0])];
+                $tokens[] = ['type' => 'WORD', 'value' => strtoupper($wordMatch[0]), 'identifier' => $wordMatch[0]];
                 $index += strlen($wordMatch[0]);
 
                 continue;

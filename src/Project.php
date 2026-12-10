@@ -53,7 +53,12 @@ final readonly class Project
 
     public function isLaravelApplication(): bool
     {
-        $artisan = $this->root.'/artisan';
+        return $this->hasApplicationEntrypoint('.');
+    }
+
+    private function hasApplicationEntrypoint(string $member): bool
+    {
+        $artisan = $this->root.($member === '.' ? '' : '/'.$member).'/artisan';
         if (is_link($artisan)) {
             if (readlink($artisan) !== 'vendor/bin/testbench') {
                 throw new RuntimeException('Unsupported artisan symlink; use the canonical Testbench entrypoint or a real Laravel application.');
@@ -65,37 +70,48 @@ final readonly class Project
         return is_file($artisan);
     }
 
-    public function applicationDirectory(): ?string
+    /** @return list<string> */
+    public function applicationDirectories(): array
     {
-        $manifest = $this->manifest();
-        $extra = $manifest['extra'] ?? [];
-        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
-        $directory = is_array($dune) ? ($dune['application'] ?? null) : null;
-        if ($directory === null) {
-            return $this->isLaravelApplication() ? '' : null;
-        }
-        if (! is_string($directory) || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $directory) !== 1 || in_array(strtolower($directory), ['app', 'src', 'packages', 'tests', 'vendor', 'node_modules', 'bootstrap', 'database', 'config', 'routes', 'storage'], true) || $this->isLaravelApplication() || $this->hasSymlink($directory.'/artisan') || $this->hasSymlink($directory.'/composer.json') || ! is_file($this->root.'/'.$directory.'/artisan') || ! is_file($this->root.'/'.$directory.'/composer.json')) {
-            throw new RuntimeException('Invalid nested Laravel application directory in Composer extra.dune.application.');
+        $applications = [];
+        foreach ($this->memberCoordinates($this->memberDirectories()) as $member => $coordinate) {
+            if ($coordinate['application']) {
+                $applications[] = $member;
+            }
         }
 
-        return $directory;
+        return $applications;
     }
 
-    public function applicationPath(): ?string
+    public function applicationPath(?string $member = null): string
     {
-        $directory = $this->applicationDirectory();
+        $applications = $this->applicationDirectories();
+        if ($member === null) {
+            if (count($applications) !== 1) {
+                throw new RuntimeException($applications === []
+                    ? 'This verification command requires a Laravel application.'
+                    : 'Multiple Laravel applications: specify a workspace member ('.implode(', ', $applications).').');
+            }
+            $member = $applications[0];
+        }
+        if (! in_array($member, $applications, true)) {
+            throw new RuntimeException('Unknown Laravel application member: '.$member);
+        }
 
-        return $directory === null ? null : rtrim($this->root.'/'.$directory, '/');
+        return $member === '.' ? $this->root : $this->root.'/'.$member;
     }
 
     public function auxiliaryPath(string $relative): string
     {
-        $directory = $this->applicationDirectory();
-        if ($directory !== null && $directory !== '' && str_starts_with($relative, $directory.'/')) {
-            return substr($relative, strlen($directory) + 1);
-        }
+        return self::memberRelativePath($relative, $this->memberDirectories());
+    }
 
-        return $relative;
+    /** @param list<string> $members */
+    public static function memberRelativePath(string $path, array $members): string
+    {
+        $member = self::memberForPath($path, $members);
+
+        return $member === '.' ? $path : substr($path, strlen($member) + 1);
     }
 
     /** @return list<string> */
@@ -103,6 +119,9 @@ final readonly class Project
     {
         $manifests = ['composer.json'];
         $packagesRoot = $this->root.'/packages';
+        if (is_link($packagesRoot)) {
+            throw new RuntimeException('Symlinked workspace packages directory.');
+        }
         if (is_dir($packagesRoot)) {
             $entries = scandir($packagesRoot);
             if ($entries === false) {
@@ -121,12 +140,199 @@ final readonly class Project
             sort($packageManifests, SORT_STRING);
             array_push($manifests, ...$packageManifests);
         }
-        $application = $this->applicationDirectory();
-        if ($application !== null && $application !== '') {
-            $manifests[] = $application.'/composer.json';
+        $extra = $this->manifestObject()->extra ?? null;
+        $dune = $extra instanceof stdClass ? ($extra->dune ?? null) : null;
+        if ($dune instanceof stdClass && property_exists($dune, 'application')) {
+            throw new RuntimeException('Declare Laravel hosts in extra.dune.workspace.members, not extra.dune.application.');
+        }
+        if ($dune instanceof stdClass && property_exists($dune, 'workspace')) {
+            $workspace = $dune->workspace;
+            if (! $workspace instanceof stdClass) {
+                throw new RuntimeException('Composer extra.dune.workspace must be an object.');
+            }
+            $members = property_exists($workspace, 'members') ? $workspace->members : [];
+            if (! is_array($members) || ! array_is_list($members)) {
+                throw new RuntimeException('Composer extra.dune.workspace.members must be a list of exact relative directories.');
+            }
+            foreach ($members as $member) {
+                if (! is_string($member) || $member === '' || preg_match('~[\\\\:*?\[\]\x00-\x1f\x7f]|(?:^|/)(?:\.{1,2}|vendor|node_modules|\.git)(?:/|$)~i', $member) === 1 || in_array('', explode('/', $member), true)) {
+                    throw new RuntimeException('Unsafe workspace member directory.');
+                }
+                $file = $member.'/composer.json';
+                if ($this->hasSymlink($file) || ! is_file($this->root.'/'.$file)) {
+                    throw new RuntimeException('Missing or symlinked workspace member manifest: '.$file);
+                }
+                $parent = $this->root;
+                foreach (explode('/', $member) as $segment) {
+                    $entries = scandir($parent);
+                    if ($entries === false || ! in_array($segment, $entries, true)) {
+                        throw new RuntimeException('Noncanonical workspace member directory: '.$member);
+                    }
+                    $parent .= '/'.$segment;
+                }
+                $this->manifest($file);
+                $manifests[] = $file;
+            }
         }
 
-        return $manifests;
+        $manifests = array_values(array_unique(array_slice($manifests, 1)));
+        sort($manifests, SORT_STRING);
+
+        return ['composer.json', ...$manifests];
+    }
+
+    /** @return list<string> */
+    public function memberDirectories(): array
+    {
+        return array_map(dirname(...), $this->manifestPaths());
+    }
+
+    /**
+     * @param  list<string>  $members
+     * @return array<string, array{directory: string, manifest: string, package: ?string, application: bool}>
+     */
+    public function memberCoordinates(array $members): array
+    {
+        $coordinates = [];
+        foreach ($members as $member) {
+            $prefix = $member === '.' ? '' : $member.'/';
+            $manifest = $prefix.'composer.json';
+            $name = $this->manifest($manifest)['name'] ?? null;
+            if ($name !== null && (! is_string($name) || preg_match('~^[a-z0-9_.-]+/[a-z0-9_.-]+$~D', $name) !== 1)) {
+                throw new RuntimeException('Invalid Composer package identity: '.$manifest);
+            }
+            if ($member !== '.' && $name === null) {
+                throw new RuntimeException('Workspace member requires a Composer package name: '.$manifest);
+            }
+            $coordinates[$member] = [
+                'directory' => $member,
+                'manifest' => $manifest,
+                'package' => $name,
+                'application' => $this->hasApplicationEntrypoint($member),
+            ];
+        }
+
+        return $coordinates;
+    }
+
+    /**
+     * @param  array<string, array{directory: string, manifest: string, package: ?string, application: bool}>  $coordinates
+     * @return array<string, array<string, array{constraint: string, candidates: list<string>, status: string}>>
+     */
+    public function declaredLocalDependencies(array $coordinates): array
+    {
+        $identities = [];
+        $manifests = [];
+        foreach ($coordinates as $member => $coordinate) {
+            $manifest = $this->manifest($coordinate['manifest']);
+            $manifests[$member] = $manifest;
+            $name = $coordinate['package'];
+            if ($name !== null) {
+                $identities[$name][$member] = true;
+            }
+            foreach (['replace', 'provide'] as $kind) {
+                $aliases = $manifest[$kind] ?? [];
+                if (! is_array($aliases)) {
+                    throw new RuntimeException('Invalid Composer '.$kind.' declaration: '.$coordinate['manifest']);
+                }
+                foreach ($aliases as $alias => $constraint) {
+                    if (! is_string($alias) || ! is_string($constraint)) {
+                        throw new RuntimeException('Invalid Composer '.$kind.' entry: '.$coordinate['manifest']);
+                    }
+                    $identities[$alias][$member] = true;
+                }
+            }
+        }
+
+        $graph = [];
+        foreach ($manifests as $member => $manifest) {
+            $dependencies = [];
+            $requires = $manifest['require'] ?? [];
+            if (! is_array($requires)) {
+                throw new RuntimeException('Invalid Composer require declaration: '.$coordinates[$member]['manifest']);
+            }
+            foreach ($requires as $name => $constraint) {
+                if (! is_string($name) || ! is_string($constraint)) {
+                    throw new RuntimeException('Invalid Composer require entry: '.$coordinates[$member]['manifest']);
+                }
+                $candidates = array_keys($identities[$name] ?? []);
+                if ($candidates === []) {
+                    continue;
+                }
+                sort($candidates, SORT_STRING);
+                $dependencies[$name] = [
+                    'constraint' => $constraint,
+                    'candidates' => $candidates,
+                    'status' => count($candidates) === 1 ? 'declared-candidate' : 'ambiguous-candidates',
+                ];
+            }
+            ksort($dependencies, SORT_STRING);
+            $graph[$member] = $dependencies;
+        }
+        ksort($graph, SORT_STRING);
+
+        return $graph;
+    }
+
+    /** @param list<string> $members */
+    public static function memberForPath(string $path, array $members): string
+    {
+        $match = '.';
+        foreach ($members as $member) {
+            if ($member !== '.' && ($path === $member || str_starts_with($path, $member.'/')) && ($match === '.' || strlen($member) > strlen($match))) {
+                $match = $member;
+            }
+        }
+
+        return $match;
+    }
+
+    /**
+     * @param  list<array{namespace: string, path: string, application: bool}>  $sources
+     * @return array<string, list<string>>
+     */
+    public function workspaceDomains(array $sources): array
+    {
+        $members = $this->memberDirectories();
+        $extra = $this->manifestObject()->extra ?? null;
+        $dune = $extra instanceof stdClass ? ($extra->dune ?? null) : null;
+        $workspace = $dune instanceof stdClass ? ($dune->workspace ?? null) : null;
+        if (! $workspace instanceof stdClass || ! property_exists($workspace, 'domains')) {
+            return ['default' => $members];
+        }
+
+        $declared = $workspace->domains;
+        if (! $declared instanceof stdClass || get_object_vars($declared) === []) {
+            throw new RuntimeException('Composer extra.dune.workspace.domains must be a nonempty object.');
+        }
+        $domains = [];
+        $assigned = [];
+        foreach (get_object_vars($declared) as $domain => $directories) {
+            if (! is_string($domain) || preg_match('/^[A-Za-z][A-Za-z0-9_-]*$/D', $domain) !== 1 || ! is_array($directories) || ! array_is_list($directories) || $directories === []) {
+                throw new RuntimeException('Invalid workspace deployment domain: '.$domain);
+            }
+            $seen = [];
+            $normalized = [];
+            foreach ($directories as $directory) {
+                if (! is_string($directory) || ! in_array($directory, $members, true) || isset($seen[$directory])) {
+                    throw new RuntimeException('Unknown or duplicate member in workspace deployment domain: '.$domain);
+                }
+                $seen[$directory] = true;
+                $assigned[$directory] = true;
+                $normalized[] = $directory;
+            }
+            sort($normalized, SORT_STRING);
+            $domains[$domain] = $normalized;
+        }
+        foreach ($members as $member) {
+            $required = $member !== '.' || $this->isLaravelApplication() || array_any($sources, static fn (array $source): bool => self::memberForPath($source['path'], $members) === '.');
+            if ($required && ! isset($assigned[$member])) {
+                throw new RuntimeException('Workspace member has no deployment domain: '.$member);
+            }
+        }
+        ksort($domains, SORT_STRING);
+
+        return $domains;
     }
 
     /** @return array<string, list<string>> */
@@ -156,28 +362,20 @@ final readonly class Project
         return $byManifest;
     }
 
-    public function usesExternalCi(): bool
-    {
-        $manifest = $this->manifest();
-        $extra = $manifest['extra'] ?? [];
-        $dune = is_array($extra) ? ($extra['dune'] ?? []) : null;
-        $mode = is_array($dune) ? ($dune['ci'] ?? 'managed') : null;
-        if (! in_array($mode, ['managed', 'external'], true)) {
-            throw new RuntimeException('Composer extra.dune.ci must be managed or external.');
-        }
-
-        return $mode === 'external';
-    }
-
     /** @return list<string> */
     public function developmentDependencyErrors(): array
     {
         $manifests = $this->manifestPaths();
         $errors = [];
         foreach ($manifests as $path) {
-            $require = $this->manifest($path)['require'] ?? [];
+            $manifest = $this->manifest($path);
+            $require = $manifest['require'] ?? [];
             if (is_array($require) && isset($require['aiarmada/dune'])) {
-                $errors[] = $path.' [development-only] Move aiarmada/dune from require to require-dev.';
+                $errors[] = $path.' [development-only] Move aiarmada/dune to workspace root require-dev.';
+            }
+            $dev = $manifest['require-dev'] ?? [];
+            if ($path !== 'composer.json' && is_array($dev) && isset($dev['aiarmada/dune'])) {
+                $errors[] = $path.' [development-only] Install aiarmada/dune once in workspace root require-dev.';
             }
         }
 
@@ -203,7 +401,8 @@ final readonly class Project
     public function sources(): array
     {
         $manifests = $this->manifestPaths();
-        $application = $this->applicationDirectory();
+        $members = array_map(dirname(...), $manifests);
+        $coordinates = $this->memberCoordinates($members);
         $sources = [];
         $entries = [];
         $databaseMappings = [];
@@ -235,11 +434,15 @@ final readonly class Project
                 if (! is_string($namespace) || $namespace === '' || preg_match('/^(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+$/D', $namespace) !== 1) {
                     throw new RuntimeException('Dune requires a nonempty canonical PSR-4 namespace: '.$file);
                 }
-                if (($file === 'composer.json' || ($application !== null && $file === $application.'/composer.json')) && in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
+                if (in_array($namespace, ['Database\\Factories\\', 'Database\\Seeders\\'], true)) {
                     $expected = $namespace === 'Database\\Factories\\' ? 'database/factories' : 'database/seeders';
                     $allowed = [$expected, $expected.'/'];
-                    if ($file === 'composer.json' && $application !== null && $application !== '') {
-                        array_push($allowed, $application.'/'.$expected, $application.'/'.$expected.'/');
+                    if ($file === 'composer.json') {
+                        foreach ($coordinates as $member => $coordinate) {
+                            if ($member !== '.' && $coordinate['application']) {
+                                array_push($allowed, $member.'/'.$expected, $member.'/'.$expected.'/');
+                            }
+                        }
                     }
                     if (! is_string($paths) || ! in_array($paths, $allowed, true) || $this->hasSymlink($prefix.rtrim($paths, '/'))) {
                         throw new RuntimeException('Noncanonical Laravel database namespace mapping: '.$namespace);
@@ -255,17 +458,18 @@ final readonly class Project
                     if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $relative) === 1 || str_contains($relative, '\\')) {
                         throw new RuntimeException('Excluded or noncanonical PSR-4 source path: '.$relative);
                     }
-                    if (preg_match('~^(?:packages/[^/]+/)?tests(?:/|$)~i', $this->auxiliaryPath($relative))) {
+                    if (preg_match('~^tests(?:/|$)~i', self::memberRelativePath($relative, $members))) {
                         $testMappings[] = 'Move test namespace '.$namespace.' to autoload-dev: '.$file.' ('.$relative.').';
 
                         continue;
                     }
                     if (preg_match('~^(.+)\\\\Database\\\\(Factories|Seeders)\\\\$~D', $namespace, $databaseMatch) === 1) {
                         $directory = 'database/'.strtolower($databaseMatch[2]);
-                        if (! preg_match('~^(packages/[^/]+/)?'.preg_quote($directory, '~').'$~D', $relative, $location) || $this->hasSymlink($relative)) {
+                        if (self::memberRelativePath($relative, $members) !== $directory || $this->hasSymlink($relative)) {
                             throw new RuntimeException('Noncanonical package database namespace mapping: '.$namespace);
                         }
-                        $package = $location[1] ?? '';
+                        $member = self::memberForPath($relative, $members);
+                        $package = $member === '.' ? '' : $member.'/';
                         if (! is_file($this->root.'/'.$package.'composer.json') || $this->hasSymlink($package.'composer.json')) {
                             throw new RuntimeException('Database namespace has no local package manifest: '.$namespace);
                         }
@@ -276,13 +480,15 @@ final readonly class Project
                     if ($this->hasSymlink($relative)) {
                         throw new RuntimeException('Symlinked PSR-4 source path: '.$relative);
                     }
-                    if (is_dir($this->root.'/'.$relative)) {
-                        $real = realpath($this->root.'/'.$relative);
-                        if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
-                            throw new RuntimeException('Source path escapes project: '.$relative);
-                        }
-                        $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];
+                    if (! is_dir($this->root.'/'.$relative)) {
+                        throw new RuntimeException('Missing or non-directory PSR-4 source path: '.$relative.' ('.$file.').');
                     }
+                    $real = realpath($this->root.'/'.$relative);
+                    if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
+                        throw new RuntimeException('Source path escapes project: '.$relative);
+                    }
+                    $member = self::memberForPath($relative, $members);
+                    $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $coordinates[$member]['application']];
                 }
             }
         }
@@ -297,7 +503,7 @@ final readonly class Project
 
         $sources = array_values(array_unique($sources, SORT_REGULAR));
         foreach ($databaseMappings as $mapping) {
-            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && ($mapping['package'] === '' ? ! str_starts_with($source['path'], 'packages/') : str_starts_with($source['path'], $mapping['package'])));
+            $covered = array_any($sources, static fn (array $source): bool => $source['namespace'] === $mapping['namespace'] && (self::memberForPath($source['path'], $members) === ($mapping['package'] === '' ? '.' : rtrim($mapping['package'], '/'))));
             if (! $covered) {
                 throw new RuntimeException('Database namespace has no matching capability source: '.$mapping['namespace']);
             }
@@ -310,26 +516,20 @@ final readonly class Project
             }
             $namespaces[$path] = $source['namespace'];
         }
-        foreach ($namespaces as $path => $namespace) {
-            foreach ($namespaces as $otherPath => $otherNamespace) {
+        foreach (array_keys($namespaces) as $path) {
+            foreach (array_keys($namespaces) as $otherPath) {
                 if ($path === $otherPath) {
                     continue;
                 }
                 if (str_starts_with($path, $otherPath.'/')) {
                     throw new RuntimeException('Overlapping PSR-4 source roots: '.$otherPath.' and '.$path);
                 }
-                if (strcasecmp($namespace, $otherNamespace) === 0) {
-                    throw new RuntimeException('Ambiguous PSR-4 namespace across source roots: '.$namespace);
-                }
             }
         }
-        $applicationSource = $application === null ? null : ltrim($application.'/app', '/');
-        if ($applicationSource !== null && ($namespaces[$applicationSource] ?? null) !== 'App') {
-            throw new RuntimeException('Laravel applications require the App namespace mapped to app/.');
-        }
+        new WorkspaceContexts($this, $sources, $coordinates)->assertUnambiguous($sources, $members);
         foreach ($entries as $entry) {
             $path = $entry['path'];
-            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache(?:/|$)~', $this->auxiliaryPath($path)) === 1) {
+            if (preg_match('~(^|/)(vendor|node_modules|\.|\.git)(/|$)~', $path) === 1 || preg_match('~^bootstrap/cache(?:/|$)~', self::memberRelativePath($path, $members)) === 1) {
                 throw new RuntimeException('Excluded directory in production autoload '.$entry['kind'].': '.$path);
             }
             $covered = array_any($sources, static fn (array $source): bool => $path === $source['path'] || str_starts_with($path, $source['path'].'/'));
@@ -345,7 +545,7 @@ final readonly class Project
                     if ($item->isLink()) {
                         throw new RuntimeException('Symlinked entry in production autoload classmap: '.$itemPath);
                     }
-                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^(?:packages/[^/]+/)?bootstrap/cache$~D', $this->auxiliaryPath($itemPath)) === 1)) {
+                    if ($item->isDir() && (in_array($item->getFilename(), ['vendor', 'node_modules', '.git'], true) || preg_match('~^bootstrap/cache$~D', self::memberRelativePath($itemPath, $members)) === 1)) {
                         throw new RuntimeException('Excluded directory in production autoload classmap: '.$itemPath);
                     }
                     if ($item->isFile() && (in_array(strtolower($item->getExtension()), ['inc', 'hh'], true) || str_ends_with(strtolower($item->getFilename()), '.blade.php'))) {
@@ -436,11 +636,11 @@ final readonly class Project
         }
         $files = [];
         $directory = new RecursiveDirectoryIterator($this->root.'/'.$path, RecursiveDirectoryIterator::SKIP_DOTS);
-        $application = $this->applicationDirectory();
-        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($application): bool {
+        $members = $this->memberDirectories();
+        $filter = new RecursiveCallbackFilterIterator($directory, function (SplFileInfo $file) use ($members): bool {
             $relative = substr(str_replace('\\', '/', $file->getPathname()), strlen($this->root) + 1);
-            $local = $application !== null && $application !== '' && str_starts_with($relative, $application.'/') ? substr($relative, strlen($application) + 1) : $relative;
-            if (preg_match('~^(?:packages/[^/]+/)?(?:vendor|node_modules|bootstrap/cache)$~D', $local) === 1) {
+            $local = self::memberRelativePath($relative, $members);
+            if (preg_match('~^(?:vendor|node_modules|bootstrap/cache)$~D', $local) === 1) {
                 return false;
             }
             if ($file->isLink()) {

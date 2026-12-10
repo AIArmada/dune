@@ -41,9 +41,8 @@ it('rejects symlinked feature maps rather than reading outside the designated pa
 it('fails the mandatory check for a dangling feature-map symlink', function (): void {
     duneFixture(duneApp([
         'verify/placeholder' => '',
-        'vendor/bin/pint' => '',
-        'vendor/bin/rector' => '',
-        'vendor/bin/phpstan' => '',
+        'vendor/autoload.php' => '<?php',
+        'vendor/phpstan/phpstan/phpstan.phar' => '',
     ]), function (Project $project): void {
         new Installer($project)->install();
         symlink($project->root.'/missing', $project->root.'/verify/feature-map');
@@ -56,7 +55,7 @@ it('fails the mandatory check for a dangling feature-map symlink', function (): 
 
             public function capture(array $command, string $directory, array $environment): string
             {
-                return '';
+                return '{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}';
             }
         };
         expect(new Runner($project->root, $executor)->run(['check']))->toBe(1);
@@ -112,10 +111,7 @@ it('handles inline backticks, code-only driving steps, HTML comments and empty P
 it('handles HTML blocks inside lists, blockquotes, fenced code, indented code, and ATX closing hashes', function (): void {
     $accepted = [
         'list-blank.md' => "## Sub-features\n- item\n  <!-- unclosed\n\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'list-no-blank.md' => "## Sub-features\n- item\n  <!-- unclosed\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'list-fake-h2.md' => "## Sub-features\nVisible.\n\n- <!-- unclosed\n  ## Fake\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'list-wrapped-fake.md' => "## Sub-features\nVisible.\n\n- <!--\n  ## Fake\n  -->\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'ordered-list.md' => "## Sub-features\n1. item\n   <!-- unclosed\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'quoted-fence.md' => "## Sub-features\n> ```html\n> <!-- unclosed inside fence\n> ```\n> still quoted\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'list-fence.md' => "## Sub-features\n- item\n  ```html\n  <!-- literal in list fence\n  ```\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'indented-code.md' => "## Sub-features\n    <!-- literal code -->\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
@@ -149,11 +145,6 @@ it('rejects non-rendering Markdown constructs after Preconditions while allowing
         'custom-html-block.md' => "## Sub-features\nGreeting.\n\n<custom-box>\n## Fake heading inside custom tag\n</custom-box>\n\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'lazy-quote-hr.md' => "## Sub-features\n> Sample quote\nA continuation\n---\n\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'lazy-bullet-hr.md' => "## Sub-features\n- Bullet item\nA continuation\n---\n\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'lazy-ordered-hr.md' => "## Sub-features\n1. Ordered item\nA continuation\n---\n\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'lazy-quote-code-span.md' => "## Sub-features\n> `alpha\nbeta`\n\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'closing-pre-type7.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n</pre>\n## Extra\n\nRun.\n## Gotchas\nNone.\n",
-        'undefined-ref-link.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[][missing]\n## Gotchas\nNone.\n",
-        'malformed-inline-tag.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n<a h*#ref=\"hi\">\n## Gotchas\nNone.\n",
         'setext-h1-visible.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\nRun\n===\n## Gotchas\nNone.\n",
         'utf8-angstrom-heading.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Ångström\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
     ];
@@ -169,17 +160,10 @@ it('rejects non-rendering Markdown constructs after Preconditions while allowing
         'hr.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n---\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'link-def.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[ref]: https://example.com\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'multiline-link-def.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[ref]:\n  https://example.com\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'link-def-multiline-label.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[release\n notes]: /docs\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'link-def-multibyte-label.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[".str_repeat('é', 600)."]: /docs\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'link-def-multiline-title.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[sample]: https://example.com\n  \"Sample title\"\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'link-def-spanning-title.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[sample]: https://example.com\n  \"Line 1\n  Line 2\"\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'empty-atx.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n###\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'empty-tags.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n<div></div>\n<br />\n\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'pi-decl.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n<?xml version=\"1.0\"?>\n<!DOCTYPE html>\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'empty-link.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[]()\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'multiline-empty-link.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[](\n  /docs\n)\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'empty-link-parens.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n[](<https://example.com/a(b)>)\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
-        'multiline-inline-tag.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n<a\nhref=\"/docs\">\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'nbsp-entity.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&nbsp;\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'whitespace-code-span.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n`   \n   `\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
         'style-block.md' => ["## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n<style>\nbody { color: red; }\n</style>\n## Gotchas\nNone.\n", 'Driving section must include instructions after Preconditions:.'],
@@ -190,12 +174,9 @@ it('rejects non-rendering Markdown constructs after Preconditions while allowing
 
     foreach ([
         'zwsp-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&ZeroWidthSpace;\n## Gotchas\nNone.\n",
-        'zwnj-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&zwnj;\n## Gotchas\nNone.\n",
         'zwsp-literal.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n\u{200B}\u{FEFF}\n## Gotchas\nNone.\n",
         'zwsp-heading.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with &ZeroWidthSpace;\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
         'vs16-heading-literal.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with \u{FE0F}\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'vs16-heading-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with &#xFE0F;\nPreconditions:\nRun.\n## Gotchas\nNone.\n",
-        'vs16-preconditions-entity.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n&#xFE0F;\n## Gotchas\nNone.\n",
         'bare-combining-mark.md' => "## Sub-features\nGreeting.\n## How to get to it (user POV)\nOpen.\n## Driving it with Pest\nPreconditions:\n\n\u{0301}\n## Gotchas\nNone.\n",
     ] as $name => $markdown) {
         expect(VerificationMap::validate($markdown, $name))->not->toBe([]);

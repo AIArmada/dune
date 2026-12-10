@@ -1,6 +1,6 @@
 # Application Development
 
-Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `vendor/bin/dune ci` and applicable behavioral/no-dev verification gates.
 
 For standard Laravel applications (`artisan` is a regular file in the repository root), Dune scaffolds a lightweight modular layout under `app/` so features stay decoupled while using standard Laravel routing, Eloquent, service providers, and Artisan caching.
 
@@ -8,49 +8,46 @@ For standard Laravel applications (`artisan` is a regular file in the repository
 
 ## Initial setup
 
-Preview the runtime scaffold first, apply it, and register `PlatformServiceProvider` once:
+Preview and optionally create a feature and ordinary Laravel provider:
 
 ```sh
-vendor/bin/dune scaffold:app
-vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature app Orders
 vendor/bin/dune scaffold:feature app Orders --apply
 ```
 
-Register `App\Platform\PlatformServiceProvider` in `bootstrap/providers.php`:
+Register the provider in `bootstrap/providers.php` alongside the existing providers, or register it from an existing application service provider:
 
 ```php
 <?php
 
-declare(strict_types=1);
-
 return [
-    App\Platform\PlatformServiceProvider::class,
+    App\Providers\AppServiceProvider::class,
+    App\Features\Orders\FeatureServiceProvider::class,
 ];
 ```
 
-> **Important:** Register only `PlatformServiceProvider` in `bootstrap/providers.php`. Never manually register individual `App\Features\*\FeatureServiceProvider` classes there—`PlatformServiceProvider` discovers and boots them cleanly via `FeatureCatalog`.
+Keep existing host-wide settings in your application's own providers, including destructive-command protection, date configuration, and Eloquent strictness where used. The feature manifest is not used for boot or registration. Existing native providers need not be regenerated.
 
 ---
 
 ## Anatomy of an application feature
 
-Create only the subdirectories each feature actually uses:
+Create only the subdirectories each feature actually uses. The following is an illustrative organization, not a mandatory layer or write-placement rule:
 
 ```text
 app/
-├── Platform/                        # Scaffolded catalog, module base, CLI commands
 ├── Features/
 │   └── Orders/
-│       ├── feature.json             # Resource ownership & extensions manifest
+│       ├── feature.json             # Development ownership and public metadata
 │       ├── FeatureServiceProvider.php
-│       ├── Api/                     # Public immutable DTOs, interfaces, enums
-│       ├── Actions/                 # Concrete final readonly use-cases & transactions
-│       ├── Persistence/             # Dedicated table/store write helpers
-│       ├── Queries/                 # Read-only queries
-│       ├── Models/                  # Final Eloquent models with literal owned tables
+│       ├── Api/                     # Public contracts and domain values
+│       ├── Actions/                 # Use-cases & transactions
+│       ├── Persistence/             # Optional table/store write helpers
+│       ├── Queries/                 # Query-oriented code
+│       ├── Models/                  # Native Eloquent models
 │       ├── EntryPoints/             # HTTP controllers, Jobs, Console, Livewire/Filament
 │       ├── Routes/                  # web.php, api.php, console.php
-│       ├── Extensions/              # Extensions bound to manifest slots
+│       ├── Extensions/              # Optional native extension implementations
 │       └── Config/                  # Feature-owned config files
 ├── Host/                            # External SDK, HTTP, OS, filesystem adapters
 └── Shared/Contracts/                # Shared cross-cutting interfaces & values
@@ -62,7 +59,7 @@ app/
 
 ### HTTP routes
 
-Every HTTP route inside an application feature belongs under `Features/<Name>/Routes/` inside a same-file closure group declaring non-empty `middleware`, `prefix` (`/` is allowed for root routes), and `name` / `as`:
+Register HTTP routes with native Laravel. A feature-local route file and a grouped prefix are useful options, not mandatory architectural shapes. For example:
 
 ```php
 <?php
@@ -80,11 +77,11 @@ Route::middleware(['web'])
     });
 ```
 
-If you use array syntax (`Route::group([...], ...)`), Laravel uses `'as'` (not `'name'`) as the route-name prefix key. If you use `->withoutMiddleware(...)` on an inner route, valid non-empty middleware must still remain on the route (on Laravel 13.45+, excluding `'Stamp'` or `Stamp::class` strips parameterized variants like `'Stamp:arg'`, whereas Laravel 13.0 retained parameterized entries; Dune applies the stricter 13.45+ check conservatively across Laravel 13.x, while excluding `'Stamp:other'` leaves `'Stamp:live'` active). Static `route-group` checks literal declarations rather than expanding runtime middleware groups; `vendor/bin/dune routes:snapshot` captures resolved routes (hooking `artisan route:list --json -vv` via `auto_prepend_file` so `artisan` bootstrap state is preserved and `HttpKernel` expands `withMiddleware()` groups) for `routes:compare` without failing on empty stacks itself, while `vendor/bin/dune cache:check` verifies uncached-vs-cached route parity with `HttpKernel` resolved and rejects empty resolved middleware on routes matching project namespaces, source/route paths, or recorded project registration or handler provenance (including project `Route::redirect`/`Route::view`, `routes/` closures, nested-host sibling package closures, and project routes using vendor controllers). Instrumented capture requires a readable, non-symlinked, schema-valid provenance document with distinct registration and handler origins and exact route-signature multiplicity; missing, stale, incomplete or unresolved registration evidence fails closed. Genuine vendor routes and framework health checks remain exempt, not custom project routes at `/up`. `routes:compare` and `cache:check` establish route identity and middleware parity, not full behavioral equivalence.
+Laravel resolves route attributes, middleware and groups at runtime. Preserve the existing registration, authorization and middleware behavior. `vendor/bin/dune routes:snapshot` captures resolved route identity for `routes:compare`; the existing `cache:check` compares cached and uncached route identity and resolved middleware order. Neither establishes full behavioral equivalence; verify access control and route behavior with consumer tests.
 
 ### Console commands and schedules
 
-Generated `App\Platform\FeatureModule::boot()` automatically loads `Routes/web.php`, `Routes/api.php`, and (when `$this->app->runningInConsole()` is true) `Routes/console.php`. Simply create `Features/<Name>/Routes/console.php`—do **not** require `Routes/console.php` again inside `FeatureServiceProvider::boot()` (which would register commands and schedules twice) and never load it with `loadRoutesFrom()`. Inside `Routes/console.php`, write Artisan closure commands as **non-static** closures so Laravel 13's `ClosureCommand` can bind `$this` cleanly:
+Use ordinary Laravel provider methods to load feature routes (for example `$this->loadRoutesFrom(__DIR__.'/Routes/web.php')`). If the feature has console routes, require them once from a native provider when `$this->app->runningInConsole()` is true, or use the application's existing console registration. Do not use HTTP route caching to register console commands. Laravel closure commands that bind `$this` use non-static closures:
 
 ```php
 <?php
@@ -107,11 +104,11 @@ Schedule::command('orders:prune')->daily();
 
 ## Caching, parity, and verification
 
-The generated `PlatformServiceProvider` registers `platform:cache` and `platform:clear`, which integrate automatically into `php artisan optimize` and `php artisan optimize:clear`.
+Use Laravel's native `php artisan optimize` and `php artisan optimize:clear`. Dune's development-time cache check compares native routes and middleware without a custom cache.
 
 Before deploying or finishing significant refactors, verify:
 1. Feature route and cache parity (`vendor/bin/dune cache:check`).
-2. Strict checks and test suite (`composer ci`).
+2. Strict checks and test suite (`vendor/bin/dune ci`).
 3. Production install without dev packages (`composer install --no-dev --optimize-autoloader --classmap-authoritative`).
 
-Next: [Resource ownership](resource-ownership.md) · [Scaffolding](scaffolding.md) · [Testing and CI](testing-and-ci.md)
+Next: [Resource ownership](resource-ownership.md) · [CLI reference](cli-reference.md) · [Testing and CI](testing-and-ci.md)

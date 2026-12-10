@@ -16,7 +16,7 @@ it('installs agent context without Boost and preserves consumer instructions', f
         $installer->install();
         $guidelines = file_get_contents($project->root.'/AGENTS.md');
         expect($guidelines)->toStartWith("# Project policy\n\nKeep consumer instructions.\n")
-            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->', 'Composer require alone does not publish agent context', 'composer ci', 'bootstrap-and-conversion.md', 'Agent-first: minimize architectural ambiguity', 'One canonical path per responsibility')
+            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->', 'Composer require alone does not publish agent context', 'vendor/bin/dune ci', 'bootstrap-and-conversion.md', 'Agent-first: minimize architectural ambiguity', 'One canonical path per responsibility')
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/bootstrap-and-conversion.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'))
@@ -200,7 +200,7 @@ it('preflights every managed ancestor before modifying any file', function (stri
             ->and(file_exists($root.'/.dune/phpstan.neon'))->toBeFalse()
             ->and(file_exists($root.'/AGENTS.md'))->toBeFalse();
     });
-})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.agents/skills/dune-development/references', '.dune', '.github/workflows']);
+})->with(['.agents', '.agents/skills', '.agents/skills/dune-development', '.agents/skills/dune-development/references', '.dune']);
 
 it('requires actual Composer JSON objects and lists', function (string $extra): void {
     duneFixture(duneApp([
