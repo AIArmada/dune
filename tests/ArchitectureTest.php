@@ -1716,7 +1716,7 @@ it('accepts native configurable table targets in modular packages before write a
 
 it('scans an explicitly configured nested Laravel host alongside monorepo packages', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host","ci":"external"}}}',
+        'composer.json' => '{"name":"example/monorepo","extra":{"dune":{"application":"host"}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\Ledger; final class Thing {}',
         'host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"App\\\\":"app/","Database\\\\Factories\\\\":"database/factories/"}}}',
@@ -3650,6 +3650,8 @@ it('recognizes literal SQL mutation targets without claiming physical connection
         ->and(SqlSafety::literalMutationTable('DELETE FROM "Invoices" WHERE id = ?;'))->toBe('Invoices')
         ->and(SqlSafety::literalMutationTable('DELETE FROM invoices'))->toBe('invoices')
         ->and(SqlSafety::literalMutationTable('DELETE FROM ONLY invoices'))->toBeNull()
+        ->and(SqlSafety::literalMutationTable('DELETE FROM INVOICES'))->toBeNull()
+        ->and(SqlSafety::literalMutationTable('DELETE FROM db.schema.invoices'))->toBeNull()
         ->and(SqlSafety::literalMutationTable('DELETE FROM invoices; DELETE FROM entries'))->toBeNull()
         ->and(SqlSafety::literalMutationTable('WITH changed AS (DELETE FROM invoices RETURNING id) SELECT * FROM changed'))->toBeNull()
         ->and(SqlSafety::literalMutationTable("DELETE FROM invoices WHERE name = 'unclosed"))->toBeNull()

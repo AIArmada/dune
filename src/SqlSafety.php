@@ -177,7 +177,10 @@ final class SqlSafety
             if ($token['type'] === 'WORD' && in_array($token['value'], ['ONLY', 'SET', 'WHERE', 'FROM', 'INTO', 'VALUES', 'SELECT', 'DEFAULT', 'RETURNING', 'USING'], true)) {
                 return null;
             }
-            $identifier = $token['type'] === 'WORD' ? strtolower($token['value']) : ($token['identifier'] ?? '');
+            $identifier = $token['identifier'] ?? '';
+            if ($token['type'] === 'WORD' && $identifier !== strtolower($identifier)) {
+                return null;
+            }
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $identifier) !== 1) {
                 return null;
             }
@@ -186,8 +189,11 @@ final class SqlSafety
             if (($tokens[$index]['type'] ?? null) !== 'OTHER' || $tokens[$index]['value'] !== '.') {
                 break;
             }
+            if (count($parts) === 2) {
+                return null;
+            }
             $index++;
-        } while (count($parts) < 2);
+        } while (true);
 
         $next = $tokens[$index] ?? null;
         $valid = match ($operation) {
@@ -445,7 +451,7 @@ final class SqlSafety
                 continue;
             }
             if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*/', substr($sql, $index), $wordMatch) === 1) {
-                $tokens[] = ['type' => 'WORD', 'value' => strtoupper($wordMatch[0])];
+                $tokens[] = ['type' => 'WORD', 'value' => strtoupper($wordMatch[0]), 'identifier' => $wordMatch[0]];
                 $index += strlen($wordMatch[0]);
 
                 continue;

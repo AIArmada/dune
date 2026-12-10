@@ -17,7 +17,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
    ```
 
 2. **Normalize Composer autoloading and install Dune.**
-   - Move test namespaces (`Tests\*`) into `autoload-dev`, move helpers into scanned PSR-4 roots, and set `extra.dune.application` / `extra.dune.ci` if converting a monorepo.
+   - Move test namespaces (`Tests\*`) into `autoload-dev`, move helpers into scanned PSR-4 roots, and declare additional workspace members and deployment domains when converting a monorepo. Configure the nested application when applicable; retain consumer-owned CI scripts and workflows.
    - Preview and run installer:
      ```sh
      vendor/bin/dune install --dry-run
@@ -28,7 +28,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 
 3. **Create development feature metadata and retain native providers.**
    Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
-   - Fix any duplicate `table:*` or `store:*` ownership claims across features/packages.
+   - Fix duplicate `table:*` or `store:*` ownership claims within each deployment domain.
    - Declare each logical resource once in the owning feature's `owns` list; use exact intentional public exports.
    - Preserve existing native registration or register ordinary feature providers through Laravel's application and package providers.
 
