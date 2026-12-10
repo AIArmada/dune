@@ -15,6 +15,9 @@ Read [adoption protocol](references/bootstrap-and-conversion.md) in full. Compos
 
 One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md` when rules conflict.
 
+
+Use `vendor/bin/dune diagnose --json` for current structured findings and `vendor/bin/dune explain <diagnostic-id>` for an exact finding. Use `--feature=<name>` or `--rule=<id>` only to select output; unselected findings still fail the command. Follow the reported remediation and preservation requirements, never invent ownership, and resolve blocked checks before claiming conformance. Diagnostics are not a substitute for the full CI gate.
+
 ## 3. Hard invariants
 
 - **Layers**: `Api/` (immutable), `Actions/` (final readonly, transactions), `Persistence/` (writes), `Models/` (final, literal table; declared lifecycle; no touches/retargeting), `Host/`/`Drivers/` (external I/O).

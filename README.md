@@ -69,6 +69,8 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 
 ## Commands
 
+Run `vendor/bin/dune diagnose --json` for deterministic, context-aware architectural and PHPStan findings. Use `vendor/bin/dune explain <diagnostic-id>` to inspect an exact live finding. Diagnostics include canonical remediation, examples, forbidden workarounds, preservation requirements and catalog-verified ownership where available. They do not replace `composer ci`.
+
 For a known ownership diagnostic, run `vendor/bin/dune inventory table:invoices` (substitute the reported resource). The same catalog used by enforcement returns its owner, manifest and sorted writers; no source-tree search or Laravel boot is required.
 
 Run via `vendor/bin/dune <command>`:

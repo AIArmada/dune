@@ -3706,3 +3706,76 @@ PHP;
         }
     });
 })->with([false, true]);
+
+
+it('publishes remediation guidance for every active Dune rule', function (): void {
+    expect(array_keys(\AIArmada\Dune\DiagnosticRules::POLICIES))->toEqualCanonicalizing(array_keys(Architecture::RULES));
+    foreach (\AIArmada\Dune\DiagnosticRules::POLICIES as $policy) {
+        expect($policy['remediation'])->not->toBeEmpty()
+            ->and($policy['correct_example'])->not->toBeEmpty()
+            ->and($policy['incorrect_example'])->not->toBeEmpty()
+            ->and($policy['forbidden'])->not->toBeEmpty();
+    }
+});
+
+it('reports structured architecture findings and does not let filters hide failures', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; final class Issue {}',
+    ]), function (Project $project): void {
+        $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune'];
+        $process = new Process([...$command, 'diagnose', '--json', '--architecture-only', '--rule=action-shape'], $project->root);
+        expect($process->run())->toBe(1);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $finding = $report['findings'][0];
+        expect($report['schema'])->toBe(1)
+            ->and($report['scope'])->toBe('architecture-only')
+            ->and($report['status'])->toBe('violations')
+            ->and($finding['rule'])->toBe('action-shape')
+            ->and($finding['file'])->toBe('app/Features/Billing/Actions/Issue.php')
+            ->and($finding['feature'])->toBe('App\Features\Billing')
+            ->and($finding['manifest'])->toBe('app/Features/Billing/feature.json')
+            ->and($finding['auto_fixable'])->toBeFalse();
+        $explain = new Process([...$command, 'explain', $finding['id'], '--architecture-only'], $project->root);
+        expect($explain->run())->toBe(1)
+            ->and(json_decode($explain->getOutput(), true, 512, JSON_THROW_ON_ERROR)['findings'])->toBe([$finding]);
+        $filtered = new Process([...$command, 'diagnose', '--architecture-only', '--feature=Unknown'], $project->root);
+        expect($filtered->run())->toBe(1)
+            ->and(json_decode($filtered->getOutput(), true, 512, JSON_THROW_ON_ERROR)['selected_findings'])->toBe(0);
+    });
+});
+
+it('enriches PHPStan ownership findings from the catalog without inventing owners', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $diagnostics = new \AIArmada\Dune\Diagnostics($project, new \AIArmada\Dune\CatalogSet($project));
+        $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
+        $json = json_encode([
+            'totals' => ['errors' => 0, 'file_errors' => 2],
+            'files' => [$path => ['errors' => 2, 'messages' => [
+                ['message' => 'Unregistered durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing; authorized writers: App\Features\Billing\Actions\Issue. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner'],
+                ['message' => 'Unregistered durable mutation of an unresolved resource.', 'line' => 4, 'identifier' => 'architecture.writeOwner'],
+            ]]],
+            'errors' => [],
+        ], JSON_THROW_ON_ERROR);
+        $result = $diagnostics->phpstan($json, 1);
+        expect($result['blockers'])->toBe([])
+            ->and($result['findings'][0]['resources'][0]['owner']['writers'])->toBe(['App\Features\Billing\Actions\Issue'])
+            ->and($result['findings'][0]['resolution'])->toBe('use_declared_writer')
+            ->and($result['findings'][1]['resources'])->toBe([])
+            ->and($result['findings'][1]['resolution'])->toBe('ownership_proof_required');
+        expect(fn () => $diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":1}}', 1))->toThrow(RuntimeException::class);
+        expect($diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":0}}', 1)['blockers'])->not->toBeEmpty();
+    });
+});
+
+it('reports a blocked catalog without declaring architecture or ownership clean', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; abstract class Issue {}',
+    ]), function (Project $project): void {
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(2);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('blocked')
+            ->and($report['checks'])->not->toContain('architecture', 'phpstan')
+            ->and(array_column($report['blockers'], 'check'))->toContain('catalog', 'architecture', 'phpstan');
+    });
+});

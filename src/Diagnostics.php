@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+namespace AIArmada\Dune;
+
+use RuntimeException;
+
+final readonly class Diagnostics
+{
+    public function __construct(private Project $project, private ?CatalogSet $catalogs) {}
+
+    /**
+     * @param  list<string>  $messages
+     * @return list<array<string, mixed>>
+     */
+    public function architecture(array $messages): array
+    {
+        $findings = [];
+        foreach ($messages as $message) {
+            if (preg_match('~^(.+?)(?::([0-9]+))? \[([a-zA-Z][a-zA-Z0-9.-]+)\] (.+)$~sD', $message, $parts) !== 1) {
+                throw new RuntimeException('Unrecognized architecture diagnostic: '.$message);
+            }
+            $findings[] = $this->finding('architecture', $parts[3], $parts[1], $parts[2] === '' ? null : (int) $parts[2], $parts[4]);
+        }
+
+        return $findings;
+    }
+
+    /** @return array{findings: list<array<string, mixed>>, blockers: list<string>} */
+    public function phpstan(string $json, int $exit): array
+    {
+        $report = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        if (! is_array($report) || ! is_array($report['files'] ?? null) || ! is_array($report['errors'] ?? null) || ! is_array($report['totals'] ?? null)) {
+            throw new RuntimeException('Invalid PHPStan JSON report.');
+        }
+        $findings = [];
+        $blockers = [];
+        foreach ($report['errors'] as $error) {
+            if (! is_string($error)) {
+                throw new RuntimeException('Invalid PHPStan global diagnostic.');
+            }
+            $blockers[] = $error;
+        }
+        foreach ($report['files'] as $file => $entry) {
+            if (! is_string($file) || ! is_array($entry) || ! is_array($entry['messages'] ?? null)) {
+                throw new RuntimeException('Invalid PHPStan file report.');
+            }
+            $count = 0;
+            foreach ($entry['messages'] as $message) {
+                if (! is_array($message) || ! is_string($message['message'] ?? null)) {
+                    throw new RuntimeException('Invalid PHPStan diagnostic.');
+                }
+                $rule = $message['identifier'] ?? 'phpstan.unidentified';
+                $line = $message['line'] ?? null;
+                if (! is_string($rule) || ($line !== null && ! is_int($line))) {
+                    throw new RuntimeException('Invalid PHPStan diagnostic identity.');
+                }
+                $findings[] = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                $count++;
+            }
+            if (($entry['errors'] ?? null) !== $count) {
+                throw new RuntimeException('PHPStan file diagnostic count mismatch.');
+            }
+        }
+        if (($report['totals']['file_errors'] ?? null) !== count($findings) || ($report['totals']['errors'] ?? null) !== count($blockers)) {
+            throw new RuntimeException('PHPStan diagnostic count mismatch.');
+        }
+        if (! in_array($exit, [0, 1], true) || ($exit === 0 && ($findings !== [] || $blockers !== [])) || ($exit === 1 && $findings === [] && $blockers === [])) {
+            $blockers[] = 'PHPStan exit status does not establish a complete analysis: '.$exit;
+        }
+
+        return ['findings' => $findings, 'blockers' => $blockers];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $findings
+     * @param  list<array{check: string, message: string}>  $blockers
+     * @param  list<string>  $checks
+     * @return array<string, mixed>
+     */
+    public static function report(array $findings, array $blockers, array $checks, ?string $rule = null, ?string $feature = null, ?string $id = null): array
+    {
+        usort($findings, static fn (array $left, array $right): int => [$left['file'], $left['line'], $left['rule'], $left['id']] <=> [$right['file'], $right['line'], $right['rule'], $right['id']]);
+        $selected = array_values(array_filter($findings, static fn (array $finding): bool => ($rule === null || $finding['rule'] === $rule)
+            && ($feature === null || $finding['feature'] === $feature || (is_string($finding['feature']) && str_ends_with($finding['feature'], '\\Features\\'.$feature)))
+            && ($id === null || $finding['id'] === $id)));
+
+        return [
+            'schema' => 1,
+            'status' => $blockers !== [] ? 'blocked' : ($findings === [] ? 'clean' : 'violations'),
+            'checks' => $checks,
+            'filters' => ['rule' => $rule, 'feature' => $feature, 'id' => $id],
+            'total_findings' => count($findings),
+            'selected_findings' => count($selected),
+            'blockers' => $blockers,
+            'findings' => $selected,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message): array
+    {
+        $root = $this->project->root.'/';
+        if (str_starts_with($file, $root)) {
+            $file = substr($file, strlen($root));
+        }
+        $feature = null;
+        $manifest = null;
+        $resources = [];
+        foreach ($this->catalogs?->catalogs ?? [] as $catalog) {
+            $prefix = $catalog->source['path'].'/Features/';
+            if (str_starts_with($file, $prefix)) {
+                $name = explode('/', substr($file, strlen($prefix)), 2)[0];
+                if (in_array($name, $catalog->features, true)) {
+                    $feature = $catalog->source['namespace'].'\\Features\\'.$name;
+                    $manifest = $prefix.$name.'/feature.json';
+                }
+                break;
+            }
+        }
+        if ($rule === 'architecture.writeOwner' && $this->catalogs !== null) {
+            preg_match_all('~(?:^| )((?:table|store):[A-Za-z0-9_.:-]+): (?:owner |no declared owner\.)~', $message, $matches);
+            $names = array_unique($matches[1]);
+            sort($names, SORT_STRING);
+            foreach ($names as $name) {
+                $owner = $this->catalogs->resource($name);
+                $resources[] = $owner === null
+                    ? ['resource' => $name, 'status' => 'undeclared', 'owner' => null]
+                    : ['resource' => $name, 'status' => 'declared', 'owner' => $owner];
+            }
+        }
+        $policy = DiagnosticRules::for($rule);
+        $resolution = 'review_required';
+        if ($rule === 'architecture.writeOwner') {
+            $resolution = $resources === [] || array_any($resources, static fn (array $resource): bool => $resource['status'] !== 'declared')
+                ? 'ownership_proof_required'
+                : 'use_declared_writer';
+        }
+
+        return [
+            'id' => 'DUNE-'.hash('sha256', json_encode([$engine, $rule, $file, $line, $message], JSON_THROW_ON_ERROR)),
+            'engine' => $engine,
+            'rule' => $rule,
+            'file' => $file,
+            'line' => $line,
+            'message' => $message,
+            'principle' => Architecture::RULES[$rule] ?? 'Resolve the original analysis diagnostic.',
+            'feature' => $feature,
+            'manifest' => $manifest,
+            'resources' => $resources,
+            'resolution' => $resolution,
+            ...$policy,
+            'auto_fixable' => false,
+            'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
+            'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run vendor/bin/dune doctor and composer ci'],
+        ];
+    }
+}
