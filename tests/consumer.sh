@@ -717,7 +717,7 @@ exit($expected === [] && $previous === [] ? 0 : 1);
 '
 rm -r app/Features/Shipping
 vendor/bin/dune analyse > unknown-write.log
-grep -F '[architecture.writeOwner.unknown]' unknown-write.log
+grep -F 'app/Platform/OutsideWrite.php:' unknown-write.log | grep -F '[architecture.writeOwner.unknown]'
 vendor/bin/dune diagnose --json > unknown-diagnostics.json
 php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);  $baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); $expected = $baseline["findings"]; $added = 0; foreach ($report["findings"] as $finding) { if (($index = array_search($finding, $expected, true)) !== false) { unset($expected[$index]); } elseif ($finding["file"] === "app/Platform/OutsideWrite.php" && $finding["classification"] === "unknown") { $added++; } else { exit(1); } } exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["blockers"] === [] && $report["unknowns"] === $baseline["unknowns"] + 1 && $added === 1 && $expected === [] ? 0 : 1);'
 rm app/Features/Greeting/Queries/LocalWrite.php app/Platform/OutsideWrite.php
@@ -729,7 +729,7 @@ use Illuminate\Support\Facades\DB;
 DB::table('greetings')->delete();
 PHP
 vendor/bin/dune analyse > bootstrap-write.log 2>&1
-grep -F '[architecture.writeOwner.unknown]' bootstrap-write.log
+grep -F 'bootstrap/bad.php:' bootstrap-write.log | grep -F '[architecture.writeOwner.unknown]'
 rm bootstrap/bad.php
 
 cat > tests/RuntimeSkipTest.php <<'PHP'

@@ -180,6 +180,8 @@ it('requires explicit runtime selection for multiple applications and uses the s
         'apps/storefront/app/Entry.php' => '<?php namespace Example\\Storefront; class Entry {}',
         'apps/backoffice/composer.json' => '{"name":"example/backoffice","autoload":{"psr-4":{"Example\\\\Backoffice\\\\":"app/"}}}',
         'apps/backoffice/artisan' => '',
+        'packages/shared/composer.json' => '{"name":"example/shared","autoload":{"psr-4":{"Example\\\\Shared\\\\":"src/"}}}',
+        'packages/shared/src/Entry.php' => '<?php namespace Example\Shared; class Entry {}',
         'apps/backoffice/app/Entry.php' => '<?php namespace Example\\Backoffice; class Entry {}',
     ], function (Project $project): void {
         $executor = new class implements ProcessExecutor
@@ -203,6 +205,7 @@ it('requires explicit runtime selection for multiple applications and uses the s
         expect($project->applicationDirectories())->toBe(['apps/backoffice', 'apps/storefront'])
             ->and(fn () => $runner->run(['routes:snapshot']))->toThrow(RuntimeException::class, 'Multiple Laravel applications')
             ->and(fn () => $runner->run(['routes:snapshot', '../storefront']))->toThrow(RuntimeException::class, 'Unknown Laravel application member')
+            ->and(fn () => $runner->run(['routes:snapshot', 'packages/shared']))->toThrow(RuntimeException::class, 'Unknown Laravel application member')
             ->and($runner->run(['routes:snapshot', 'apps/storefront']))->toBe(0)
             ->and($runner->run(['routes:snapshot', 'apps/backoffice']))->toBe(0)
             ->and($executor->directories)->toBe([$project->root.'/apps/storefront', $project->root.'/apps/backoffice']);

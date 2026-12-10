@@ -167,7 +167,7 @@ it('rejects private dependencies, suppressions and namespace violations', functi
 
 it('preserves arbitrary consumer Composer scripts and JSON byte for byte', function (): void {
     duneFixture(duneApp([
-        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\":"app/"}},"require-dev":{},"extra":{"empty":{},"list":[{},[]]},"scripts":{"test":["@test:pest","@integration","@arch:check"],"test:pest":"pest --parallel","integration":"php verify.php","arch:check":"phpstan analyse -c tools/architecture.neon","filtered":"pest --exclude-group=slow"}}',
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"require-dev":{},"extra":{"empty":{},"list":[{},[]]},"scripts":{"test":["@test:pest","@integration","@arch:check"],"test:pest":"pest --parallel","integration":"php verify.php","arch:check":"phpstan analyse -c tools/architecture.neon","filtered":"pest --exclude-group=slow"}}',
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $original = file_get_contents($project->root.'/composer.json');
@@ -251,7 +251,7 @@ it('excludes generated Laravel cache files from architecture scanning without ma
     });
 });
 
-it('rejects a production Dune dependency and runtime imports while allowing development installation', function (): void {
+it('requires a single workspace root development installation and prohibits runtime imports', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","require":{"aiarmada/dune":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use AIArmada\\Dune\\Architecture; final readonly class Issue { public function run(Architecture $architecture): void {} }',
@@ -259,6 +259,16 @@ it('rejects a production Dune dependency and runtime imports while allowing deve
         $installer = new Installer($project);
         expect(fn () => $installer->install())->toThrow(RuntimeException::class, 'require-dev')
             ->and(implode("\n", new Architecture($project)->check()))->toContain('[development-only]', 'Consumer runtime code');
+    });
+
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require-dev":{"aiarmada/dune":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","require-dev":{"aiarmada/dune":"*"},"autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Entry.php' => '<?php namespace Example\Ledger; class Entry {}',
+    ]), function (Project $project): void {
+        expect($project->developmentDependencyErrors())->toBe(['packages/ledger/composer.json [development-only] Install aiarmada/dune once in workspace root require-dev.']);
+        file_put_contents($project->root.'/packages/ledger/composer.json', '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}');
+        expect($project->developmentDependencyErrors())->toBe([]);
     });
 });
 
@@ -411,7 +421,7 @@ it('keeps native model implementation independent of logical resource declaratio
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { use \Illuminate\Database\Eloquent\Factories\HasFactory; protected $guarded = []; public function getTable(): string { return (string) config("billing.table", "invoices"); } }',
         'app/Features/Billing/Models/Reference.php' => '<?php namespace App\Features\Billing\Models; class Reference extends \Illuminate\Database\Eloquent\Model {}',
         'app/Features/Billing/Config/billing.php' => '<?php return ["table" => env("BILLING_TABLE", "invoices")];',
-        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\Ledger\\":"src/"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:entries"]}',
         'packages/ledger/src/Models/Entry.php' => '<?php namespace Example\Ledger\Models; class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return (string) config("ledger.table", "entries"); } }',
     ]), function (Project $project): void {
@@ -1908,6 +1918,11 @@ it('does not infer a private owner from unrelated ambiguous host namespaces', fu
         $messages = implode("\n", new Architecture($project)->check());
         expect($messages)->toContain('apps/third/app/Entry.php:1 [architecture.dependency.unknown]', 'packages/library/src/Entry.php:1 [package-host]')
             ->not->toContain('[feature-private]');
+
+        $manifest = $project->manifest();
+        $manifest['require'] = ['example/first' => '*', 'example/second' => '*'];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Ambiguous PSR-4 namespace across source roots');
     });
 });
 

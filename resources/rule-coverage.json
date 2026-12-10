@@ -32,7 +32,8 @@
       ],
       "evidence": [
         "tests/ArchitectureTest.php",
-        "tests/package-consumer.sh"
+        "tests/package-consumer.sh",
+        "tests/context-isolation.sh"
       ],
       "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof. Dependency resolution uses member-scoped possible Composer contexts; unresolved ambiguous local names remain unknown. Actual PHPStan execution partitions observed autoload contexts."
     },
@@ -48,7 +49,9 @@
       "evidence": [
         "tests/ArchitectureTest.php",
         "tests/consumer.sh",
-        "tests/package-consumer.sh"
+        "tests/package-consumer.sh",
+        "tests/SqlSafetyTest.php",
+        "tests/context-isolation.sh"
       ],
       "limitation": "The analyzer recognizes direct literal query-builder table targets with simple target-preserving predicates, named stores and disks, explicit fresh native model targets with a plain table declaration, and simple literal SQL INSERT/UPDATE/DELETE targets. A mutable model instance's declaration is a candidate, not confirmation of a foreign write. Custom model methods, traits, dynamic connection selection, callbacks, scopes, pivots, and runtime retargeting are not interpreted. Recognized mutation sites with unresolved evidence remain unknown; ordinary preparation, callback construction and read fragments do not generate speculative ownership findings. No diagnostic is not proof of runtime safety. No model is required to be final, use a literal table, or remove native behavior for static analysis. Verify physical resource identity and opaque operations using consumer tests."
     },
@@ -216,7 +219,7 @@
       ],
       "evidence": [
         "tests/BoostResourcesTest.php",
-        "tests/consumer.sh",
+        "tests/boost-consumer.sh",
         "tests/AgentResourcesTest.php",
         "tests/RuleCoverageTest.php"
       ],

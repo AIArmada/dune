@@ -54,6 +54,7 @@ it('recognizes literal SQL mutation targets without claiming physical connection
     expect(SqlSafety::literalMutationTable('/* native */ INSERT INTO invoices (id) VALUES (?)'))->toBe('invoices')
         ->and(SqlSafety::literalMutationTable('UPDATE billing.invoices SET total = ?'))->toBe('billing.invoices')
         ->and(SqlSafety::literalMutationTable('DELETE FROM "Invoices" WHERE id = ?;'))->toBe('Invoices')
+        ->and(SqlSafety::literalMutationTable('UPDATE "Billing"."Invoices" SET total = 100'))->toBe('Billing.Invoices')
         ->and(SqlSafety::literalMutationTable('DELETE FROM invoices'))->toBe('invoices')
         ->and(SqlSafety::literalMutationTable('DELETE FROM ONLY invoices'))->toBeNull()
         ->and(SqlSafety::literalMutationTable('DELETE FROM INVOICES'))->toBeNull()

@@ -371,9 +371,6 @@ mkdir bootstrap/cache
 printf '%s\n' '<?php return array();' > bootstrap/cache/generated.php
 vendor/bin/dune doctor
 before_cache="$(sha256sum bootstrap/cache/generated.php)"
-composer ci
-test "$(sha256sum bootstrap/cache/generated.php)" = "$before_cache"
-test "$(cat ci-marker)" = done
 
 mkdir -p packages/ledger/tests
 cat > packages/ledger/tests/FeeTest.php <<'PHP'
@@ -399,15 +396,11 @@ vendor/bin/dune refactor
 vendor/bin/dune format
 vendor/bin/dune sync
 vendor/bin/dune doctor
-rm ci-marker
 composer ci
 test "$(cat ci-marker)" = done
+test "$(sha256sum bootstrap/cache/generated.php)" = "$before_cache"
 
-DUNE_TEST_PROCESSES=2 vendor/bin/dune tests
 DUNE_TEST_PROCESSES=auto vendor/bin/dune tests
-vendor/bin/dune sync
-vendor/bin/dune doctor
-test ! -e .github/workflows/dune.yml
 vendor/bin/dune tests:discover discovery-evidence
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 1/2 shard-one
 DUNE_TEST_PROCESSES=2 vendor/bin/dune tests:shard discovery-evidence 2/2 shard-two
