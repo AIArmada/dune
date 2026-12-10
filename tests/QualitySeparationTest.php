@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use AIArmada\Dune\AnalysisEvidence;
 use AIArmada\Dune\CatalogSet;
 use AIArmada\Dune\Diagnostics;
 use AIArmada\Dune\Installer;
@@ -117,7 +118,8 @@ PHP,
         'types.neon' => "parameters:\n    stubFiles:\n        - evidence/Sdk.stub.php\n    scanFiles:\n        - evidence/Sdk.php\n",
         'evidence/Sdk.php' => '<?php namespace External; final class Sdk { /** @return string */ public function value() { return 1; } }',
         'evidence/Sdk.stub.php' => '<?php namespace External; final class Sdk { /** @return int */ public function value() {} }',
-        'evidence/Harness.php' => '<?php namespace Evidence; final class Harness { public function invalid(): int { return "bad"; } }',
+        'src/EntryTrait.php' => '<?php namespace Example\Library; trait EntryTrait { public function id(): int { return 1; } }',
+        'evidence/Harness.php' => '<?php namespace Evidence; final class Harness { use \Example\Library\EntryTrait; public function invalid(): int { return "bad"; } }',
     ], function (Project $project): void {
         mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
         symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
@@ -133,7 +135,7 @@ PHP,
         expect($report['blockers'])->toBe([])
             ->and(array_column($report['findings'], 'file'))->toBe(['evidence/Harness.php'])
             ->and(array_column($report['findings'], 'rule'))->toBe(['return.type']);
-        file_put_contents($project->root.'/evidence/Harness.php', '<?php namespace Evidence; final class Harness { public function value(): int { return 1; } }');
+        file_put_contents($project->root.'/evidence/Harness.php', '<?php namespace Evidence; final class Harness { use \Example\Library\EntryTrait; public function value(): int { return 1; } }');
         $good = new Process($command, $project->root);
         expect($good->run())->toBe(0, $good->getErrorOutput());
         file_put_contents($project->root.'/src/Entry.php', '<?php namespace Example\Library; final class Entry { public function value(): int { return "bad"; } }');
@@ -176,5 +178,29 @@ it('deduplicates identical diagnostics without collapsing distinct Composer cont
             ->and($report['unknowns'])->toBe(2)
             ->and($report['violations'])->toBe(0)
             ->and(array_unique(array_column($report['findings'], 'context')))->toHaveCount(2);
+    });
+});
+
+it('keeps local PHPStan type evidence isolated by observed Composer member', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","extra":{"dune":{"workspace":{"members":["apps/first","apps/second"]}}}}',
+        'phpstan.neon' => "parameters:\n    scanFiles:\n        - evidence/Root.php\n",
+        'evidence/Root.php' => '<?php',
+        'apps/first/composer.json' => '{"name":"example/first","autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'apps/first/app/Entry.php' => '<?php namespace App; final class Entry {}',
+        'apps/first/phpstan.neon' => "includes:\n    - types.neon\n",
+        'apps/first/types.neon' => "parameters:\n    stubFiles:\n        - '%currentWorkingDirectory%/Sdk.stub.php'\n",
+        'apps/first/Sdk.stub.php' => '<?php',
+        'apps/second/composer.json' => '{"name":"example/second","autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'apps/second/app/Entry.php' => '<?php namespace App; final class Entry {}',
+        'apps/second/phpstan.neon' => "parameters:\n    stubFiles:\n        - Sdk.stub.php\n",
+        'apps/second/Sdk.stub.php' => '<?php',
+    ], function (Project $project): void {
+        $evidence = new AnalysisEvidence($project);
+        expect($evidence->collect('.', ['.'])['scanFiles'])->toBe(['evidence/Root.php'])
+            ->and($evidence->collect('apps/first', ['apps/first'])['stubFiles'])->toBe(['apps/first/Sdk.stub.php'])
+            ->and($evidence->collect('apps/second', ['apps/second'])['stubFiles'])->toBe(['apps/second/Sdk.stub.php']);
+        file_put_contents($project->root.'/apps/first/types.neon', "parameters:\n    stubFiles:\n        - ../second/Sdk.stub.php\n");
+        expect(fn () => $evidence->collect('apps/first', ['apps/first']))->toThrow(RuntimeException::class, 'Invalid local PHPStan stubFiles evidence');
     });
 });

@@ -9,7 +9,13 @@ use RuntimeException;
 
 final readonly class AnalysisEvidence
 {
-    public function __construct(private Project $project) {}
+    /** @var list<string> */
+    private array $workspaceMembers;
+
+    public function __construct(private Project $project)
+    {
+        $this->workspaceMembers = $project->memberDirectories();
+    }
 
     /**
      * @param  list<string>  $members
@@ -62,9 +68,17 @@ final readonly class AnalysisEvidence
                     continue;
                 }
                 $path = $this->resolve($include, dirname($file), $directory);
-                if ($path !== null && $this->localFile($path, $members) !== null) {
-                    $this->read($path, $directory, $members, $visited, $result);
+                if ($path === null || ! str_starts_with($path, $this->project->root.'/')) {
+                    continue;
                 }
+                $candidate = substr($path, strlen($this->project->root) + 1);
+                if (preg_match('~(?:^|/)(?:vendor|node_modules|\.git)(?:/|$)~', $candidate)) {
+                    continue;
+                }
+                if ($this->localFile($path, $members) === null) {
+                    throw new RuntimeException('Invalid local PHPStan evidence include: '.$candidate);
+                }
+                $this->read($path, $directory, $members, $visited, $result);
             }
         }
         $parameters = $config['parameters'] ?? [];
@@ -116,6 +130,6 @@ final readonly class AnalysisEvidence
         }
         $relative = substr($real, strlen($prefix));
 
-        return in_array(Project::memberForPath($relative, $this->project->memberDirectories()), $members, true) ? $relative : null;
+        return in_array(Project::memberForPath($relative, $this->workspaceMembers), $members, true) ? $relative : null;
     }
 }
