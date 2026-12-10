@@ -13,7 +13,7 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `doctor` | — | Verifies zero manual drift in `.dune/*`, native/Boost agent resources, generated CI workflow, and Dune-managed Composer scripts. |
 | `diagnose` | `[--json] [--architecture-only] [--rule=<id>] [--feature=<name>]` | Emit structured AST, feature-map and PHPStan findings without changing enforcement or source. |
 | `explain` | `<diagnostic-id> [--architecture-only]` | Recompute and select an exact current finding. |
-| `architecture` | — | Runs AST, Composer autoload, route-group, manifest, comment-hygiene, and test-suppression checks. |
+| `architecture` | — | Runs AST, Composer autoload, route-group, manifest and test-suppression checks. |
 | `lint` | — | Checks code formatting with Pint (`--test`) and runs Rector (`--dry-run`). |
 | `format` | — | Applies Pint code style formatting across project and quality paths. |
 | `refactor` | — | Applies automated Rector upgrades configured in `.dune/rector.php`. |

@@ -242,18 +242,17 @@
       "limitation": "Known helper and callable-string shortcuts are checked throughout scanned runtime and auxiliary files; static service-locator and injected container dependencies are checked in Actions. env() is allowed only in canonical config; application models cannot disable mass assignment with empty guarded arrays. Recognized raw SQL APIs require constant templates; Expression construction accepts only the exact concrete Laravel Expression with a safe constant fragment, not contract implementations, subclasses or Expression-capable anonymous and dynamic construction. Trusted raw methods are required. SQL read APIs reject stacked statements, modifying CTEs and non-read-only verbs while allowing single read queries (including FOR UPDATE). Raw fragments reject every unquoted separator, malformed tokens, DML/DDL and known PostgreSQL side-effect calls; both modes reject Unicode-escaped identifiers and known durable, session and operational side-effect functions, including quoted and schema-qualified names. Arbitrary user-defined functions and opaque runtime behavior remain outside static proof."
     },
     {
-      "id": "comments",
-      "source": ".ai/rules/verification-and-hygiene.md § Comment-Sicko Policy",
-      "requirement": "Reject narrative and suppression comments while preserving permitted categories",
+      "id": "suppression-comments",
+      "source": "Dune verification integrity",
+      "requirement": "Detect analysis and test suppression directives without restricting explanatory comments",
       "status": "partial",
       "enforcement": [
-        "comment-hygiene",
         "no-suppression"
       ],
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Token checks recognize permitted tags, not the truth of a vendor constraint; independent review is required."
+      "limitation": "Recognized suppression directives are checked; meaningful narrative comments and PHPDoc are allowed. Arbitrary external suppression mechanisms remain outside this check."
     },
     {
       "id": "no-legacy",

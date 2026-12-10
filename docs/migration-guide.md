@@ -35,7 +35,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 4. **Resolve static diagnostics by root cause, one capability at a time.**
    - Introduce immutable `Api/` DTOs, enums, and interfaces for cross-feature callers.
    - Extract external SDKs, HTTP clients, `Filesystem`, and `Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts in `Shared/Contracts/` or `Contracts/`.
-   - Move domain transactions and general durable mutations into `Actions/` and `Persistence/`; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides, and replace narrative comments with clean types and tests.
+   - Move domain transactions and general durable mutations into `Actions/` and `Persistence/`; retain only proven native model lifecycle invariants, eliminate model `$touches` and unsafe table overrides. Preserve explanatory comments, contracts and tests.
    - Wrap feature HTTP routes inside same-file closure groups in `Features/<Name>/Routes/*.php` (and use non-static `Artisan::command` closures in `Routes/console.php`).
 
 5. **Synchronize agent context atomically.**

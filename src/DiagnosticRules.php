@@ -112,13 +112,6 @@ final readonly class DiagnosticRules
             'incorrect_example' => '@phpstan-ignore or a skipped test.',
             'forbidden' => 'Do not alter test selection, assertions or analysis scope to manufacture a pass.',
         ],
-        'comment-hygiene' => [
-            'risk' => 'structural',
-            'remediation' => 'Replace narrative with clear naming, required type annotations, tests or durable feature documentation; preserve legal and allowed contract annotations.',
-            'correct_example' => 'A precise PHPDoc type tag or a regression test.',
-            'incorrect_example' => 'A redundant narrative inline comment.',
-            'forbidden' => 'Do not delete meaningful contracts or required annotations.',
-        ],
         'architecture.transactionOwner' => [
             'risk' => 'semantic',
             'remediation' => 'Own domain transactions in Actions; only the existing narrowly permitted declared native same-model lifecycle boundary qualifies.',

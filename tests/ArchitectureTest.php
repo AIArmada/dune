@@ -61,6 +61,49 @@ it('accepts valid feature boundaries and ownership', function (): void {
     });
 });
 
+
+it('preserves explanatory comments in native Laravel source while detecting suppression directives', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Actions;
+
+/** Invoicing must preserve the original payment identity. */
+final readonly class Issue
+{
+    public function handle(): void
+    {
+        // Keep the provider identity stable across retries.
+    }
+}
+PHP,
+        'app/Features/Billing/Models/Invoice.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace App\Features\Billing\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+final class Invoice extends Model
+{
+    /** Logical table name, independent of the deployment prefix. */
+    protected $table = 'invoices';
+}
+PHP,
+    ]), function (Project $project): void {
+        expect(new Architecture($project)->check())->toBe([]);
+
+        $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
+        file_put_contents($path, str_replace('// Keep the provider identity stable across retries.', '// @phpstan-ignore-next-line', (string) file_get_contents($path)));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]');
+    });
+});
+
 it('looks up a declared resource deterministically using the canonical project catalog', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\Second","App\\\\Features\\\\Billing\\\\Actions\\\\Issue"],"store:billing":["App\\\\Features\\\\Billing\\\\Actions\\\\Second"]}}',
@@ -156,7 +199,7 @@ it('rejects invalid platform dependencies, module boot, action shape and hygiene
         'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[layer-direction]', '[manifest]', '[action-shape]', '[comment-hygiene]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
+        expect($result)->toContain('[layer-direction]', '[manifest]', '[action-shape]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
     });
 });
 
@@ -1668,7 +1711,7 @@ it('accepts contract annotations and manifest-backed feature configuration witho
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; /** @mixin \\Illuminate\\Database\\Eloquent\\Builder */ final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { /** @use \\Illuminate\\Database\\Eloquent\\Factories\\HasFactory<\\Database\\Factories\\InvoiceFactory> */ protected $table = "invoices"; }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->not->toContain('[comment-hygiene]', '[banned-footgun]');
+        expect($errors)->not->toContain('[banned-footgun]');
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { /** @throws \\RuntimeException @phpstan-ignore-next-line */ public function handle(): void { env("BILLING_ENABLED"); } }');
         expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]', '[banned-footgun]');
     });
@@ -2021,7 +2064,6 @@ PHP,
                 'Actions/Issue.php:19',
                 'App/Host/Gateway.php',
                 'DiskDriver.php',
-                '[comment-hygiene]',
             )
             ->and($issueHostErrors)->toHaveCount(2)
             ->and(array_values(array_filter($issueHostErrors, static fn (string $line): bool => ! str_contains($line, '[layer-direction]'))))->toBe([])

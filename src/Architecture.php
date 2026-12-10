@@ -60,7 +60,6 @@ final readonly class Architecture
         'namespace-path' => 'Production declarations follow the PSR-4 source layout.',
         'banned-footgun' => 'Reject sleep, env outside config, global unguard, and service location in actions.',
         'no-suppression' => 'Reject inline static-analysis and test suppressions.',
-        'comment-hygiene' => 'Reject narrative comments except explicit legal, contract and external-constraint forms.',
         'architecture.transactionOwner' => 'Transactions belong in Actions or a declared, same-model native lifecycle boundary.',
         'architecture.schemaMutation' => 'Schema mutations belong in migrations.',
         'architecture.rawSql' => 'Raw SQL templates must be statically known; bind dynamic values.',
@@ -537,8 +536,6 @@ final readonly class Architecture
             $comment = $token[1];
             if (preg_match('/@phpstan-ignore|@psalm-suppress|phpcs:(?:disable|ignore)|@(?:skip|incomplete)\b/i', $comment)) {
                 $report('no-suppression', $token[2], 'Fix the diagnostic instead of suppressing it.');
-            } elseif ($source !== null && ! preg_match('/@(?:license|copyright|param|return|var|template|implements|extends|property|method|throws|mixin|use|deprecated|inheritDoc|internal|phpstan-(?:type|import-type|assert(?:-if-(?:true|false))?|param|return|var|template(?:-covariant|-contravariant)?|pure|impure|immutable|sealed|consistent-constructor|require-extends|require-implements))\b|SPDX-License-Identifier|prettier-ignore|https:\/\/(?:github\.com|[^ ]+\/rfc)/i', $comment) && ! ($public && $token[0] === T_DOC_COMMENT)) {
-                $report('comment-hygiene', $token[2], 'Replace narrative comments with types, tests or explicit external references.');
             }
         }
         if (preg_match('~(^|/)tests/~', $file)) {

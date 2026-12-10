@@ -20,7 +20,7 @@ One canonical path; explicit ownership and fail-closed proof. Preserve behavior;
 - **Layers**: `Api/` (immutable), `Actions/` (final readonly, transactions), `Persistence/` (writes), `Models/` (final, literal table; declared lifecycle; no touches/retargeting), `Host/`/`Drivers/` (external I/O).
 - **Ownership**: unique `table:<n>`/`store:<n>` writers in `feature.json`; unresolved targets, mutating reads, unsafe callbacks and non-migration DDL fail closed.
 - **Routes**: explicit closure groups with middleware, prefix and name/as; non-static `Artisan::command` in `Routes/console.php`.
-- **Hygiene**: no runtime Dune imports, suppressions, skips, legacy, backfills or narrative comments.
+- **Hygiene**: no runtime Dune imports, suppressions, skips, legacy or backfills. Preserve useful explanatory comments and PHPDoc.
 
 ## 4. Gate & references
 
