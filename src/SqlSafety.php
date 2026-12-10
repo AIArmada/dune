@@ -151,7 +151,7 @@ final class SqlSafety
         if ($tokens === null || $tokens === [] || $tokens[0]['type'] !== 'WORD') {
             return null;
         }
-        if ($tokens[array_key_last($tokens)]['type'] === 'SEMI') {
+        if (array_last($tokens)['type'] === 'SEMI') {
             array_pop($tokens);
         }
         if (array_any($tokens, static fn (array $token): bool => $token['type'] === 'SEMI')) {

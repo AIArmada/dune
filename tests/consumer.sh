@@ -691,7 +691,7 @@ test "$diagnostic_exit" = 1
 php -r '
 $report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
 $baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
-$previous = array_column($baseline["findings"], null, "id");
+$previous = $baseline["findings"];
 if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report["unknowns"] !== $baseline["unknowns"] + 1 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
     exit(1);
 }
@@ -700,9 +700,8 @@ $expected = [
     "app/Platform/OutsideWrite.php" => [null, "outside_feature", "unknown", "ownership_proof_required"],
 ];
 foreach ($report["findings"] as $finding) {
-    if (isset($previous[$finding["id"]])) {
-        if ($finding !== $previous[$finding["id"]]) { exit(1); }
-        unset($previous[$finding["id"]]);
+    if (($index = array_search($finding, $previous, true)) !== false) {
+        unset($previous[$index]);
         continue;
     }
     if (!isset($expected[$finding["file"]])) {
@@ -720,7 +719,7 @@ rm -r app/Features/Shipping
 vendor/bin/dune analyse > unknown-write.log
 grep -F '[architecture.writeOwner.unknown]' unknown-write.log
 vendor/bin/dune diagnose --json > unknown-diagnostics.json
-php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);  $baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); $expected = array_column($baseline["findings"], null, "id"); $added = 0; foreach ($report["findings"] as $finding) { if (isset($expected[$finding["id"]])) { if ($finding !== $expected[$finding["id"]]) { exit(1); } unset($expected[$finding["id"]]); } elseif ($finding["file"] === "app/Platform/OutsideWrite.php" && $finding["classification"] === "unknown") { $added++; } else { exit(1); } } exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["blockers"] === [] && $report["unknowns"] === $baseline["unknowns"] + 1 && $added === 1 && $expected === [] ? 0 : 1);'
+php -r '$report = json_decode(file_get_contents("unknown-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);  $baseline = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); $expected = $baseline["findings"]; $added = 0; foreach ($report["findings"] as $finding) { if (($index = array_search($finding, $expected, true)) !== false) { unset($expected[$index]); } elseif ($finding["file"] === "app/Platform/OutsideWrite.php" && $finding["classification"] === "unknown") { $added++; } else { exit(1); } } exit($report["status"] === "unknown" && $report["violations"] === 0 && $report["blockers"] === [] && $report["unknowns"] === $baseline["unknowns"] + 1 && $added === 1 && $expected === [] ? 0 : 1);'
 rm app/Features/Greeting/Queries/LocalWrite.php app/Platform/OutsideWrite.php
 
 cat > bootstrap/bad.php <<'PHP'
