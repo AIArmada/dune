@@ -410,11 +410,7 @@ final readonly class Runner
             if ($result !== 0) {
                 return $result;
             }
-            if (! is_file($junit)) {
-                throw new RuntimeException('Pest did not produce the required execution report.');
-            }
-
-            return $this->report($inventory->executionErrors($discovery, (string) file_get_contents($junit), $metadata['identities'], $metadata['root'], $metadata['pestRoot'], $metadata['files']));
+            return $this->report($inventory->executionErrors($discovery, $this->readEvidence($junit), $metadata['identities'], $metadata['root'], $metadata['pestRoot'], $metadata['files']));
         } finally {
             foreach ([$xml, $map, $junit] as $file) {
                 if (is_file($file)) {

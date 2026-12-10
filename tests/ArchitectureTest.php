@@ -835,6 +835,7 @@ it('isolates package auxiliary runtime files from host application classes', fun
 
 it('accepts native package adapters and nested namespaces', function (): void {
     duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"example/ledger":"*","example/ledger-addon":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Contracts/Gateway.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Contracts; interface Gateway {}',
         'packages/ledger/src/Drivers/Gateway.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Drivers; final class Gateway implements \\Example\\Ledger\\Contracts\\Gateway {}',
@@ -1679,7 +1680,7 @@ it('applies runtime rules to explicitly declared workspace member auxiliary file
         'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
     ]), function (Project $project): void {
         expect($project->auxiliaryPath('modules/ledger/config/bad.php'))->toBe('config/bad.php')
-            ->and(implode("\n", new Architecture($project)->check()))->toContain('[package-host]', '[feature-private]');
+            ->and(implode("\n", new Architecture($project)->check()))->toContain('[package-host]', '[architecture.dependency.unknown]')->not->toContain('[feature-private]');
 
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'modules/ledger/config/bad.php'], $project->root);
