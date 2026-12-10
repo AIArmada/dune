@@ -387,7 +387,7 @@ it('directs a same-root foreign writer to the existing owning feature and its pu
     });
 });
 
-it('requires concrete declared manifest classes rather than placeholder files', function (): void {
+it('requires concrete declared writers without requiring a generated feature provider', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; abstract class Issue {}',
     ]), function (Project $project): void {
@@ -396,7 +396,7 @@ it('requires concrete declared manifest classes rather than placeholder files', 
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1);',
     ]), function (Project $project): void {
-        expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Manifest class is missing or abstract');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
