@@ -2074,3 +2074,37 @@ PHP,
             ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner']);
     });
 });
+
+it('reports explicitly selected database connections as unresolved rather than assuming a shared physical resource', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Archive.php' => <<<'PHP'
+<?php
+
+namespace App\Features\Shipping\Actions;
+
+use Illuminate\Support\Facades\DB;
+
+final class Archive
+{
+    public function run(string $connection): void
+    {
+        DB::connection('archive')->table('invoices')->delete();
+        DB::connection($connection)->delete('DELETE FROM invoices WHERE id = ?', [1]);
+        DB::delete('DELETE FROM invoices WHERE id = ?', [1]);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Archive.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Shipping/Actions/Archive.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner'])
+            ->and($messages[0]['message'])->toContain('table:invoices')
+            ->and($messages[1]['message'])->toContain('table:invoices');
+    });
+});

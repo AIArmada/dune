@@ -183,7 +183,7 @@ final class OwnershipRule implements Rule
             }
             $table = $sql === null ? null : SqlSafety::literalMutationTable($sql);
 
-            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true);
+            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true, ! $this->hasExplicitConnection($node, $scope));
         }
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
@@ -196,7 +196,7 @@ final class OwnershipRule implements Rule
                 $resource ??= $model['resource'] ?? null;
             }
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, confirmedTarget: $model['exact'] ?? true);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, confirmedTarget: ($model['exact'] ?? true) && ! $this->hasExplicitConnection($node, $scope));
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -311,6 +311,23 @@ final class OwnershipRule implements Rule
         }
 
         return array_any($this->catalogs->catalogs, fn ($catalog) => str_starts_with($relative, $catalog->source['path'].'/'));
+    }
+
+    private function hasExplicitConnection(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        while (true) {
+            if ($this->methodName($node, $scope) === 'connection'
+                && $node->args !== []
+                && $this->nativeReceiver($this->receiverType($node, $scope), [DB::class, DatabaseManager::class, CapsuleManager::class], 'connection')) {
+                return true;
+            }
+            if ($node instanceof Node\Expr\StaticCall || (! $node->var instanceof Node\Expr\MethodCall && ! $node->var instanceof Node\Expr\NullsafeMethodCall && ! $node->var instanceof Node\Expr\StaticCall)) {
+                break;
+            }
+            $node = $node->var;
+        }
+
+        return false;
     }
 
     private function literalResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, bool $database, Scope $scope): ?string
