@@ -3048,7 +3048,7 @@ class CustomBuilder extends Builder {
     public function where($column, $operator = null, $value = null, $boolean = 'and') { return $this; }
 }
 final class Probe {
-    public function run(bool $flag, CustomBuilder $custom): void {
+    public function run(bool $flag, CustomBuilder $custom, \Illuminate\Database\Query\Builder $query): void {
         Invoice::query()->when($flag, fn ($q) => $q->where('id', 1));
         Invoice::query()->when($flag, fn ($q) => $q->whereIn('id', [1]));
         Invoice::query()->when($flag, fn ($q) => $q->whereNull('id'));
@@ -3057,6 +3057,7 @@ final class Probe {
         Invoice::query()->when($flag, fn ($q) => $q->whereMagic());
         $custom->when($flag, fn ($q) => $q->where('id', 1));
         DB::table('invoices')->when($flag, fn ($q) => $q->whereIn('id', [1]))->update(['id' => 2]);
+        $query->when($flag, fn ($q) => $q->from('other'));
     }
 }
 PHP;
@@ -3089,7 +3090,7 @@ PHP;
             $expected = str_contains($line, '->whereNull(') || str_contains($line, '->whereActive(')
                 || str_contains($line, '->whereMagic(') || str_contains($line, '$custom->when(')
                 || ($macro && str_contains($line, 'Invoice::query()->when($flag, fn ($q) => $q->whereIn('))
-                || str_contains($line, "DB::table('invoices')->when(");
+                || str_contains($line, "$"."query->when(");
             expect(isset($actual[$index + 1]))->toBe($expected, $line."\n".$process->getOutput());
         }
     });

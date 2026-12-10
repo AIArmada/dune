@@ -337,8 +337,8 @@ final class OwnershipRule implements Rule
             return [RuleErrorBuilder::message('Retargeting an Eloquent model builder invalidates Dune ownership proof. Verify the effective model target without changing model semantics.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
-        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['when', 'unless'], true) && ! $this->safeConditionalCall($node, $scope)) {
-            return [RuleErrorBuilder::message('Conditional Eloquent builder calls must use statically provable target-preserving callbacks.')->identifier('architecture.writeOwner.unknown')->build()];
+        if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class]) && in_array($method, ['when', 'unless'], true) && ! $this->safeConditionalCall($node, $scope)) {
+            return [RuleErrorBuilder::message('Conditional builder target cannot be proven from its callback; verify the effective resource.')->identifier('architecture.writeOwner.unknown')->build()];
         }
 
         if ($inRuntime && $this->isA($type, [Model::class, EloquentBuilder::class, Relation::class]) && in_array($method, ['tap', 'pipe'], true) && ! $this->safeSingleCallbackCall($node, $scope)) {

@@ -15,4 +15,9 @@ foreach (["database", "cache", "filesystem", "redis", "process", "events"] as $c
 file_put_contents("composer.json", json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 '
 composer install --no-interaction --prefer-dist
-vendor/bin/pest --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
+status=0
+vendor/bin/pint --test -v || status=1
+vendor/bin/rector process --dry-run || status=1
+vendor/bin/phpstan analyse --configuration=phpstan.neon --no-progress || status=1
+vendor/bin/pest --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky || status=1
+exit "$status"
