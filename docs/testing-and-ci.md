@@ -11,7 +11,7 @@ Dune enforces strict verification hygiene so skipped tests, silently omitted fil
 | `vendor/bin/dune doctor` | Verifies Dune-managed development configuration and agent resources. |
 | `vendor/bin/dune architecture` | AST rules across source, auxiliary files and manifests, plus checks for known suppression directives. |
 | `vendor/bin/dune analyse` | Runs PHPStan Level 8 and Dune ownership/schema rules in each observed Composer context. Unknown ownership alone does not block; native type errors and tool failures do. |
-| `vendor/bin/dune check` | Combines `architecture`, `analyse`, and `verify:map` (when feature maps exist). |
+| `vendor/bin/dune check` | Requires managed configuration to be free of drift, then runs `architecture`, `analyse`, and `verify:map` (when feature maps exist). |
 | `vendor/bin/dune tests` | Runs Pest with strict flags and reconciles JUnit identities against discovered tests. |
 | `vendor/bin/dune ci` | Runs the explicit Dune check and fully reconciled test suite, then `cache:check` for every discovered Laravel application. |
 
