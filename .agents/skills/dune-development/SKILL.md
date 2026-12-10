@@ -3,7 +3,7 @@ name: dune-development
 description: Apply Dune's Laravel architecture, ownership and testing rules.
 ---
 
-## 1. Post-require bootstrap (`vendor/bin/dune`)
+## 1. Post-require bootstrap (`bin/dune`)
 
 Read [adoption protocol](references/bootstrap-and-conversion.md).
 1. Classify app, focused/modular package or monorepo; normalize config; snapshot routes before conversion.
@@ -24,4 +24,4 @@ One canonical path; explicit ownership and fail-closed proof. Preserve behavior;
 
 ## 4. Gate & references
 
-Run `vendor/bin/dune format && vendor/bin/dune refactor && vendor/bin/dune format && vendor/bin/dune sync && vendor/bin/dune doctor && composer ci`. Complete route comparison, maps/journeys and no-dev proof as applicable. Report unverified gates. References: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
+Run `bin/dune format && bin/dune refactor && bin/dune format && bin/dune sync && bin/dune doctor && composer ci`. Complete route comparison, maps/journeys and no-dev proof as applicable. Report unverified gates. References: `bootstrap-and-conversion.md`, `rules-and-remediation.md`, `verification-and-ci.md`.
