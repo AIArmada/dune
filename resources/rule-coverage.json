@@ -19,7 +19,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Declared writers and extensions must be concrete classes at matching paths. The development-time AST catalog requires a final direct Eloquent Model subclass, a locally declared non-static supported override containing a matching parent call, and all and only its statically known table resources. The parser-free generated runtime scanner checks reflected structural eligibility, native setTable, literal table identity and application getter prohibition; finite package getter arms and parent-call bodies are proved statically, not by runtime scanning. Manifest keys must be unique. Runtime discovery is tested separately."
+      "limitation": "Declared writers and extensions must be concrete classes at matching paths. The development-time AST catalog requires a final direct Eloquent Model subclass, a locally declared non-static supported override containing a matching parent call, and all and only its statically known table resources. Manifest keys must be unique. Runtime providers are registered natively and do not read development metadata."
     },
     {
       "id": "feature-isolation",
@@ -104,9 +104,9 @@
       "limitation": "Registration is checked; branching and discovery completeness remain contextual."
     },
     {
-      "id": "platform-cache",
+      "id": "native-cache-parity",
       "source": ".ai/rules/platform-core.md",
-      "requirement": "Memoized FeatureCatalog and platform cache compatibility",
+      "requirement": "Native Laravel route/config cache parity",
       "status": "partial",
       "enforcement": [
         "cache:check"

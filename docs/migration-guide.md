@@ -26,11 +26,11 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
 
    Read the published `dune-development` skill and all references; run `vendor/bin/dune rules`, `vendor/bin/dune inventory` and `vendor/bin/dune doctor` before scaffolding.
 
-3. **Scaffold `Platform/` and create feature manifests first.**
+3. **Create development feature metadata and retain native providers.**
    Manifest errors (`manifest`, duplicate ownership) block clean AST and PHPStan checks, so stabilize `feature.json` definitions early:
    - Fix any duplicate `table:*` or `store:*` ownership claims across features/packages.
    - Ensure every listed writer is a concrete class in `Actions/` or `Persistence/`, or an explicitly declared final model satisfying the [native lifecycle proof](resource-ownership.md#native-lifecycle) for its own tables.
-   - Register only `App\Platform\PlatformServiceProvider` in `bootstrap/providers.php` (apps) or wire `FeatureCatalog::load()` cleanly (modular packages).
+   - Preserve existing native registration or register ordinary feature providers through Laravel's application and package providers.
 
 4. **Resolve static diagnostics by root cause, one capability at a time.**
    - Establish an explicit public `Api/` for cross-feature callers; preserve native Laravel types and existing contracts.
@@ -52,7 +52,7 @@ Follow the [canonical bootstrap and conversion protocol](../resources/boost/skil
    vendor/bin/dune doctor
    composer ci
    ```
-   Complete applicable verification maps and journeys; do not treat route parity alone as behavioral proof. Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan platform:cache`.
+   Complete applicable verification maps and journeys; do not treat route parity alone as behavioral proof. Finally, verify a clean checkout installs cleanly without dev dependencies (`composer install --no-dev --optimize-autoloader --classmap-authoritative`) and boots cleanly with `php artisan optimize`.
 
 7. **Report generic framework defects cleanly.**
    If you hit a genuine false positive on valid Laravel/PHP patterns, isolate a minimal positive and negative reproduction against the current commit instead of adding project-specific waivers or suppressions.

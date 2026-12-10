@@ -8,27 +8,25 @@ For standard Laravel applications (`artisan` is a regular file in the repository
 
 ## Initial setup
 
-Preview the runtime scaffold first, apply it, and register `PlatformServiceProvider` once:
+Preview and optionally create a feature and ordinary Laravel provider:
 
 ```sh
-vendor/bin/dune scaffold:app
-vendor/bin/dune scaffold:app --apply
+vendor/bin/dune scaffold:feature app Orders
 vendor/bin/dune scaffold:feature app Orders --apply
 ```
 
-Register `App\Platform\PlatformServiceProvider` in `bootstrap/providers.php`:
+Register the provider in `bootstrap/providers.php` alongside the existing providers, or register it from an existing application service provider:
 
 ```php
 <?php
 
-declare(strict_types=1);
-
 return [
-    App\Platform\PlatformServiceProvider::class,
+    App\Providers\AppServiceProvider::class,
+    App\Features\Orders\FeatureServiceProvider::class,
 ];
 ```
 
-> **Important:** Register only `PlatformServiceProvider` in `bootstrap/providers.php`. Never manually register individual `App\Features\*\FeatureServiceProvider` classes there—`PlatformServiceProvider` discovers and boots them cleanly via `FeatureCatalog`.
+Keep existing host-wide settings in your application's own providers, including destructive-command protection, date configuration, and Eloquent strictness where used. The feature manifest is not used for boot or registration. Existing native providers need not be regenerated.
 
 ---
 
@@ -38,19 +36,18 @@ Create only the subdirectories each feature actually uses:
 
 ```text
 app/
-├── Platform/                        # Scaffolded catalog, module base, CLI commands
 ├── Features/
 │   └── Orders/
-│       ├── feature.json             # Resource ownership & extensions manifest
+│       ├── feature.json             # Development ownership and public metadata
 │       ├── FeatureServiceProvider.php
 │       ├── Api/                     # Public contracts and domain values
 │       ├── Actions/                 # Use-cases & transactions
 │       ├── Persistence/             # Dedicated table/store write helpers
 │       ├── Queries/                 # Read-only queries
-│       ├── Models/                  # Final Eloquent models with literal owned tables
+│       ├── Models/                  # Native Eloquent models
 │       ├── EntryPoints/             # HTTP controllers, Jobs, Console, Livewire/Filament
 │       ├── Routes/                  # web.php, api.php, console.php
-│       ├── Extensions/              # Extensions bound to manifest slots
+│       ├── Extensions/              # Optional native extension implementations
 │       └── Config/                  # Feature-owned config files
 ├── Host/                            # External SDK, HTTP, OS, filesystem adapters
 └── Shared/Contracts/                # Shared cross-cutting interfaces & values
@@ -84,7 +81,7 @@ Laravel resolves route attributes, middleware and groups at runtime. Preserve th
 
 ### Console commands and schedules
 
-Generated `App\Platform\FeatureModule::boot()` automatically loads `Routes/web.php`, `Routes/api.php`, and (when `$this->app->runningInConsole()` is true) `Routes/console.php`. Simply create `Features/<Name>/Routes/console.php`—do **not** require `Routes/console.php` again inside `FeatureServiceProvider::boot()` (which would register commands and schedules twice) and never load it with `loadRoutesFrom()`. Inside `Routes/console.php`, write Artisan closure commands as **non-static** closures so Laravel 13's `ClosureCommand` can bind `$this` cleanly:
+Use ordinary Laravel provider methods to load feature routes (for example `$this->loadRoutesFrom(__DIR__.'/Routes/web.php')`). If the feature has console routes, require them once from a native provider when `$this->app->runningInConsole()` is true, or use the application's existing console registration. Do not use HTTP route caching to register console commands. Laravel closure commands that bind `$this` use non-static closures:
 
 ```php
 <?php
@@ -107,7 +104,7 @@ Schedule::command('orders:prune')->daily();
 
 ## Caching, parity, and verification
 
-The generated `PlatformServiceProvider` registers `platform:cache` and `platform:clear`, which integrate automatically into `php artisan optimize` and `php artisan optimize:clear`.
+Use Laravel's native `php artisan optimize` and `php artisan optimize:clear`. Dune's development-time cache check compares native routes and middleware without a custom cache.
 
 Before deploying or finishing significant refactors, verify:
 1. Feature route and cache parity (`vendor/bin/dune cache:check`).

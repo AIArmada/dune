@@ -24,7 +24,6 @@ The measure of a rule is whether it reduces agent decision space while preservin
 
 ```text
 app/ (or src/)
-├── Platform/             # Generic feature loader & Artisan cache commands (scaffolded)
 ├── Features/<Feature>/
 │   ├── feature.json      # Manifest: schema, name, owns, extensions
 │   ├── Api/              # Public contracts and domain values
@@ -42,7 +41,6 @@ app/ (or src/)
 
 | Layer | What belongs here | What is forbidden |
 | --- | --- | --- |
-| **Platform** | Generic module discovery, extension registry, `platform:cache` / `platform:clear` | Importing any concrete `Features\*`, `Host\*`, or `Drivers\*` type |
 | **Api / Shared Contracts / Data** | Public contracts, values, native Laravel types and owning feature entry surfaces | Direct dependencies on another feature's private classes |
 | **Actions** | Use-case orchestration classes; native `DB::transaction()` where appropriate | Resolving dependencies via `app()`/`resolve()`/`Container` |
 | **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Calling foreign feature resources or bypassing declared writers |

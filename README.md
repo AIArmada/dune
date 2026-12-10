@@ -8,7 +8,7 @@ Dune verifies Laravel applications, standalone packages, modular packages, and C
 
 - **Targets:** PHP `^8.6`, Laravel 13, Orchestra Testbench 11
 - **Bundled governance stack:** Pest, PHPStan (level 8), Larastan, Laravel Pint, Rector, PostgreSQL 19 (for generated CI). Exact dependency constraints are maintained in [composer.json](composer.json)
-- **Zero production footprint:** Generates self-contained `Platform/` templates inside your repository and publishes no auto-discovered runtime service providers.
+- **Zero production footprint:** Feature metadata is development-only; optional scaffolds use ordinary Laravel service providers. No Dune runtime provider or runtime catalog is required.
 
 ---
 
@@ -41,7 +41,7 @@ vendor/bin/dune doctor
 composer ci
 ```
 
-Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed resources and applicable platform templates, and repeat the gate.
+Complete applicable route comparison, verification maps/journeys and clean `--no-dev` runtime verification as specified in the canonical protocol. `composer test` alone is not the full adoption gate. On dependency updates, read the updated bundled protocol, sync managed development resources, and repeat the gate.
 
 > Never hand-edit `.dune/*`, `.github/workflows/dune.yml`, or Dune-managed Composer scripts—use `vendor/bin/dune sync --dry-run` and `vendor/bin/dune sync` whenever layout or dependencies change. Custom Composer steps appended after Dune's mandatory gates in `test` / `ci` (as well as custom aliases like `arch:check` and filtered test commands) are automatically preserved.
 
@@ -58,7 +58,7 @@ Complete applicable route comparison, verification maps/journeys and clean `--no
 - [Package development](docs/package-development.md) — focused libraries and modular Testbench packages
 - [Monorepo development](docs/monorepo-development.md) — root installations, `packages/*`, and nested Laravel hosts
 - [Scaffolding](docs/scaffolding.md) — dry-run previews and applying `scaffold:*` templates
-- [Runtime components](docs/runtime-components.md) — generated `Platform/` classes, `scaffold:sync`, and `--no-dev` production builds
+- [Runtime components](docs/runtime-components.md) — native Laravel provider composition and `--no-dev` production builds
 - [Testing and CI](docs/testing-and-ci.md) — strict Pest discovery, PostgreSQL 19 CI, distributed test sharding, feature maps, and verification journeys
 - [Agent guidance and Boost integration](docs/boost-integration.md) — native `AGENTS.md`/skill publishing, `extra.dune.agents`, and optional Laravel Boost reconciliation
 - [Migration guide](docs/migration-guide.md) — hard-cutover adoption checklist and `verify/harness.json` journeys
@@ -87,7 +87,7 @@ Run via `vendor/bin/dune <command>`:
 | `inventory` / `rules` / `coverage` | Inspect discovered roots/owners, rule summaries, and the [coverage registry](resources/rule-coverage.json) |
 | `verify:map` / `verify:run <journey>` | Validate `verify/feature-map/*.md` structure / execute declared verification journeys |
 | `tests:discover` / `tests:shard` / `tests:reconcile` | Capture full test inventory, run shards with SHA-256 receipts, and reconcile distributed CI reports |
-| `scaffold:app` / `scaffold:package` / `scaffold:focused` / `scaffold:feature` / `scaffold:sync` | Preview (`--dry-run` default) or `--apply` canonical consumer source templates |
+| `scaffold:focused` / `scaffold:feature` | Preview (`--dry-run` default) or `--apply` canonical consumer source templates |
 | `routes:snapshot` / `routes:compare before.json after.json` | Verify Laravel route identity across architectural migrations |
 | `cache:check` | Verify isolated native `config:cache` and `route:cache` parity without modifying live `bootstrap/cache/` files |
 
@@ -97,8 +97,8 @@ Composer aliases `composer dune:<command>` are installed for `check`, `tests`, `
 
 ## How Dune Adapts to Your Repository
 
-- **Laravel Applications:** Root `artisan` real file. Run `scaffold:app --apply`, register `App\Platform\PlatformServiceProvider` once in `bootstrap/providers.php`, add features with `scaffold:feature app <Name> --apply`, and verify route/cache parity with `vendor/bin/dune cache:check` (`Routes/console.php` uses non-static `Artisan::command` closures so `php artisan optimize` preserves commands and schedules cleanly).
-- **Focused & Modular Packages:** Recognized automatically when `artisan` is absent or symlinked to `vendor/bin/testbench`. Focused packages scaffold a clean service provider without a platform catalog; modular packages scaffold `<src>/Platform/` and wire `FeatureCatalog::load()` + `ExtensionRegistry` + `FeatureModule` without importing host application classes (`package-host`).
+- **Laravel Applications:** Register ordinary feature providers in `bootstrap/providers.php` or compose them in an existing application provider. Optional `scaffold:feature app <Name> --apply` creates a native provider and feature metadata; verify route/cache parity with `vendor/bin/dune cache:check`.
+- **Focused & Modular Packages:** Recognized when `artisan` is absent or symlinked to Testbench. Compose native providers using Composer package discovery and Laravel registration. Optional `scaffold:focused` and `scaffold:feature` create source templates without a runtime catalog.
 - **Composer Monorepos:** Install Dune once at the root. Configure an optional nested Laravel host app via `"extra": { "dune": { "application": "demo" } }`, move test namespaces to `autoload-dev`, keep database factories/seeders in canonical paths, and keep resource ownership (`table:*`, `store:*`) unique across all discovered roots.
 - **Custom CI (`extra.dune.ci`):** Set `"extra": { "dune": { "ci": "external" } }` in `composer.json` and delete `.github/workflows/dune.yml` if your repository maintains its own workflow. By default, Laravel and Testbench CI provisions PostgreSQL 19, verifies the live server version, enforces a safe `DB_DATABASE`, generates an ephemeral `APP_KEY` for Laravel applications, and optionally runs your `dune:prepare` script.
 

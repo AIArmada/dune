@@ -1,46 +1,14 @@
 # Scaffolding
 
-Follow the [canonical bootstrap and conversion protocol](../resources/boost/skills/dune-development/references/bootstrap-and-conversion.md) first: classify and normalize the repository, install Dune, and load the published agent resources before applying scaffolds. Finish adoption with the full `composer ci` and applicable behavioral/no-dev verification gates.
+Scaffolding is optional. Existing valid native Laravel code does not need to be replaced.
 
-Dune's scaffolding commands generate canonical consumer source files directly into your PSR-4 directories. **Every scaffold command defaults to a dry-run preview**—no files are modified until you pass `--apply`.
-
----
-
-## Scaffold commands overview
-
-| Command | Purpose |
+| Command | Creates |
 | --- | --- |
-| `vendor/bin/dune scaffold:app [--apply]` | Generates `app/Platform/` (`CatalogScanner`, `FeatureCatalog`, `FeatureModule`, `ExtensionRegistry`, `PlatformServiceProvider`, `Console/CacheCommand`, `Console/ClearCommand`). |
-| `vendor/bin/dune scaffold:package <src> [--apply]` | Generates modular package `<src>/Platform/` without application cache commands or host-global mutations. |
-| `vendor/bin/dune scaffold:focused <src> <Name> [--apply]` | Generates a single clean service provider `<src>/<Name>ServiceProvider.php` for a non-modular package. |
-| `vendor/bin/dune scaffold:feature <src> <Name> [--apply]` | Creates `Features/<Name>/feature.json` (`schema: 1`) and either `FeatureServiceProvider.php` (apps) or `FeatureModule.php` (modular packages). |
-| `vendor/bin/dune scaffold:sync <src> [--apply]` | Updates existing canonical `Platform/` template files while leaving feature code and provider registrations untouched. |
+| `vendor/bin/dune scaffold:focused <source-root> <Name> [--apply]` | An ordinary Laravel service provider at the focused package source root. |
+| `vendor/bin/dune scaffold:feature <source-root> <Name> [--apply]` | Development `feature.json` and an ordinary feature `FeatureServiceProvider.php`. |
 
-Always pass the actual PSR-4 source directory (e.g., `app`, `src`, or `packages/billing/src` in a monorepo). Feature names must be PascalCase identifiers (for example `Orders`, `Billing`).
+Use the exact production source root reported by `vendor/bin/dune inventory`, such as `app`, `src` or `packages/billing/src`. Preview without `--apply`; inspect the plan, then apply if needed. Names are PascalCase. Identical files are idempotent. Differing existing files, unsafe paths and symlinked paths are rejected, not overwritten.
 
----
+Register providers using Laravel's normal `bootstrap/providers.php`, package discovery or application/package provider composition. No runtime catalog, module base or custom cache command is generated. Add native bindings, route loading and host settings as appropriate to the consumer. Development metadata is not used at runtime.
 
-## Standard workflow
-
-```sh
-# 1. Preview without writing
-vendor/bin/dune scaffold:app
-vendor/bin/dune scaffold:feature app Orders
-
-# 2. Apply changes
-vendor/bin/dune scaffold:app --apply
-vendor/bin/dune scaffold:feature app Orders --apply
-
-# 3. Format & verify
-vendor/bin/dune format
-vendor/bin/dune check
-vendor/bin/dune sync
-vendor/bin/dune doctor
-composer ci
-```
-
-If an initial `scaffold:app`, `scaffold:package`, `scaffold:focused`, or `scaffold:feature` target file already exists on disk (or traverses a symlink), Dune refuses to overwrite it. Use `scaffold:sync` specifically when upgrading previously generated canonical `Platform/` templates.
-
-> Note: `dune sync` (without `scaffold:`) manages `.dune/` analyzer configs, Composer scripts, and CI workflows—whereas `dune scaffold:sync` updates PHP templates inside your application or package `Platform/` folder.
-
-Next: [Application development](application-development.md) · [Package development](package-development.md) · [CLI reference](cli-reference.md)
+Next: [Application development](application-development.md) · [Package development](package-development.md) · [Runtime components](runtime-components.md)

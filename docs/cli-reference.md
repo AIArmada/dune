@@ -34,15 +34,11 @@ Run commands from the repository root via `vendor/bin/dune`. Any nonzero exit co
 | `tests:discover` | `<new-dir>` | Captures Pest discovery XML and path/dataset metadata into a fresh directory. |
 | `tests:shard` | `<discovery-dir> <index/total> <new-dir>` | Executes shard `index` of `total` with strict flags and writes `junit.xml` + SHA-256 `receipt.json`. |
 | `tests:reconcile` | `<discovery-dir> <shard-dir>...` | Verifies every shard `1..N`, SHA-256 bindings, exit status `0`, and exact 1:1 execution of all discovered tests. |
-| `scaffold:app` | `[--apply]` | Previews or writes canonical application `app/Platform/` files and `platform:cache`/`clear` commands. |
-| `scaffold:package` | `<source-root> [--apply]` | Previews or writes modular package `<source-root>/Platform/` files. |
 | `scaffold:focused` | `<source-root> <Name> [--apply]` | Previews or writes `<source-root>/<Name>ServiceProvider.php` for a focused non-modular package. |
-| `scaffold:feature` | `<source-root> <PascalName> [--apply]` | Previews or creates `Features/<Name>/feature.json` and `FeatureServiceProvider.php` / `FeatureModule.php`. |
-| `scaffold:sync` | `<source-root> [--apply]` | Previews or upgrades existing canonical `Platform/` templates cleanly without touching manifests or feature modules. |
+| `scaffold:feature` | `<source-root> <PascalName> [--apply]` | Previews or creates `Features/<Name>/feature.json` and a native `FeatureServiceProvider.php`. |
 
 Composer script aliases (`composer dune:<command>`) are installed for `check`, `tests`, `ci`, `ci:prepare`, `architecture`, `analyse`, `lint`, `format`, `refactor`, `doctor`, `sync`, `inventory`, `rules`, `coverage`, `verify:map`, `cache:check`, `routes:snapshot`, and `routes:compare`. See [README Commands](../README.md#commands).
 
-Application runtime scaffolding also installs `php artisan platform:cache` and `php artisan platform:clear` inside `app/Platform/Console/`.
 
 ## Structured diagnostics
 

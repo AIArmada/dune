@@ -56,8 +56,8 @@ Complete applicable behavioral verification and a clean `--no-dev` production in
 
 Dune adapts to four project shapes. Pick the guide that matches your repository:
 
-1. **[Application development](application-development.md)** — standard Laravel apps with a real `artisan` file (`scaffold:app`, `scaffold:feature app <Name>`).
-2. **[Package development](package-development.md)** — standalone focused libraries (`scaffold:focused`) or multi-feature Laravel packages (`scaffold:package`).
+1. **[Application development](application-development.md)** — standard Laravel apps with a real `artisan` file (`scaffold:feature app <Name>`).
+2. **[Package development](package-development.md)** — standalone focused libraries (`scaffold:focused`) or multi-feature Laravel packages (`scaffold:feature`).
 3. **[Monorepo development](monorepo-development.md)** — root Composer workspace managing `packages/*` alongside an optional nested Laravel host app (`extra.dune.application`).
 4. **[Migration guide](migration-guide.md)** — hard-cutover checklist for bringing an existing repository under Dune governance without compatibility shims.
 
@@ -73,4 +73,4 @@ In production environments, install cleanly without development packages:
 composer install --no-dev --optimize-autoloader --classmap-authoritative
 ```
 
-All generated `Platform` code lives inside your own repository namespace and runs with zero dependency on Dune.
+Optional source scaffolds are native Laravel providers. Development metadata is not read at runtime.

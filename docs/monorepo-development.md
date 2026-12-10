@@ -42,8 +42,8 @@ Requirements for `extra.dune.application`:
 
 ## Cross-package boundaries and scaffolding
 
-- **Scaffold paths:** always pass the actual PSR-4 source directory to `scaffold:*` commands (for example `vendor/bin/dune scaffold:package packages/billing/src --apply`).
+- **Scaffold paths:** always pass the actual PSR-4 source directory to `scaffold:*` commands (for example `vendor/bin/dune scaffold:feature packages/billing/src Billing --apply`).
 - **Global resource uniqueness:** every `table:<name>` and `store:<name>` across all discovered packages and the host application may belong to **at most one feature** (`feature.json`). Extending an existing schema via another package's conditional migration does not grant write ownership.
-- **Concrete driver isolation:** concrete classes in `Drivers\` and `Host\` cannot be imported directly across packages or inside features/Platform/Shared (`layer-direction`). Expose pure contracts in `Contracts/` or `Shared/Contracts/` and wire concrete bindings only inside canonical service providers (`*ServiceProvider.php` or `Providers/*ServiceProvider.php`).
+- Cross-package dependencies respect declared public feature surfaces; implementation directory names do not establish additional dependency restrictions.
 
 Next: [Resource ownership](resource-ownership.md) · [Testing and CI](testing-and-ci.md)
