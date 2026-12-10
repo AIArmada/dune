@@ -69,7 +69,7 @@ final readonly class Diagnostics
                 if (! is_string($rule) || ($line !== null && ! is_int($line))) {
                     throw new RuntimeException('Invalid PHPStan diagnostic identity.');
                 }
-                if (in_array($rule, ['architecture.schemaMutation', 'architecture.writeOwner', 'architecture.writeOwner.unknown'], true)) {
+                if ($line !== null && ! str_starts_with($rule, 'phpstan.') && preg_match('/^[a-zA-Z][a-zA-Z0-9.]+$/D', $rule) === 1) {
                     $finding = $this->finding('phpstan', $rule, $file, $line, $message['message']);
                     if ($context !== null) {
                         $finding['context'] = $context;
@@ -127,7 +127,7 @@ final readonly class Diagnostics
                 'remediation' => match ($blocker['check']) {
                     'catalog' => 'Resolve the exact catalog error in the existing source mapping, feature metadata or resource declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
                     'doctor' => 'Run '.$this->binary.' sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
-                    'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the unfiltered native analysis; no ownership proof is available from a blocked check.',
+                    'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the complete Level 8 analysis; a blocked check does not establish conformance.',
                     'feature-map' => 'Repair the reported map or its regular-file path and verify the actual journey.',
                     default => 'Resolve the reported source or catalog failure before claiming architectural conformance.',
                 },

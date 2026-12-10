@@ -33,6 +33,35 @@ if ($f["file"] !== "apps/second/app/Features/Shipping/Actions/Write.php" || $f["
 rm "$root/apps/second/app/Features/Shipping/Actions/Write.php"
 vendor/bin/dune diagnose --json > clean.json
 php -r '$report = json_decode(file_get_contents("clean.json"), true, 512, JSON_THROW_ON_ERROR); exit($report["status"] === "clean" && $report["findings"] === [] && $report["blockers"] === [] ? 0 : 1);'
+cat > apps/second/app/Features/Shipping/Actions/TypeProbe.php <<'PHP'
+<?php
+
+namespace App\Features\Shipping\Actions;
+
+final class TypeProbe
+{
+    /** @param list<int>|null $values */
+    public function countValues(?array $values): int
+    {
+        return count($values);
+    }
+}
+PHP
+status=0
+vendor/bin/dune diagnose --json > type-violation.json || status=$?
+test "$status" -eq 1
+php -r '
+$report = json_decode(file_get_contents("type-violation.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report["blockers"] !== [] || count($report["findings"]) !== 1) { exit(1); }
+$f = $report["findings"][0];
+if ($f["file"] !== "apps/second/app/Features/Shipping/Actions/TypeProbe.php" || $f["rule"] !== "argument.type" || $f["context"] !== "apps/second" || $f["classification"] !== "violation") { exit(1); }
+'
+status=0
+vendor/bin/dune check > type-check.log 2>&1 || status=$?
+test "$status" -eq 1
+grep -F 'apps/second/app/Features/Shipping/Actions/TypeProbe.php:' type-check.log | grep -F '[argument.type]'
+rm apps/second/app/Features/Shipping/Actions/TypeProbe.php
+vendor/bin/dune check
 export APP_ENV=testing APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= CACHE_STORE=array SESSION_DRIVER=array QUEUE_CONNECTION=sync
 for member in first second; do
   vendor/bin/dune routes:snapshot "apps/$member" > "$member-routes.json"

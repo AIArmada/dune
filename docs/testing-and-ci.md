@@ -45,7 +45,7 @@ parameters:
             reportUnmatched: false
 ```
 
-The exception covers only missing generic type declarations; generic misuse, missing iterable value types and all other Level 8 diagnostics remain errors. `reportUnmatched: false` on this specific entry permits a project that has no missing generic declarations. Dune does not include consumer PHPStan baselines, excludes, ignores or lower levels. The managed profile is checked for drift; run `dune sync` rather than editing it. Analysis covers discovered production PSR-4 roots and canonical configuration, routes, migrations, factories, seeders and bootstrap PHP files (not generated cache files or the separately reconciled Pest suite). Installed Larastan is used for Laravel-aware inference. Missing Composer source coverage blocks the result.
+The exception covers only missing generic type declarations; generic misuse, missing iterable value types and all other Level 8 diagnostics remain errors. `reportUnmatched: false` on this specific entry permits a project that has no missing generic declarations. Dune does not include consumer PHPStan baselines, excludes, ignores or lower levels. The managed profile is checked for drift; run `dune sync` rather than editing it. Native PHPStan errors are violations with their original identifiers and locations; global, internal or unidentifiable tool errors block the result. Analysis covers discovered production PSR-4 roots and canonical configuration, routes, migrations, factories, seeders and bootstrap PHP files (not generated cache files or the separately reconciled Pest suite). Installed Larastan is used for Laravel-aware inference. Missing Composer source coverage blocks the result.
 
 ---
 

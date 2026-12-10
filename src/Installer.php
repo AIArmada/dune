@@ -31,7 +31,7 @@ final readonly class Installer
     }
 
     /** @param list<string> $members */
-    public function analysisProfile(string $member, array $members, bool $temporary = false, bool $typeCheck = true): string
+    public function analysisProfile(string $member, array $members, bool $temporary = false): string
     {
         $manifestPath = $member === '.' ? 'composer.json' : $member.'/composer.json';
         $manifest = $this->project->manifest($manifestPath);
@@ -49,10 +49,7 @@ final readonly class Installer
         $stan = $larastan && ! $automatic
             ? "includes:\n    - ".($temporary ? json_encode($vendorPath.'/larastan/larastan/extension.neon', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) : '../'.$vendor.'/larastan/larastan/extension.neon')."\n\n"
             : '';
-        $stan .= "parameters:\n    customRulesetUsed: true\n";
-        if ($typeCheck) {
-            $stan .= "    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n";
-        }
+        $stan .= "parameters:\n    customRulesetUsed: true\n    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n";
         if ($temporary) {
             $stan .= "    tmpDir: cache\n";
         }

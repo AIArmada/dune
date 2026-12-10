@@ -26,20 +26,22 @@ it('runs the architecture gate without consumer formatting or refactoring tools'
     });
 });
 
-it('classifies unexpected PHPStan errors as blocked analysis rather than Dune violations', function (): void {
+it('separates native type violations, unresolved ownership and actual PHPStan failures', function (): void {
     duneFixture(duneApp(), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
         $json = json_encode([
-            'totals' => ['errors' => 1, 'file_errors' => 2],
-            'files' => [$path => ['errors' => 2, 'messages' => [
+            'totals' => ['errors' => 1, 'file_errors' => 3],
+            'files' => [$path => ['errors' => 3, 'messages' => [
                 ['message' => 'Unresolved resource.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown'],
                 ['message' => 'Unexpected analysis error.', 'line' => 4, 'identifier' => 'phpstan.internal'],
+                ['message' => 'Nullable argument.', 'line' => 5, 'identifier' => 'argument.type'],
             ]]],
             'errors' => ['Analysis incomplete.'],
         ], JSON_THROW_ON_ERROR);
         $result = $diagnostics->phpstan($json, 1);
-        expect(array_column($result['findings'], 'classification'))->toBe(['unknown'])
+        expect(array_column($result['findings'], 'classification'))->toBe(['unknown', 'violation'])
+            ->and($result['findings'][1]['rule'])->toBe('argument.type')
             ->and($result['blockers'])->toHaveCount(2)
             ->and($result['blockers'][1])->toContain('phpstan.internal', 'Unexpected analysis error.');
     });
@@ -74,9 +76,15 @@ PHP,
         $installer->install();
         $command = [PHP_BINARY, dirname(__DIR__).'/bin/dune', 'check'];
         $bad = new Process($command, $project->root);
-        expect($bad->run())->not->toBe(0)
+        expect($bad->run())->toBe(1)
             ->and($bad->getErrorOutput())->toContain('argument.type', 'count')
             ->not->toContain('missingType.generics');
+        $diagnose = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($diagnose->run())->toBe(1);
+        $report = json_decode($diagnose->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('violations')
+            ->and($report['blockers'])->toBe([])
+            ->and(array_column($report['findings'], 'rule'))->toBe(['argument.type']);
         $file = $project->root.'/src/Entry.php';
         file_put_contents($file, str_replace('count($values)', 'count($values ?? [])', (string) file_get_contents($file)));
         $good = new Process($command, $project->root);
