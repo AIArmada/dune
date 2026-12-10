@@ -96,7 +96,7 @@ Always preview without `--apply` first, inspect collisions, then apply:
      - Load catalog via `FeatureCatalog::load($packageRoot, '<PackageRootNamespace>', '<source-dir>')` using the package's root PSR-4 namespace (pass `__NAMESPACE__` only if the provider lives directly at that root namespace rather than under `Providers\`; 3rd parameter defaults to `'src'`, or e.g. `'lib'`).
      - Bind `ExtensionRegistry` with `$catalog['extensions']`.
      - Validate every `Features\<Name>\FeatureModule` implements `<PkgNamespace>\Platform\FeatureModule` before `register($this->app)` and `boot($this->app)`.
-     - Never import `App\*` or mutate host globals (`Model::unguard`, `Model::shouldBeStrict`, `Date::use`, etc.).
+     - Do not import host application classes. Verify any host-wide configuration effects through consumer tests.
 - **Synchronizing Platform templates after Dune updates**:
   ```sh
   vendor/bin/dune scaffold:sync <source-root>
@@ -120,8 +120,8 @@ Do NOT create compatibility shims, legacy aliases, or dual code paths:
 3. Create/fix `feature.json` manifests first (catalog errors block PHPStan and AST checks): fix duplicate resource claims, non-concrete or invalid Action/Persistence/native lifecycle model writers, unknown top-level keys, and duplicate JSON keys.
 4. Migrate one capability at a time:
    - Establish the owning feature's public `Api/` or declare exact feature-relative PHP class files in `exports`; preserve native Laravel contracts. Public access does not authorize foreign writes.
-   - Move external HTTP/OS/SDK/`Filesystem`/`Process` calls into `Host/` (or package `Host/`/`Drivers/`) behind contracts.
-   - Move general DB/Store/Cache writes into `Actions/` or `Persistence/`, preserve native transaction placement, connection identity and rollback; use declared final native model lifecycle only for required native save/delete invariants, remove `Models/` overrides (`getTable` in app, `setTable`, `$touches`, `$this->table = ...`, `$guarded = []`).
+   - Keep native external I/O and dependency injection in their appropriate existing locations; enforce proven feature boundaries, not directory-based SDK restrictions.
+   - Move general DB/Store/Cache writes into `Actions/` or `Persistence/`, preserve native transaction placement, connection identity and rollback; use declared final native model lifecycle only for required native save/delete invariants, do not remove native model overrides or guards to satisfy static syntax policy. The current write proof limitations remain pending rectification.
    - Preserve native HTTP and console registration and authorization; use runtime route comparison and consumer tests.
    - Delete superseded legacy classes/files and obsolete generic guidelines immediately.
 5. Verify parity and clean no-dev runtime:

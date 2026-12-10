@@ -10,7 +10,7 @@ final readonly class DiagnosticRules
         'development-only' => [
             'risk' => 'semantic',
             'remediation' => 'Move Dune to root require-dev; remove consumer runtime references and verify a clean no-dev install.',
-            'correct_example' => 'Root require-dev: aiarmada/dune; runtime uses generated Platform classes.',
+            'correct_example' => 'Root require-dev: aiarmada/dune; runtime uses native Laravel registration.',
             'incorrect_example' => 'Runtime imports AIArmada\\Dune or production require.',
             'forbidden' => 'Do not move runtime dependencies into require-dev to disguise a production dependency.',
         ],
@@ -35,26 +35,12 @@ final readonly class DiagnosticRules
             'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
             'forbidden' => 'Do not duplicate implementation or export a private class merely to evade a boundary.',
         ],
-        'layer-direction' => [
-            'risk' => 'semantic',
-            'remediation' => 'Depend on an existing pure contract; move external I/O to Host or Drivers and bind the concrete adapter at the canonical provider.',
-            'correct_example' => 'Action constructor receives an injected contract.',
-            'incorrect_example' => 'Action imports a concrete external driver.',
-            'forbidden' => 'Do not hide forbidden dependencies behind dynamic lookup or unnecessary wrappers.',
-        ],
         'package-host' => [
             'risk' => 'semantic',
-            'remediation' => 'Remove App imports and host-global changes; expose a package contract or configuration and leave host decisions to the host.',
+            'remediation' => 'Remove direct host application imports; expose a package contract or configuration and leave host composition to the host.',
             'correct_example' => 'Package exposes a contract implemented by the consuming host.',
-            'incorrect_example' => 'A package calls Model::unguard() or imports App classes.',
-            'forbidden' => 'Do not move host-global mutation into a package bootstrap callback.',
-        ],
-        'model-table' => [
-            'risk' => 'semantic',
-            'remediation' => 'Use the existing literal owned logical table; modular package configuration may use only the supported exhaustive fail-closed match over declared tables.',
-            'correct_example' => 'protected $table = \'invoices\'; with table:invoices owned by the feature.',
-            'incorrect_example' => 'A mutable table target or arbitrary dynamic getter.',
-            'forbidden' => 'Do not change schema, deployment table identity or model lifecycle contracts to satisfy static analysis.',
+            'incorrect_example' => 'A package imports its host application classes.',
+            'forbidden' => 'Do not disguise a host class dependency through an alias or dynamic lookup.',
         ],
         'namespace-path' => [
             'risk' => 'structural',
@@ -62,13 +48,6 @@ final readonly class DiagnosticRules
             'correct_example' => 'App\\Features\\Billing\\Actions\\Issue in app/Features/Billing/Actions/Issue.php.',
             'incorrect_example' => 'A declaration whose namespace disagrees with its source path.',
             'forbidden' => 'Do not introduce aliases, exclusions or duplicate classes.',
-        ],
-        'banned-footgun' => [
-            'risk' => 'semantic',
-            'remediation' => 'Follow the exact reported trigger: inject actual dependencies, move env reads to config, preserve explicit mass assignment, or replace debug/sleep/alias calls with the intended native mechanism.',
-            'correct_example' => 'Constructor injection of the actual dependency.',
-            'incorrect_example' => 'app() service location inside an Action.',
-            'forbidden' => 'Do not inject a container or hide the forbidden call in a helper.',
         ],
         'no-suppression' => [
             'risk' => 'semantic',

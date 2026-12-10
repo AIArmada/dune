@@ -35,7 +35,7 @@ Manifest validation enforces strict rules (`manifest`):
 Dune's PHPStan rule (`architecture.writeOwner`) requires a statically provable resource target at every mutation call site:
 
 1. **Eloquent models (`final` classes only):**
-   - Models in applications must declare a literal `protected $table = 'invoices';` without custom `getTable()` overrides.
+   - The current durable write proof recognizes a literal `protected $table = 'invoices';` without custom `getTable()` overrides. Native model definitions are not rejected by the AST architecture gate; unresolved write proof remains to be rectified.
    - Modular package models may alternatively override `getTable()` with a finite, exhaustive `match (config('pkg.table', 'default'))` expression where **every** arm (plus fallback) returns an exact literal table owned by the feature and a default arm throws, with every table declared in `feature.json`:
      ```php
      public function getTable(): string

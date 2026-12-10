@@ -106,7 +106,7 @@ it('looks up a declared resource deterministically using the canonical project c
     });
 });
 
-it('rejects private cross-feature dependencies and undeclared tables', function (): void {
+it('rejects private cross-feature dependencies despite native model and helper choices', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "other"; }',
         'app/Features/Billing/Api/InvoiceId.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Api; use Illuminate\\Http\\Request; class InvoiceId { public Request $request; }',
@@ -115,7 +115,7 @@ it('rejects private cross-feature dependencies and undeclared tables', function 
         'app/Features/Shipping/Actions/Ship.php' => '<?php declare(strict_types=1); namespace App\\Features\\Shipping\\Actions; use App\\Features\\Billing\\Models\\Invoice; final readonly class Ship { public function run(Invoice $invoice): void { sleep(1); } }',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[feature-private]', '[model-table]', '[banned-footgun]');
+        expect($result)->toContain('[feature-private]');
     });
 });
 
@@ -152,7 +152,7 @@ it('rejects package dependencies on the host application', function (): void {
     });
 });
 
-it('rejects invalid platform dependencies, module boot and verification violations', function (): void {
+it('rejects private dependencies, suppressions and namespace violations', function (): void {
     duneFixture(duneApp([
         'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; use App\\Features\\Billing\\Actions\\Issue; final class Registry {}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void {} }',
@@ -160,7 +160,7 @@ it('rejects invalid platform dependencies, module boot and verification violatio
         'app/Features/Billing/Actions/Wrong.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Other {}',
     ]), function (Project $project): void {
         $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[layer-direction]', '[manifest]', '[banned-footgun]', '[no-suppression]', '[namespace-path]');
+        expect($result)->toContain('[feature-private]', '[no-suppression]', '[namespace-path]');
     });
 });
 
@@ -211,14 +211,13 @@ it('enforces declared durable write ownership through PHPStan', function (): voi
     });
 });
 
-it('rejects package models without explicit tables and debug helpers without mandating strict types', function (): void {
+it('accepts native package model table inference and consumer debug policy', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Models/Record.php' => '<?php declare(strict_types=1); namespace Example\\Library\\Models; final class Record extends \\Illuminate\\Database\\Eloquent\\Model {}',
         'src/Cache/Bad.php' => '<?php namespace Example\\Library\\Cache; final class Bad { public function run(): void { var_dump("debug"); } }',
     ], function (Project $project): void {
-        $result = implode("\n", new Architecture($project)->check());
-        expect($result)->toContain('[model-table]', '[banned-footgun]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -277,12 +276,12 @@ it('rejects a production Dune dependency and runtime imports while allowing deve
     });
 });
 
-it('rejects application model table overrides and compatibility aliases', function (): void {
+it('accepts native application model table overrides and consumer alias policy', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; public function getTable(): string { return "other"; } }',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function run(): void { class_alias(self::class, "OldIssue"); } }',
     ]), function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]', '[banned-footgun]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -297,7 +296,6 @@ it('checks literal class references, fully qualified PHPDoc types and injected S
         $errors = implode("\n", new Architecture($project)->check());
         expect($errors)->toContain(
             'Ship.php:1 [feature-private]',
-            'Ship.php:1 [layer-direction]',
             'Result.php:1 [feature-private]',
         );
     });
@@ -841,12 +839,11 @@ it('detects transitive production Dune installation and runtime references in ro
     });
 });
 
-it('rejects native process execution and static container service location in actions', function (): void {
+it('accepts native process execution and container resolution', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\App; final readonly class Issue { public function run(): void { App::make("service"); ("sleep")(1); shell_exec("example"); } }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Inject action dependencies', 'Replace sleep()', '[layer-direction]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -971,12 +968,12 @@ it('accepts native provider and deferred route registration', function (): void 
     });
 });
 
-it('checks mass assignment independently of native provider boot implementation', function (): void {
+it('leaves mass assignment and provider boot semantics to the consumer', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule { public function boot(): void { if (false) { parent::boot(); } } }',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; protected $guarded = []; }',
     ]), function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('mass-assignment protection');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1304,16 +1301,14 @@ it('limits Laravel database mapping exclusions to canonical paths and rejects sy
     });
 });
 
-it('requires Actions to inject concrete dependencies rather than the Laravel or PSR container', function (): void {
+it('accepts Laravel and PSR container injection', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Contracts\\Container\\Container; final readonly class Issue { public function __construct(private Container $container) {} }',
         'app/Features/Billing/Actions/Other.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Psr\\Container\\ContainerInterface; final readonly class Other { public function __construct(private ContainerInterface $container) {} }',
         'app/Features/Billing/Actions/FindService.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Foundation\\Application; final readonly class FindService { public function __construct(private Application $app) {} }',
         'app/Features/Billing/Actions/Valid.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Api\\InvoiceId; final readonly class Valid { public function __construct(private InvoiceId $id) {} }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Issue.php:1 [banned-footgun]', 'Other.php:1 [banned-footgun]', 'FindService.php:1 [banned-footgun]', 'not a service container')
-            ->and($errors)->not->toContain('Valid.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1338,29 +1333,25 @@ it('generates PostgreSQL 19 CI only for Laravel and Testbench projects', functio
     });
 });
 
-it('keeps external execution inside Host even in root application code', function (): void {
+it('accepts external execution in native application locations', function (): void {
     duneFixture(duneApp([
         'app/Services/Send.php' => '<?php declare(strict_types=1); namespace App\\Services; use Illuminate\\Support\\Facades\\Http; final class Send { public function run(): void { Http::get("https://example.com"); shell_exec("example"); } }',
         'app/Providers/Provider.php' => '<?php declare(strict_types=1); namespace App\\Providers; use GuzzleHttp\\Client; final class Provider { public function client(): Client { return new Client; } }',
         'app/Drivers/Legacy.php' => '<?php declare(strict_types=1); namespace App\\Drivers; use Illuminate\\Support\\Facades\\Http; final class Legacy { public function run(): void { Http::get("https://example.com"); } }',
         'app/Host/Remote/Client.php' => '<?php declare(strict_types=1); namespace App\\Host\\Remote; use Illuminate\\Support\\Facades\\Http; final class Client { public function run(): void { Http::get("https://example.com"); } }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Services/Send.php:1 [layer-direction]', 'Providers/Provider.php:1 [layer-direction]', 'Drivers/Legacy.php:1 [layer-direction]', 'native process or network execution')
-            ->and($errors)->not->toContain('Host/Remote/Client.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
-it('limits env access to canonical configuration and rejects unguarded root or abstract models', function (): void {
+it('accepts consumer environment and model guard choices', function (): void {
     duneFixture(duneApp([
         'config/app.php' => '<?php declare(strict_types=1); return ["name" => env("APP_NAME")];',
         'app/Support/config/Values.php' => '<?php declare(strict_types=1); namespace App\\Support\\config; final class Values { public function get(): mixed { return env("APP_NAME"); } }',
         'app/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Models; use Illuminate\\Database\\Eloquent\\Model; abstract class Base extends Model { protected $guarded = []; }',
         'app/Features/Billing/Models/Base.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class Base extends \\Illuminate\\Database\\Eloquent\\Model { protected $guarded = []; }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Support/config/Values.php:1 [banned-footgun]', 'app/Models/Base.php:1 [banned-footgun]', 'Billing/Models/Base.php:1 [banned-footgun]')
-            ->and($errors)->not->toContain('config/app.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1440,7 +1431,7 @@ it('rejects focused and platform-conditional Pest tests', function (): void {
     });
 });
 
-it('isolates package auxiliary runtime files from host application classes and global settings', function (): void {
+it('isolates package auxiliary runtime files from host application classes', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Ledger; final class Thing {}',
@@ -1450,7 +1441,7 @@ it('isolates package auxiliary runtime files from host application classes and g
         'config/app.php' => '<?php declare(strict_types=1); return \\App\\Models\\User::class;',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('packages/ledger/config/ledger.php:1 [package-host]', 'packages/ledger/database/migrations/2026_01_01_000000_bad.php:1 [package-host]')
+        expect($errors)->toContain('packages/ledger/config/ledger.php:1 [package-host]')
             ->and($errors)->not->toContain('HostTest.php', 'config/app.php');
     });
     duneFixture([
@@ -1462,7 +1453,7 @@ it('isolates package auxiliary runtime files from host application classes and g
     });
 });
 
-it('resolves the most specific package namespace and keeps concrete adapters behind contracts', function (): void {
+it('accepts native package adapters and nested namespaces', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Contracts/Gateway.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Contracts; interface Gateway {}',
@@ -1474,12 +1465,7 @@ it('resolves the most specific package namespace and keeps concrete adapters beh
         'app/Platform/Registry.php' => '<?php declare(strict_types=1); namespace App\\Platform; final class Registry { public function get(): string { return \\Example\\Ledger\\Drivers\\Gateway::class; } }',
         'app/Providers/AppServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Providers; final class AppServiceProvider { public function bindings(): array { return [\\Example\\Ledger\\Contracts\\Gateway::class => \\Example\\Ledger\\Drivers\\Gateway::class]; } }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Actions/Issue.php:1 [layer-direction]', 'Platform/Registry.php:1 [layer-direction]')
-            ->and($errors)->not->toContain('InvoiceId.php', 'AppServiceProvider.php');
-        file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { public function __construct(private \\Example\\Ledger\\Contracts\\Gateway $gateway) {} }');
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->not->toContain('Actions/Issue.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1541,7 +1527,7 @@ it('rejects raw SQL schema mutations and opaque durable calls outside migrations
     });
 });
 
-it('permits consumer scalar typing choices while inspecting auxiliary production files', function (): void {
+it('accepts consumer typing and auxiliary implementation choices', function (): void {
     duneFixture(duneApp([
         'config/bad.php' => '<?php return [];',
         'routes/web.php' => '<?php declare(strict_types=1); dd("debug");',
@@ -1553,9 +1539,7 @@ it('permits consumer scalar typing choices while inspecting auxiliary production
         'packages/ledger/config/bad.php' => '<?php return [];',
         'tests/ExampleTest.php' => '<?php it("a fixture", function (): void {});',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('routes/web.php:1 [banned-footgun]', 'bootstrap/app.php:1 [banned-footgun]')
-            ->not->toContain('ExampleTest.php', 'Ledger.php', 'config/bad.php', 'create_invoices.php', 'create_lines.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1650,9 +1634,9 @@ it('accepts contract annotations and manifest-backed feature configuration witho
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; /** @mixin \\Illuminate\\Database\\Eloquent\\Builder */ final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { /** @use \\Illuminate\\Database\\Eloquent\\Factories\\HasFactory<\\Database\\Factories\\InvoiceFactory> */ protected $table = "invoices"; }',
     ]), function (Project $project): void {
         $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->not->toContain('[banned-footgun]');
+        expect($errors)->toBe('');
         file_put_contents($project->root.'/app/Features/Billing/Actions/Issue.php', '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue { /** @throws \\RuntimeException @phpstan-ignore-next-line */ public function handle(): void { env("BILLING_ENABLED"); } }');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]', '[banned-footgun]');
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]');
     });
 });
 
@@ -1818,7 +1802,7 @@ it('previews and generates canonical runtime files without overwriting consumer 
     });
 });
 
-it('requires finite manifest-owned configurable table targets in modular packages', function (): void {
+it('accepts native configurable table targets in modular packages before write analysis', function (): void {
     $files = [
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
         'src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":{"table:entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"],"table:custom_entries":["Example\\\\Library\\\\Features\\\\Ledger\\\\Actions\\\\Write"]}}',
@@ -1831,14 +1815,14 @@ it('requires finite manifest-owned configurable table targets in modular package
         $file = $project->root.'/src/Features/Ledger/Models/Entry.php';
         $original = (string) file_get_contents($file);
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { protected $table = "entries"; public function setTable($table) { return $this; } }');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($file, $original);
         file_put_contents($file, str_replace('"custom_entries" => "custom_entries"', '"custom_entries" => "foreign_entries"', (string) file_get_contents($file)));
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return config("ledger.table", "entries"); } }');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        expect(new Architecture($project)->check())->toBe([]);
         file_put_contents($file, '<?php declare(strict_types=1); namespace Example\Library\Features\Ledger\Models; final class Entry extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return config("ledger.prefix", "")."entries"; } }');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -1882,7 +1866,7 @@ it('requires a configured model writer to own every possible physical table', fu
         $model = $project->root.'/src/Features/Ledger/Models/Entry.php';
         $original = (string) file_get_contents($model);
         file_put_contents($model, str_replace('final class Entry', 'use function Other\\config; final class Entry', $original));
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[model-table]');
+        expect(new Architecture($project)->check())->toBe([]);
         $process = new Process($command, $project->root);
         $process->run();
         expect($process->getOutput())->toContain('architecture.writeOwner');
@@ -1982,33 +1966,8 @@ PHP,
     ]), function (Project $project): void {
         $errors = new Architecture($project)->check();
         $joined = implode("\n", $errors);
-        $issueHostErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Issue.php') && str_contains($line, 'App\Host\Gateway')));
-        $pkgHostErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/HostMutate.php') && str_contains($line, 'App\Host\Gateway')));
-        expect($joined)->toContain(
-            'Persistence/CustomInvoice.php:1 [model-table]',
-            'Models/ExternalChild.php:1 [model-table]',
-            'Models/Invoice.php:1 [banned-footgun]',
-            'Actions/Issue.php:21 [banned-footgun]',
-            'Actions/Issue.php:22 [banned-footgun]',
-            'Actions/Issue.php:23 [layer-direction]',
-            'Actions/Issue.php:24 [layer-direction]',
-            'UseDriver.php:1 [layer-direction]',
-            'Actions/HostMutate.php:1 [package-host]',
-        )
-            ->and($joined)->toContain('Filesystem', 'PendingProcess')
-            ->and($joined)->not->toContain(
-                'InvoiceHelper.php',
-                'InvoiceBuilder.php',
-                'CustomNonModel::unguard',
-                'Actions/Issue.php:19',
-                'App/Host/Gateway.php',
-                'DiskDriver.php',
-            )
-            ->and($issueHostErrors)->toHaveCount(2)
-            ->and(array_values(array_filter($issueHostErrors, static fn (string $line): bool => ! str_contains($line, '[layer-direction]'))))->toBe([])
-            ->and(array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Issue.php') && str_contains($line, '[feature-private]'))))->toBe([])
-            ->and($pkgHostErrors)->toHaveCount(1)
-            ->and($pkgHostErrors[0])->toContain('[package-host]');
+        expect($joined)->toContain('Actions/HostMutate.php:1 [package-host]')
+            ->and($joined)->not->toContain('Actions/Issue.php', 'Models/ExternalChild.php', 'Persistence/CustomInvoice.php', 'UseDriver.php');
     });
 });
 
@@ -2644,7 +2603,7 @@ PHP,
     });
 });
 
-it('exempts same-namespace local helper functions while tightening Drivers imports to canonical service providers', function (): void {
+it('accepts native helper functions and provider adapters', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Names.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {} final readonly class Names { public function ok(): void { resolve(); } public function bad(): void { \\resolve(\\stdClass::class); } }',
         'packages/alpha/composer.json' => '{"name":"example/alpha","autoload":{"psr-4":{"Example\\\\Alpha\\\\":"src/"}}}',
@@ -2655,13 +2614,7 @@ it('exempts same-namespace local helper functions while tightening Drivers impor
         'packages/beta/composer.json' => '{"name":"example/beta","autoload":{"psr-4":{"Example\\\\Beta\\\\":"src/"}}}',
         'packages/beta/src/Drivers/Two.php' => '<?php declare(strict_types=1); namespace Example\\Beta\\Drivers; final class Two { public function bad(): string { return \\Example\\Alpha\\Drivers\\One::class; } }',
     ]), function (Project $project): void {
-        $errors = new Architecture($project)->check();
-        $joined = implode("\n", $errors);
-        $namesErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Names.php')));
-        expect($namesErrors)->toHaveCount(1)
-            ->and($namesErrors[0])->toContain('[banned-footgun] Replace resolve()')
-            ->and($joined)->toContain('packages/alpha/src/Services/ServiceProvider.php:1 [layer-direction]', 'packages/beta/src/Drivers/Two.php:1 [layer-direction]')
-            ->not->toContain('AlphaServiceProvider.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -2747,7 +2700,7 @@ PHP,
     });
 });
 
-it('requires guaranteed loading before exempting local namespace helper functions and scopes autoload.files by manifest', function (): void {
+it('accepts namespace helper functions across Composer layouts', function (): void {
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"},"files":["app/Features/Billing/Actions/LoadedHelpers.php"]},"scripts":{"test":["pest --parallel"]}}',
         'app/Features/Billing/Actions/SeparateHelper.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; function resolve(): void {}',
@@ -2755,13 +2708,7 @@ it('requires guaranteed loading before exempting local namespace helper function
         'app/Features/Billing/Actions/ConditionalFunc.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; if (false) { function resolve(): void {} } final readonly class ConditionalFunc { public function run(): void { resolve(); } }',
         'app/Features/Billing/Actions/Caller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Caller { public function unloaded(): void { resolve(); } public function loaded(): void { app(); } }',
     ]), function (Project $project): void {
-        $errors = new Architecture($project)->check();
-        $callerErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/Caller.php')));
-        $conditionalErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/ConditionalFunc.php')));
-        expect($callerErrors)->toHaveCount(1)
-            ->and($callerErrors[0])->toContain('[banned-footgun] Replace resolve()')
-            ->and($conditionalErrors)->toHaveCount(1)
-            ->and($conditionalErrors[0])->toContain('[banned-footgun] Replace resolve()');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 
     duneFixture([
@@ -2773,10 +2720,7 @@ it('requires guaranteed loading before exempting local namespace helper function
         'demo/app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\App\\Platform\\FeatureModule {}',
         'demo/app/Features/Billing/Actions/DemoCaller.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class DemoCaller { public function run(): void { resolve(); } }',
     ], function (Project $project): void {
-        $errors = new Architecture($project)->check();
-        $demoErrors = array_values(array_filter($errors, static fn (string $line): bool => str_contains($line, 'Actions/DemoCaller.php')));
-        expect($demoErrors)->toHaveCount(1)
-            ->and($demoErrors[0])->toContain('[banned-footgun] Replace resolve()');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 
     duneFixture([
@@ -2953,26 +2897,23 @@ PHP;
     });
 });
 
-it('detects model trait global unguard calls', function (): void {
+it('accepts native model trait guard calls', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Concern.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; trait Concern { public static function reset(): void { self::unguard(); static::unguarded(static fn (): bool => true); } }',
         'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { use Concern; protected $table = "invoices"; }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('Concern.php:1 [banned-footgun]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
-it('distinguishes non-model traits from orphan model helpers', function (): void {
+it('accepts native package traits without inferring model receivers', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Support/HasLock.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait HasLock { private static function unguard(): string { return "ok"; } public function cleanup(): string { return self::unguard(); } }',
         'packages/ledger/src/Services/Locker.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\HasLock; final class Locker { use HasLock; }',
         'packages/ledger/src/Support/OrphanModelHelper.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OrphanModelHelper { public static function reset(): void { self::unguard(); } }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('OrphanModelHelper.php:1 [banned-footgun]', 'OrphanModelHelper.php:1 [package-host]')
-            ->not->toContain('HasLock.php');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 
@@ -3114,21 +3055,13 @@ it('invalidates warm PHPStan ownership cache on model body or helper by-ref chan
     });
 });
 
-it('checks transitive trait reachability for model global mutations', function (): void {
+it('accepts transitive trait behavior without model-specific syntax mandates', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Support/InnerTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait InnerTrait { public static function reset(): void { self::unguard(); } }',
         'packages/ledger/src/Support/OuterUnusedTrait.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Support; trait OuterUnusedTrait { use InnerTrait; }',
     ]), function (Project $project): void {
-        $errors = implode("\n", new Architecture($project)->check());
-        expect($errors)->toContain('InnerTrait.php:1 [banned-footgun]', 'InnerTrait.php:1 [package-host]');
-
-        mkdir($project->root.'/packages/ledger/src/Services', 0775, true);
-        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; final class HostUser { use OuterUnusedTrait; }');
-        expect(implode("\n", new Architecture($project)->check()))->not->toContain('InnerTrait.php');
-
-        file_put_contents($project->root.'/packages/ledger/src/Services/HostUser.php', '<?php declare(strict_types=1); namespace Example\\Ledger\\Services; use Example\\Ledger\\Support\\OuterUnusedTrait; use Illuminate\\Database\\Eloquent\\Model; final class HostUser extends Model { use OuterUnusedTrait; protected $table = "items"; }');
-        expect(implode("\n", new Architecture($project)->check()))->toContain('InnerTrait.php:1 [banned-footgun]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 

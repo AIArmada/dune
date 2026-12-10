@@ -776,19 +776,13 @@ cat > app/Features/Greeting/Actions/Bad.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Greeting\Actions;
-final readonly class Bad
-{
-    public function run(): void
-    {
-        sleep(1);
-    }
-}
+final readonly class WrongName {}
 PHP
 if vendor/bin/dune architecture > violation.log 2>&1; then
     echo "Dune accepted a deliberate consumer architecture violation" >&2
     exit 1
 fi
-grep -F '[banned-footgun]' violation.log
+grep -F '[namespace-path]' violation.log
 rm app/Features/Greeting/Actions/Bad.php
 printf '\n# unauthorized change\n' >> .dune/phpstan.neon
 if vendor/bin/dune doctor > drift.log 2>&1; then

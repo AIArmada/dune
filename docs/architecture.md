@@ -31,7 +31,7 @@ app/ (or src/)
 │   ├── Actions/          # Use-cases (native transactions where needed)
 │   ├── Persistence/      # Concrete repository/store/table write helpers
 │   ├── Queries/          # Read-only queries (must never mutate durable state)
-│   ├── Models/           # Final Eloquent models; declared native lifecycle if required
+│   ├── Models/           # Native Eloquent models; declared native lifecycle if required
 │   ├── EntryPoints/      # HTTP controllers, Jobs, Console commands, Livewire/Filament
 │   ├── Routes/           # Feature web/api route groups and console.php schedules
 │   ├── Extensions/       # Concrete extensions registered in feature.json
@@ -46,7 +46,7 @@ app/ (or src/)
 | **Api / Shared Contracts / Data** | Public contracts, values, native Laravel types and owning feature entry surfaces | Direct dependencies on another feature's private classes |
 | **Actions** | Use-case orchestration classes; native `DB::transaction()` where appropriate | Resolving dependencies via `app()`/`resolve()`/`Container` |
 | **Persistence** | Explicit writes to declared `table:*` / `store:*` resources | Calling foreign feature resources or bypassing declared writers |
-| **Models** | `final` Eloquent models declaring literal `$table` (or finite config `match` in packages), relationships, casts; explicitly declared native parent lifecycle and inline same-connection local transaction when needed | Mutating `$table`, overriding `setTable()`, `getTouchedRelations`/`setTouchedRelations`/`touches`/`touchOwners`/`$touches`, mass-mutating `$guarded = []` (in apps) |
+| **Models** | Native Eloquent models, relationships, casts, traits and inheritance | Existing durable write proof still has limitations; preserve native behavior and verify unresolved targets separately. |
 | **EntryPoints** | Request validation, authorization, invoking Actions/Queries, HTTP/UI response mapping | Unpermitted durable writes |
 | **Host / Drivers** | Third-party SDKs, HTTP clients, `Filesystem`, `Process`, native `exec`/backticks | Importing feature internals; direct `Drivers\` usage outside canonical `*ServiceProvider.php` |
 

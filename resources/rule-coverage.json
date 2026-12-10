@@ -10,7 +10,7 @@
     {
       "id": "feature-manifest",
       "source": ".ai/rules/features.md § Owned Capability Folder & Manifest",
-      "requirement": "Feature identity, local manifests, module class, valid resource writers and extension declarations",
+      "requirement": "Feature identity, local manifests, valid resource writers and extension declarations",
       "status": "enforced",
       "enforcement": [
         "manifest",
@@ -19,7 +19,7 @@
       "evidence": [
         "tests/ArchitectureTest.php"
       ],
-      "limitation": "Declared modules, writers and extensions must be concrete classes at matching paths. The development-time AST catalog requires a final direct Eloquent Model subclass, a locally declared non-static supported override containing a matching parent call, and all and only its statically known table resources. The parser-free generated runtime scanner checks reflected structural eligibility, native setTable, literal table identity and application getter prohibition; finite package getter arms and parent-call bodies are proved statically, not by runtime scanning. Manifest keys must be unique. Overridden application feature boot starts with parent::boot(). Runtime discovery is tested separately."
+      "limitation": "Declared writers and extensions must be concrete classes at matching paths. The development-time AST catalog requires a final direct Eloquent Model subclass, a locally declared non-static supported override containing a matching parent call, and all and only its statically known table resources. The parser-free generated runtime scanner checks reflected structural eligibility, native setTable, literal table identity and application getter prohibition; finite package getter arms and parent-call bodies are proved statically, not by runtime scanning. Manifest keys must be unique. Runtime discovery is tested separately."
     },
     {
       "id": "feature-isolation",
@@ -65,21 +65,6 @@
       "limitation": "Dune does not prescribe the class or directory containing a native Laravel transaction. Writes inside a transaction remain subject to ownership analysis. Consumer integration tests establish connection identity, locking, atomicity, rollback and after-commit behavior. Existing narrow model-target inference is not a proof of transaction correctness."
     },
     {
-      "id": "models",
-      "source": ".ai/rules/features.md § Models Stay Private & Explicit; .ai/skills/laravel-dune-package/references/package-architecture.md",
-      "requirement": "Explicit model table and declared owner; package config-backed getTable allowed",
-      "status": "partial",
-      "enforcement": [
-        "model-table"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php",
-        "tests/consumer.sh",
-        "tests/package-consumer.sh"
-      ],
-      "limitation": "Application feature models require literal owned tables and cannot override getTable/setTable; modular package getters require a finite fail-closed config match over declared logical tables and writer ownership; actual configuration and behavior require consumer proof. Native connection prefixes preserve literal logical tables; PostgreSQL consumer evidence also demonstrates that differently named logical targets can alias a physical relation across connections. Modular Testbench fixture exercises finite declared table mappings on a prefixed PostgreSQL connection, including rejection of undeclared configuration."
-    },
-    {
       "id": "observers-and-entrypoints",
       "source": ".ai/rules/features.md § Thin EntryPoints & Isolated Routes",
       "requirement": "Observers, jobs, HTTP, console, Livewire and Filament delegate mutations",
@@ -119,19 +104,6 @@
       "limitation": "Registration is checked; branching and discovery completeness remain contextual."
     },
     {
-      "id": "platform",
-      "source": ".ai/rules/platform-core.md",
-      "requirement": "Platform, Host and Shared do not depend on concrete Features; Host is isolated",
-      "status": "partial",
-      "enforcement": [
-        "layer-direction"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php"
-      ],
-      "limitation": "Static feature dependencies and manual module wiring in root bootstrap/config and package providers are rejected. Dynamic registration and runtime performance need integration evidence."
-    },
-    {
       "id": "platform-cache",
       "source": ".ai/rules/platform-core.md",
       "requirement": "Memoized FeatureCatalog and platform cache compatibility",
@@ -146,20 +118,6 @@
       "limitation": "Laravel CI verifies isolated route/config/platform/service/package caches by hooking artisan route:list --json -vv (preserving artisan bootstrap state and resolving the HTTP kernel so withMiddleware() groups expand), enforces APP_PLATFORM_CACHE preflight, checks written artifacts, rejects empty resolved middleware on routes matching project namespaces, source/route paths, or recorded project/RouteServiceProvider route provenance (catching project Route::redirect/Route::view, routes/ closures, and nested-host sibling package closures while allowing vendor routes and /up HealthCheck), compares route identities (reporting routesCached=false when no HTTP routes exist) and cleans temporary directories without touching live caches; fixture covers optimize lifecycle and console route/schedule preservation. Generated bootstrap caches are excluded from analysis, Pint and Rector. Production memoization and arbitrary runtime behavior need consumer proof."
     },
     {
-      "id": "host-adapters",
-      "source": ".ai/rules/host-boundaries.md",
-      "requirement": "External SDK/HTTP/filesystem/process boundaries and pure injected contracts",
-      "status": "partial",
-      "enforcement": [
-        "layer-direction"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php",
-        "tests/consumer.sh"
-      ],
-      "limitation": "Recognized SDK, HTTP, filesystem, native network/process calls and injected runtime types are restricted to application Host or package Host/Drivers. Features, Actions, Platform and shared boundaries cannot import other roots' concrete adapters; public contract bindings remain permitted in providers. Longest matching PSR-4 namespace wins. Arbitrary vendors and semantic contract completeness need review."
-    },
-    {
       "id": "host-parsing",
       "source": ".ai/rules/host-boundaries.md; .ai/rules/api-contracts.md",
       "requirement": "Parse once into typed boundary DTOs; avoid vendor payload leaks",
@@ -171,7 +129,7 @@
     {
       "id": "package-host",
       "source": ".ai/skills/laravel-dune-package/references/package-architecture.md",
-      "requirement": "Reusable packages never depend on App or mutate host globals",
+      "requirement": "Reusable packages do not depend on host application classes",
       "status": "partial",
       "enforcement": [
         "package-host"
@@ -180,22 +138,21 @@
         "tests/ArchitectureTest.php",
         "tests/package-consumer.sh"
       ],
-      "limitation": "Known host global mutations and App references are rejected in package runtime source, config, routes, database and bootstrap; tests are not runtime. Dynamic calls remain outside proof."
+      "limitation": "Known App references are rejected in package runtime source and auxiliary files; test fixtures are not runtime. Host global changes are consumer behavioral concerns, not a structural proof."
     },
     {
-      "id": "footguns",
+      "id": "raw-sql",
       "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
-      "requirement": "Sleep, debug helpers, env outside config, unguard and service locator restrictions",
+      "requirement": "Existing static SQL template and read/mutation proof",
       "status": "partial",
       "enforcement": [
-        "banned-footgun",
         "architecture.rawSql"
       ],
       "evidence": [
         "tests/ArchitectureTest.php",
         "tests/consumer.sh"
       ],
-      "limitation": "Known helper and callable-string shortcuts are checked throughout scanned runtime and auxiliary files; static service-locator and injected container dependencies are checked in Actions. env() is allowed only in canonical config; application models cannot disable mass assignment with empty guarded arrays. Recognized raw SQL APIs require constant templates; Expression construction accepts only the exact concrete Laravel Expression with a safe constant fragment, not contract implementations, subclasses or Expression-capable anonymous and dynamic construction. Trusted raw methods are required. SQL read APIs reject stacked statements, modifying CTEs and non-read-only verbs while allowing single read queries (including FOR UPDATE). Raw fragments reject every unquoted separator, malformed tokens, DML/DDL and known PostgreSQL side-effect calls; both modes reject Unicode-escaped identifiers and known durable, session and operational side-effect functions, including quoted and schema-qualified names. Arbitrary user-defined functions and opaque runtime behavior remain outside static proof."
+      "limitation": "Recognized raw SQL APIs require constant templates; Expression construction accepts only the exact concrete Laravel Expression with a safe constant fragment, not contract implementations, subclasses or Expression-capable anonymous and dynamic construction. Trusted raw methods are required. SQL read APIs reject stacked statements, modifying CTEs and non-read-only verbs while allowing single read queries (including FOR UPDATE). Raw fragments reject every unquoted separator, malformed tokens, DML/DDL and known PostgreSQL side-effect calls; both modes reject Unicode-escaped identifiers and known durable, session and operational side-effect functions, including quoted and schema-qualified names. Arbitrary user-defined functions and opaque runtime behavior remain outside static proof."
     },
     {
       "id": "suppression-comments",
@@ -209,19 +166,6 @@
         "tests/ArchitectureTest.php"
       ],
       "limitation": "Recognized suppression directives are checked. The published no-comments workflow requires independent review of source comments and their exceptions. Arbitrary external suppression mechanisms remain outside the executable check."
-    },
-    {
-      "id": "no-legacy",
-      "source": ".ai/rules/verification-and-hygiene.md § Banned Shortcuts",
-      "requirement": "Delete legacy aliases, wrappers and leftovers rather than maintaining compatibility",
-      "status": "partial",
-      "enforcement": [
-        "banned-footgun"
-      ],
-      "evidence": [
-        "tests/ArchitectureTest.php"
-      ],
-      "limitation": "class_alias is rejected; semantic wrappers, dead files and redundant abstractions need reachability and intent analysis."
     },
     {
       "id": "toolchain",

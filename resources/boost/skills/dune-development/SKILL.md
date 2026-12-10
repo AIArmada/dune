@@ -17,7 +17,7 @@ One canonical path; explicit ownership and fail-closed proof. Preserve behavior;
 
 ## 3. Hard invariants
 
-- **Layers**: `Api/` (public contracts, including native Laravel types), `Actions/` (use-cases, transactions), `Persistence/` (writes), `Models/` (final, literal table; declared lifecycle; no touches/retargeting), `Host/`/`Drivers/` (external I/O).
+- **Locality**: `Api/` is public; use native Laravel models, services, container, events and providers in the owning feature. Directory names other than the feature/public boundary do not prescribe implementation. Existing durable write proof limitations are documented in the reference.
 - **Ownership**: unique `table:<n>`/`store:<n>` writers in `feature.json`; unresolved targets, mutating reads, unsafe callbacks and non-migration DDL fail closed.
 - **Routes**: native Laravel registration; preserve route identity, middleware and authorization through consumer tests.
 - **Hygiene**: no runtime Dune imports, suppressions, skips, legacy, compatibility shims, leftovers or backfills. Write source without narrative comments. Run the independent [no-comments review](references/rules-and-remediation.md#source-comment-review) on every source diff before handoff.

@@ -14,20 +14,17 @@ Dune enforces structural boundaries through AST checks (`vendor/bin/dune archite
 | `namespace-path` | Declared class/interface/trait/enum FQCN does not match its Composer PSR-4 prefix and file path | Rename or relocate the file or namespace to match PSR-4 conventions. |
 | `manifest` | Invalid `feature.json` (unknown/duplicate keys, non-concrete or invalid writer, unknown extension), or reference to undeclared feature | Validate feature identity, resource declarations and explicit exports. Native Laravel providers do not require generated module bases or prescribed boot bodies. |
 | `feature-private` | Importing or referencing another feature outside `Features\<Owner>\Api\*` or an explicit export, auxiliary files touching private feature classes, or app features importing root namespaces outside `Features\|Platform\|Shared\|Host` | Use the owning feature's `Api/` or exact exported PHP class file; register feature modules via `PlatformServiceProvider`, and migrate legacy app classes into owning features or `Shared/`. |
-| `layer-direction` | `Platform`/`Host`/`Drivers`/`Shared`/`Contracts`/`Data` depending on features; features/Shared importing concrete adapters; cross-package `Host\`/`Drivers\` or package `Drivers\` imported outside canonical top-level `*ServiceProvider.php` / `Providers/*ServiceProvider.php`; external SDKs, `Http`, `Process`, `Filesystem`, or native process calls outside `Host`/`Drivers` | Introduce a pure contract in `Shared/` or `Contracts/`, move vendor SDKs and OS/HTTP/filesystem drivers into `Host/` (apps) or `Host/`/`Drivers/` (packages), and bind concrete drivers only inside canonical service providers. |
-| `package-host` | Package runtime or auxiliary code importing `App\*` or mutating host-global settings (`Model::unguard`, `shouldBeStrict`, `preventLazyLoading`, `preventSilentlyDiscardingAttributes`, `preventAccessingMissingAttributes`, `prohibitDestructiveCommands`, `Date::use`) | Remove all `App\*` references and global mutations; expose package contracts and events instead. |
+| `package-host` | Package production code imports host application classes | Depend on public package contracts and let the native Laravel host perform composition. |
 
 ### Models and routing
 
 | Rule ID | What triggers it | How to fix it |
 | --- | --- | --- |
-| `model-table` | Concrete Eloquent model (or `Models/` subclass with an unresolved external base) lacks a literal owned `$table`, overrides `setTable()`, overrides `getTable()` in an app, or uses an invalid package `getTable()` | Set `protected $table = 'owned_table';` (`final` class) and remove table overrides; modular packages may use a finite exhaustive `match (config(...))` getter when every arm (plus fallback) is owned and declared in `feature.json`. Note that PHPStan `architecture.writeOwner` also rejects non-`final` models and `$touches` / `getTouchedRelations` / `setTouchedRelations` / `touches` / `touchOwners` mutations. |
 
 ### Hygiene, code safety, and verification maps
 
 | Rule ID | What triggers it | How to fix it |
 | --- | --- | --- |
-| `banned-footgun` | `env()` outside canonical config; `app()`/`resolve()`/`Container` resolution in `Actions/` (local same-namespace helper functions are allowed); `sleep`/`Sleep`/`dd`/`dump`/`ray`/`var_dump`/`class_alias`; empty `$guarded = []` on app models; `Model::unguard`/`unguarded` on resolved models (including aliases, `self`, `static`, `parent`) | Move `env()` into config files; inject dependencies explicitly; queue delayed work instead of sleeping; set explicit `$fillable`/`$guarded`; delete compatibility aliases. |
 | `no-suppression` | `@phpstan-ignore`, `@psalm-suppress`, `phpcs:ignore`, `phpcs:disable`, `@skip`, `@incomplete`, PHPUnit `markTestSkipped()`/`markTestIncomplete()`, or Pest `->only()`, `->skip*()`, `->todo()` | Fix the underlying diagnostic or test setup instead of hiding it. |
 | `feature-map` | Missing/malformed `verify/feature-map/*.md` structure, empty sections, HTML-comment-only content, unclosed top-level code fences, missing `Preconditions:` + instructions, or symlinks | Include all four required H2 headings cleanly; see [Testing and CI](testing-and-ci.md). |
 
@@ -48,5 +45,5 @@ Native transaction placement is not an architecture rule. Preserve atomicity, ac
 Static checks often report every reference to a misplaced class or helper separately. Avoid editing blindly:
 
 1. **Group findings by root cause** rather than patching symptoms one line at a time.
-2. **Inspect the actual call site** to confirm whether you need an `Api/` boundary, an owning Action, or a `Host/`/`Drivers/` contract.
+2. **Inspect the actual call site** to confirm whether you need an `Api/` boundary, a declared resource owner, or a native Laravel dependency.
 3. **Never add suppressions or ad-hoc waivers.** If you believe a core Dune rule is firing falsely on a valid framework construct, isolate it into a minimal positive and negative fixture and report or fix it upstream.
