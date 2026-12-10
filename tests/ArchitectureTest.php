@@ -3715,3 +3715,26 @@ PHP,
             ->and($messages[2]['message'])->toContain('table:orders');
     });
 });
+
+it('does not infer a private owner from unrelated ambiguous host namespaces', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","extra":{"dune":{"workspace":{"members":["apps/first","apps/second","apps/third"]}}}}',
+        'apps/first/composer.json' => '{"name":"example/first","autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'apps/first/artisan' => '<?php',
+        'apps/first/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
+        'apps/first/app/Features/Billing/Actions/Issue.php' => '<?php namespace App\Features\Billing\Actions; class Issue {}',
+        'apps/second/composer.json' => '{"name":"example/second","autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'apps/second/artisan' => '<?php',
+        'apps/second/app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
+        'apps/second/app/Features/Billing/Actions/Issue.php' => '<?php namespace App\Features\Billing\Actions; class Issue {}',
+        'apps/third/composer.json' => '{"name":"example/third","autoload":{"psr-4":{"Third\\\\":"app/"}}}',
+        'apps/third/artisan' => '<?php',
+        'apps/third/app/Entry.php' => '<?php namespace Third; use App\Features\Billing\Actions\Issue; class Entry { public function run(Issue $issue): void {} }',
+        'packages/library/composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Library\\\\":"src/"}}}',
+        'packages/library/src/Entry.php' => '<?php namespace Library; use App\Features\Billing\Actions\Issue; class Entry { public function run(Issue $issue): void {} }',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        expect($messages)->toContain('apps/third/app/Entry.php:1 [architecture.dependency.unknown]', 'packages/library/src/Entry.php:1 [package-host]')
+            ->not->toContain('[feature-private]');
+    });
+});

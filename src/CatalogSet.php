@@ -126,13 +126,13 @@ final readonly class CatalogSet
 
     /**
      * @param  list<Catalog>  $ordered
-     * @return array{targets: list<Catalog>, ambiguous: bool}
+     * @return array{targets: list<Catalog>, ambiguous: bool, host_only: bool}
      */
     public function dependencyTargets(string $member, string $class, array $ordered): array
     {
         $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with($class, $catalog->source['namespace'].'\\')));
         if (count($matches) <= 1) {
-            return ['targets' => $matches, 'ambiguous' => false];
+            return ['targets' => $matches, 'ambiguous' => false, 'host_only' => false];
         }
 
         $targets = [];
@@ -155,11 +155,11 @@ final readonly class CatalogSet
             $targets[$candidate->source['path']] = $candidate;
         }
 
-        if ($targets === [] && array_all($matches, static fn (Catalog $catalog): bool => $catalog->source['application'])) {
-            return ['targets' => $matches, 'ambiguous' => $ambiguous];
-        }
-
-        return ['targets' => array_values($targets), 'ambiguous' => $ambiguous];
+        return [
+            'targets' => array_values($targets),
+            'ambiguous' => $ambiguous,
+            'host_only' => $targets === [] && array_all($matches, static fn (Catalog $catalog): bool => $catalog->source['application']),
+        ];
     }
 
     public function featureIdForPath(string $path): ?string

@@ -368,9 +368,14 @@ final readonly class Project
         $manifests = $this->manifestPaths();
         $errors = [];
         foreach ($manifests as $path) {
-            $require = $this->manifest($path)['require'] ?? [];
+            $manifest = $this->manifest($path);
+            $require = $manifest['require'] ?? [];
             if (is_array($require) && isset($require['aiarmada/dune'])) {
-                $errors[] = $path.' [development-only] Move aiarmada/dune from require to require-dev.';
+                $errors[] = $path.' [development-only] Move aiarmada/dune to workspace root require-dev.';
+            }
+            $dev = $manifest['require-dev'] ?? [];
+            if ($path !== 'composer.json' && is_array($dev) && isset($dev['aiarmada/dune'])) {
+                $errors[] = $path.' [development-only] Install aiarmada/dune once in workspace root require-dev.';
             }
         }
 

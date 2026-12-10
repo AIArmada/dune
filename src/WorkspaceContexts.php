@@ -33,6 +33,7 @@ final readonly class WorkspaceContexts
             $manifest = $project->manifest($coordinate['manifest']);
             $prefix = $member === '.' ? '' : $member.'/';
             $mapped = [$member];
+            $mappedRoots = [];
             $mappings = $manifest['autoload']['psr-4'] ?? [];
             if (is_array($mappings)) {
                 foreach ($mappings as $namespace => $paths) {
@@ -45,10 +46,19 @@ final readonly class WorkspaceContexts
                         }
                         foreach ($sources as $source) {
                             if ($source['namespace'] === rtrim($namespace, '\\') && $source['path'] === trim($prefix.$path, '/')) {
-                                $mapped[] = Project::memberForPath($source['path'], $members);
+                                $mappedRoots[$source['path']] = true;
                             }
                         }
                     }
+                }
+            }
+            foreach ($members as $candidate) {
+                if ($candidate === $member) {
+                    continue;
+                }
+                $roots = array_values(array_filter($sources, static fn (array $source): bool => Project::memberForPath($source['path'], $members) === $candidate));
+                if ($roots !== [] && array_all($roots, static fn (array $source): bool => isset($mappedRoots[$source['path']]))) {
+                    $mapped[] = $candidate;
                 }
             }
             foreach ($installations[$member]['packages'] as $package) {

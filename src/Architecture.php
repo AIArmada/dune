@@ -144,6 +144,9 @@ final readonly class Architecture
             if ($runtime && $resolution['ambiguous']) {
                 $report('architecture.dependency.unknown', $line, 'Cannot establish the local dependency context for '.$target.'. Verify the declared dependency and actual Composer installation.');
             }
+            if ($packageRuntime && $resolution['host_only']) {
+                $report('package-host', $line, 'Package cannot import '.$target);
+            }
             foreach ($resolution['targets'] as $targetCatalog) {
                 if ($packageRuntime && $targetCatalog->source['application']) {
                     $report('package-host', $line, 'Package cannot import '.$target);

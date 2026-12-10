@@ -119,6 +119,11 @@ try {
     $manifest['extra']['dune']['application'] = 'apps/storefront';
     file_put_contents($root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
     rejects(fn () => $project->memberDirectories(), 'Declare Laravel hosts in extra.dune.workspace.members');
+    file_put_contents($root.'/composer.json', json_encode($manifests['composer.json'], JSON_THROW_ON_ERROR));
+    $manifest = $manifests['packages/shared/composer.json'];
+    $manifest['require-dev'] = ['aiarmada/dune' => '*'];
+    file_put_contents($root.'/packages/shared/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+    verify(count($project->developmentDependencyErrors()) === 1 && str_contains($project->developmentDependencyErrors()[0], 'workspace root require-dev'), 'nested Dune development installation rejected');
     verify(SqlSafety::literalMutationTable('UPDATE invoices SET amount = 100') === 'invoices', 'literal foreign SQL target extraction');
     verify(SqlSafety::literalMutationTable('DELETE FROM invoices; DELETE FROM payments') === null, 'stacked SQL target remains unknown');
     verify(SqlSafety::literalMutationTable('UPDATE "Billing"."Invoices" SET amount = 100') === 'Billing.Invoices', 'quoted SQL target identity retained');
