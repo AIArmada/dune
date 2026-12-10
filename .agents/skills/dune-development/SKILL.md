@@ -5,18 +5,15 @@ description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership
 
 ## 1. Post-require bootstrap (`bin/dune`)
 
-Read [adoption protocol](references/bootstrap-and-conversion.md) in full. Composer require alone does not publish context.
-1. Classify app, focused/modular package or monorepo; normalize Composer/test/CI config; snapshot existing Laravel routes before conversion.
-2. Run `install --dry-run` then `install`. Read skill/references; run `rules`, `inventory`, `doctor`. Sync and doctor after optional Boost.
-3. Preview/apply `scaffold:app`, `scaffold:focused <src> <Name>` or `scaffold:package <src>` as applicable; wire providers and manifests per reference.
-4. Migrate by hard cutover; delete superseded code; fix violations and add tests. On upgrades, sync resources/templates.
+Read [adoption protocol](references/bootstrap-and-conversion.md) in full.
+1. Classify app, focused/modular package or monorepo; normalize config; snapshot routes before conversion.
+2. Run `install --dry-run`, then `install`. Read references; run `rules`, `inventory`, `doctor`. Sync and doctor after Boost.
+3. Preview/apply `scaffold:app`, `scaffold:focused <src> <Name>` or `scaffold:package <src>`; wire providers and manifests.
+4. Hard cutover; delete superseded code; fix violations, add tests. On upgrades sync resources/templates.
 
 ## 2. Agent-first decision rule
 
-One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md` when rules conflict.
-
-
-Use `bin/dune diagnose --json` for current structured findings and `bin/dune explain <diagnostic-id>` for an exact finding. Use `--feature=<name>` or `--rule=<id>` only to select output; unselected findings still fail the command. Follow the reported remediation and preservation requirements, never invent ownership, and resolve blocked checks before claiming conformance. Diagnostics are not a substitute for the full CI gate.
+One canonical path; explicit ownership and fail-closed proof. Preserve behavior; follow `rules-and-remediation.md`. Run `diagnose --json` and `explain <diagnostic-id>`; honor remediation and preservation requirements. Filters never hide failures; blocked checks require repair.
 
 ## 3. Hard invariants
 

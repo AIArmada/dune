@@ -1680,6 +1680,15 @@ final class OwnershipRule implements Rule
 
             return $reflection->hasNativeMethod($method) ? $reflection->getNativeMethod($method)->getVariants() : [];
         }
+        if ($call instanceof Node\Expr\MethodCall && $call->name instanceof Node\Identifier && $call->var instanceof Node\Expr\FuncCall) {
+            $targetClass = $this->literalLaravelContainerContract($call->var, $reflection, $localFunctions);
+            $method = $call->name->toString();
+            if ($targetClass !== null && $targetClass->hasNativeMethod($method)) {
+                $target = $targetClass->getNativeMethod($method);
+
+                return $target->isPublic() ? $target->getVariants() : [];
+            }
+        }
         if ($call instanceof Node\Expr\StaticCall && $call->class instanceof Node\Name && $call->name instanceof Node\Identifier) {
             $targetClass = $this->resolveStaticClassReflection($call->class, $reflection);
             $method = $call->name->toString();
@@ -1696,6 +1705,43 @@ final class OwnershipRule implements Rule
         }
 
         return [];
+    }
+
+    /** @param array<string, true> $localFunctions */
+    private function literalLaravelContainerContract(Node\Expr\FuncCall $call, ClassReflection $reflection, array $localFunctions): ?ClassReflection
+    {
+        if (! $call->name instanceof Node\Name || strtolower($call->name->toString()) !== 'app' || count($call->args) !== 1) {
+            return null;
+        }
+        if (! $call->name instanceof Node\Name\FullyQualified) {
+            $namespaced = $call->name->getAttribute('namespacedName');
+            if (! $namespaced instanceof Node\Name) {
+                return null;
+            }
+            $name = strtolower($namespaced->toString());
+            if ($name !== 'app' && (isset($localFunctions[$name]) || $this->reflectionProvider->hasFunction($namespaced, null))) {
+                return null;
+            }
+        }
+        $global = new Node\Name\FullyQualified('app');
+        if (! $this->reflectionProvider->hasFunction($global, null) || ! $this->reflectionProvider->hasClass(Model::class)) {
+            return null;
+        }
+        $helper = $this->reflectionProvider->getFunction($global, null)->getFileName();
+        $model = $this->reflectionProvider->getClass(Model::class)->getFileName();
+        if ($helper === null || $model === null) {
+            return null;
+        }
+        $frameworkHelper = realpath(dirname($model, 3).'/Foundation/helpers.php');
+        if ($frameworkHelper === false || realpath($helper) !== $frameworkHelper) {
+            return null;
+        }
+        $argument = $call->args[0];
+        if (! $argument instanceof Node\Arg || $argument->unpack || $argument->name !== null || ! $argument->value instanceof Node\Expr\ClassConstFetch || ! $argument->value->class instanceof Node\Name || ! $argument->value->name instanceof Node\Identifier || strtolower($argument->value->name->toString()) !== 'class') {
+            return null;
+        }
+
+        return $this->resolveStaticClassReflection($argument->value->class, $reflection);
     }
 
     private function resolveStaticClassReflection(Node\Name $name, ClassReflection $reflection): ?ClassReflection
