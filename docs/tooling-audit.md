@@ -61,5 +61,5 @@ Checked active relative Markdown links against the Git tree and searched active 
 - [Laravel consumer CI](https://github.com/AIArmada/dune/actions/runs/48609354865): native application and package passed, including PostgreSQL 19 and no-dev. Optional Boost failed upstream dependency resolution; no advisory bypass.
 - [Evaluation fixture](https://github.com/AIArmada/dune/actions/runs/48609355015) passed; not an independent trial.
 - Human consumer documentation: 14 to 10 pages, 64973 to 50218 bytes. Core source: 245394 to 243616 bytes. Test count remains 226; assertions 1507 to 1522. These are size/count observations, not proof of agent performance.
-- No downstream repositories changed. Independent source-comment review, independent measured agent trials and downstream executed acceptance remain outstanding under the PR's original contract.
+- No downstream repositories changed. Independent source-comment and final architectural acceptance reviews remain PR #21 requirements. Comparative model research ([#11](https://github.com/AIArmada/dune/issues/11)), optional Boost security resolution ([#22](https://github.com/AIArmada/dune/issues/22)) and downstream adoption ([#23](https://github.com/AIArmada/dune/issues/23)) are separate non-blocking follow-ups.
 

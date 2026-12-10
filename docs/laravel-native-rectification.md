@@ -1,6 +1,6 @@
 # Dune: Laravel-native modular governance — rectification contract
 
-Status: W0–W4 verified. Mandatory Level 8, test-purpose and tooling/documentation audits verified at `92d6edc1`. W5–W7 retain the external acceptance requirements below.
+Status: W0–W5 complete. All required native CI jobs passed at `88c6c1de`. W6–W7 await independent source-comment and final architectural review, remediation of in-scope findings, and exact final-head verification. Optional integration, comparative agent research and downstream adoption are separately tracked follow-ups.
 
 ## Mission and decision hierarchy
 
@@ -118,18 +118,36 @@ The governing decision is subtractive: Dune makes Laravel easier for agents to n
 - [x] W2: remove implementation mandates and the runtime interpreter. Direct literal table/SQL/store and fresh native model evidence, confirmed foreign-boundary failures, distinct nonblocking unknowns, direct schema placement, namespace/private access and suppression checks remain. Five obsolete helper classes and their registrations were deleted in `bd818722`; `524d4c18` narrows model-instance and receiver proof, replaces interpreter-specific assertions with direct-boundary and native-positive regressions. Runtime callbacks, lifecycle methods, macros, dynamic dispatch, arbitrary SQL fragments and mutable model state are not statically simulated. Consumer behavioral tests are responsible for correctness. Full native structural acceptance and mandatory consumer Level 8 policy passed at `92d6edc1`.
 - [x] W3: native optional scaffold, ServiceProvider composition, routes/config cache verification, no mandatory runtime module/registry. No-dev proof for normal application and package consumers passed at `cb1bb76d`.
 - [x] W4: deterministic inventory, exact feature context, declared and observed Composer dependency evidence, context-scoped diagnostics and distinct unknown/blocker classifications implemented. Native acceptance and structured context diagnostics passed at `cb1bb76d`.
-- [ ] W5: consumer-owned scripts/workflows and direct native formatting/refactoring, mandatory managed PHPStan Level 8 with only `missingType.generics` ignored, reconciled tests with no arbitrary worker cap, idempotent and dry-run installation. Core verification passed at `92d6edc1`. Optional Boost is tested independently; upstream security resolution remains outstanding, no advisory bypass.
-- [ ] W6: shipped documentation, rules, coverage, skill, guidelines and evaluation fixtures follow the same bounded proof contract. No fixed context-byte ceiling. Independent source-comment review and independent agent evaluation remain required.
-- [ ] W7: end-to-end exact-head PHP 8.6/Laravel 13/PostgreSQL 19, normal app, focused and modular packages, independent applications, native behavior and production no-dev acceptance. Read-only inspection of Commerce main and Asah main is not equivalent to executing their gates; no downstream mutations. Measure agent utility only using actual independent trials. No merge before required evidence.
+- [x] W5: consumer-owned scripts/workflows, mandatory PHPStan Level 8 with only `missingType.generics` ignored, reconciled tests with no arbitrary worker cap, idempotent and dry-run installation, tooling-purpose audit. All required native checks passed at `88c6c1de`. Optional Boost's actual integration remains unverified due to upstream security resolution; tracked in [#22](https://github.com/AIArmada/dune/issues/22), not a merge condition.
+- [ ] W6: documentation, rules, coverage, managed skills, guidelines and deterministic evaluation fixtures are implemented, audited and verified. Remaining gate: independent source-comment and guidance review against the final PR diff, with any actionable findings remediated and verified. No fixed context-byte ceiling. Comparative model efficacy is research [#11](https://github.com/AIArmada/dune/issues/11), not a merge condition.
+- [ ] W7: required PHP 8.6/Laravel 13/PostgreSQL 19, application/package/monorepo, independent contexts, native runtime and production no-dev gates passed at `88c6c1de`. Remaining gate: independent final architecture and implementation acceptance of the full diff, resolve all in-scope blocking/actionable findings, confirm W6, and verify all required native checks on the final merge candidate. Downstream adoption is [#23](https://github.com/AIArmada/dune/issues/23), not a merge condition. Do not equate an optional external dependency failure with a native Dune defect.
 
 ### Verification and continuation
 
 - Laravel framework v13.46.0 resolves securely in the root suite. The optional Boost integration's transitive `laravel/mcp` releases were blocked by Composer advisories `PKSA-5q4v-xk3h-245g`, `PKSA-dy2g-9q4m-kp74`, and `PKSA-88pq-9bwm-q4nh`; no policy bypass or downgrade. The native application and Testbench fixtures now run independently.
 - At `524d4c18`, [Dune](https://github.com/AIArmada/dune/actions/runs/48598317277): 257 component tests / 1616 assertions passed, Rector and PHPStan passed; Pint required a blank-line correction, subsequently committed. macOS, dependency-free and actual Composer context isolation passed. [Evaluation fixture](https://github.com/AIArmada/dune/actions/runs/48598315416) passed; not an independent agent trial. [Consumer](https://github.com/AIArmada/dune/actions/runs/48598315932) was blocked by Boost dependency resolution before splitting jobs.
 - At `fa0128fe`, all native core acceptance lanes passed (257 tests / 1616 assertions). Optional Boost remained blocked by upstream MCP advisories.
-- At `cb1bb76d`, the [test suite purpose audit](test-suite-audit.md) reduced 257 to 226 executed Pest cases, retaining distinct coverage and strengthening actual diagnostic identity checks. All native Dune and consumer jobs passed, as did fixture-only evaluation. Production source and dependency blobs are unchanged. Independent source review, independent measured agent trials and downstream executed gates remain outstanding.
+- At `cb1bb76d`, the [test suite purpose audit](test-suite-audit.md) reduced 257 to 226 executed Pest cases, retaining distinct coverage and strengthening actual diagnostic identity checks. All native Dune and consumer jobs passed, as did fixture-only evaluation. Production source and dependency blobs are unchanged. At that revision independent review, measured trials and downstream executed gates were outstanding; the latter two are now follow-up issues rather than merge conditions.
 - At `92d6edc1`, [tooling and documentation audit](tooling-audit.md) and mandatory Level 8 policy verified. [Dune](https://github.com/AIArmada/dune/actions/runs/48609354708) passed 226 tests / 1522 assertions, native PHPStan, Pint, Rector, macOS and isolated contexts. [Native consumer](https://github.com/AIArmada/dune/actions/runs/48609354865) application/package PostgreSQL 19 and no-dev passed; optional Boost blocked upstream. [Evaluation fixture](https://github.com/AIArmada/dune/actions/runs/48609355015) passed. Independent acceptance remains outstanding.
 - Keep the PR ledger current with exact-head results. Do not equate reducing source size, retiring obsolete tests, or fixture-only success with complete acceptance.
+
+## Final acceptance boundary (approved scope realignment)
+
+Dune must stand on its own. PR #21's acceptance depends on the independent architecture, source-comment and implementation review of Dune itself, not proof of every consumer or comparative performance across AI models.
+
+- [Dune CI at 88c6c1de](https://github.com/AIArmada/dune/actions/runs/48610239197): all jobs passed, including macOS and isolated Composer contexts.
+- [Native consumer CI at 88c6c1de](https://github.com/AIArmada/dune/actions/runs/48610238757): both required native app and package jobs passed; optional Boost failed at upstream dependency resolution. Do not hide, bypass or report that job as passed.
+- [Evaluation fixture at 88c6c1de](https://github.com/AIArmada/dune/actions/runs/48610238740): passed; no independent model-trial claim.
+
+Independent reviewer handoff: review the complete diff against the PR baseline, not just recent commits. Check Laravel-native behavior, dev-only boundary, mechanically defensible ownership and dependency evidence, mandatory Level 8, test integrity, clean-cut removal of retired policy, minimal relevant tooling/docs, and source comments under the Dune-owned independent review policy. Report the exact reviewed SHA, evidence, actionable findings and verdict. Fix and verify genuine in-scope defects; do not broaden the PR into new framework features or revive retired rules. If code changes, obtain final independent review of the affected changes and required native CI on the final candidate. Keep W6–W7 open until that evidence exists. No merge before independent acceptance.
+
+Separately tracked, non-blocking follow-ups:
+
+- [#22: Optional Boost integration](https://github.com/AIArmada/dune/issues/22) — retain the real integration fixture, Composer security protection and honest failure visibility; verify once secure dependencies resolve.
+- [#11: Comparative agent research](https://github.com/AIArmada/dune/issues/11) — retain existing deterministic harness proof, do not claim empirical utility without actual independent trials.
+- [#23: Downstream adoption](https://github.com/AIArmada/dune/issues/23) — separate consumer-owned PRs after the core release. Commerce #117 and all downstream repositories remain untouched.
+
+No enforcement rules, tests, workflows, runtime behavior or security policies are changed by this acceptance-scope update.
 
 ## Regression evidence driving the redesign
 

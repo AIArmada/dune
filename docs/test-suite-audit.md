@@ -71,4 +71,4 @@ At `cb1bb76d`:
 - [Evaluation fixture](https://github.com/AIArmada/dune/actions/runs/48602673832) passed. This is not independent agent evaluation.
 - Compared Git tree identities before and after: all src/, bin/, composer.json and composer.lock blobs are identical.
 
-All audited native acceptance gates remain in force. This is a purpose-based author audit, not a mathematical minimality claim, mutation score or independent reviewer certification. Independent source review and independent model trials remain separate acceptance requirements.
+All audited native acceptance gates remain in force. This is a purpose-based author audit, not a mathematical minimality claim, mutation score or independent reviewer certification. Independent source and final architectural review remain PR #21 acceptance requirements. Independent model trials are a separate research follow-up ([#11](https://github.com/AIArmada/dune/issues/11)), not a merge condition.
