@@ -544,8 +544,6 @@ vendor/bin/dune cache:check
 test ! -e host/bootstrap/cache/platform.php
 echo 'Testbench monorepo and nested Laravel host consumer passed.'
 
-# Install the same focused and modular packages in an independent production host.
-# Simulate published stable versions in isolated package copies, without dev vendor trees.
 mkdir -p runtime-packages/{quotes,ledger}
 cp -a src runtime-packages/quotes/
 cp -a packages/ledger/src packages/ledger/config packages/ledger/database runtime-packages/ledger/

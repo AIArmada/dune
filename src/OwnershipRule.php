@@ -249,7 +249,7 @@ final class OwnershipRule implements Rule
                     continue;
                 }
                 if ($confirmedTarget && ($featureId !== null || $member !== $owner['member'])) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to a different declared owner. Caller: '.$class.'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->build()];
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to a different declared owner. Caller: '.$class.'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->metadata(['resources' => $resources])->build()];
                 }
                 $unknown = true;
             }
@@ -263,7 +263,7 @@ final class OwnershipRule implements Rule
             $message .= ' '.$this->describeOwners($resources, $relative);
         }
 
-        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->build()];
+        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata(['resources' => $resources])->build()];
     }
 
     /** @param list<string> $resources */

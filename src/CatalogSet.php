@@ -131,7 +131,7 @@ final readonly class CatalogSet
     public function dependencyTargets(string $member, string $class, array $ordered): array
     {
         $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with($class, $catalog->source['namespace'].'\\')));
-        if (count($matches) <= 1) {
+        if ($matches === []) {
             return ['targets' => $matches, 'ambiguous' => false, 'host_only' => false];
         }
 
@@ -143,13 +143,9 @@ final readonly class CatalogSet
             }
             $candidates = array_values(array_filter($matches, fn (Catalog $catalog): bool => in_array(Project::memberForPath($catalog->source['path'], $this->members), $visible, true)));
             if ($candidates === []) {
-                $longest = strlen($matches[0]->source['namespace']);
-                $candidates = array_values(array_filter($matches, static fn (Catalog $catalog): bool => strlen($catalog->source['namespace']) === $longest));
-                if (count($candidates) !== 1) {
-                    $ambiguous = true;
+                $ambiguous = true;
 
-                    continue;
-                }
+                continue;
             }
             $candidate = $candidates[0];
             $targets[$candidate->source['path']] = $candidate;

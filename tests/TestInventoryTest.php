@@ -231,7 +231,7 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
         $vendorTarget = dirname(__DIR__).'/vendor';
         $sharedPestRoot = dirname(__DIR__);
         $files = [
-            'phpunit.xml' => '<phpunit bootstrap="vendor/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
+            'phpunit.xml' => '<phpunit bootstrap="dependencies/autoload.php" colors="true"><testsuites><testsuite name="Suite"><directory>tests</directory></testsuite></testsuites></phpunit>',
             'tests/AlphaTest.php' => "<?php declare(strict_types=1);\nit('alpha', fn () => expect(true)->toBeTrue());\n",
             'tests/BetaTest.php' => "<?php declare(strict_types=1);\nit('beta', fn () => expect(true)->toBeTrue());\n",
             'tests/GammaTest.php' => "<?php declare(strict_types=1);\nit('gamma', fn () => expect(true)->toBeTrue());\n",
@@ -245,8 +245,8 @@ it('reconciles distributed Pest shards across separate checkouts sharing a symli
             foreach ($files as $relative => $content) {
                 file_put_contents($dir.'/'.$relative, $content);
             }
-            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}}}');
-            symlink($vendorTarget, $dir.'/vendor');
+            file_put_contents($dir.'/composer.json', '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"autoload-dev":{"psr-4":{"Tests\\\\":"tests/"}},"config":{"vendor-dir":"dependencies"}}');
+            symlink($vendorTarget, $dir.'/dependencies');
         };
 
         $checkoutA = $base->root.'/checkout-a';

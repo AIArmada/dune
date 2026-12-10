@@ -314,6 +314,7 @@ it('refuses symlinked source entries and managed configuration before modifying 
 
 it('rejects private feature imports across monorepo packages while allowing their public API', function (): void {
     duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"example/billing":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'packages/billing/composer.json' => '{"name":"example/billing","autoload":{"psr-4":{"Example\\\\Billing\\\\":"src/"}}}',
         'packages/billing/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":[]}',
         'packages/billing/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\\Billing\\Features\\Ledger; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
@@ -1344,8 +1345,8 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
         $json = json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
             'files' => [$path => ['errors' => 2, 'messages' => [
-                ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown'],
-                ['message' => 'Unresolved durable mutation of an unresolved resource.', 'line' => 4, 'identifier' => 'architecture.writeOwner.unknown'],
+                ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => ['table:invoices']]],
+                ['message' => 'Unresolved durable mutation of an unresolved resource. table:invoices: owner invented.', 'line' => 4, 'identifier' => 'architecture.writeOwner.unknown'],
             ]]],
             'errors' => [],
         ], JSON_THROW_ON_ERROR);
@@ -1396,8 +1397,8 @@ it('distinguishes foreign resource ownership from unassociated resources and und
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Features/Shipping/Actions/Dispatch.php';
         $messages = [
-            ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner'],
-            ['message' => 'Unresolved durable mutation of table:missing. Caller: App\Features\Shipping\Actions\Dispatch. table:missing: no declared owner.', 'line' => 6, 'identifier' => 'architecture.writeOwner.unknown'],
+            ['message' => 'Durable resource table:invoices belongs to App\Features\Billing. Delegate through its public API. Caller: App\Features\Shipping\Actions\Dispatch. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 5, 'identifier' => 'architecture.writeOwner', 'metadata' => ['resources' => ['table:invoices']]],
+            ['message' => 'Unresolved durable mutation of table:missing. Caller: App\Features\Shipping\Actions\Dispatch. table:missing: no declared owner.', 'line' => 6, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => ['table:missing']]],
         ];
         $report = $diagnostics->phpstan(json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
@@ -1433,7 +1434,7 @@ it('reports unassociated outside-feature writes and normalizes paths', function 
     duneFixture(duneApp(), function (Project $project): void {
         $diagnostics = new Diagnostics($project, new CatalogSet($project));
         $file = $project->root.'/app/Platform/Bad.php';
-        $message = ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Platform\Bad. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json. Delegate table:invoices through the owning feature public API.', 'line' => 7, 'identifier' => 'architecture.writeOwner.unknown'];
+        $message = ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Platform\Bad. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json. Delegate table:invoices through the owning feature public API.', 'line' => 7, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => ['table:invoices']]];
         foreach ([$file, str_replace('/', '\\', $file)] as $path) {
             $report = $diagnostics->phpstan(json_encode([
                 'totals' => ['errors' => 0, 'file_errors' => 1],
@@ -1582,6 +1583,7 @@ it('rejects a symlinked explicitly declared workspace member', function (): void
 
 it('allows explicitly exported native models and traits without opening private feature classes', function (): void {
     duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"example/audit":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Invoice.php","Concerns/FormatsInvoice.php"]}',
         'app/Features/Billing/Concerns/FormatsInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Concerns; trait FormatsInvoice {}',
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
@@ -2002,5 +2004,34 @@ it('invalidates cached direct model evidence when the model declaration or resou
         file_put_contents($project->root.'/app/Features/Billing/feature.json', '{"schema":1,"name":"Billing","owns":[]}');
         expect($meta->getHash())->not->toBe($manifestHash)
             ->and(array_column($run(), 'identifier'))->toBe(['architecture.writeOwner.unknown']);
+    });
+});
+
+it('rejects absent and non-directory production mappings alongside valid sources', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/","Extra\\\\":"missing/"}}}',
+    ]), function (Project $project): void {
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Missing or non-directory PSR-4 source path: missing');
+        file_put_contents($project->root.'/missing', 'not a directory');
+        expect(fn () => $project->sources())->toThrow(RuntimeException::class, 'Missing or non-directory PSR-4 source path: missing');
+    });
+});
+
+it('does not assign an invisible longer namespace to a private feature', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","autoload":{"psr-4":{"Caller\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Caller; use Shared\Nested\Features\Billing\Actions\Issue; class Entry { public function run(Issue $issue): void {} }',
+        'packages/shared/composer.json' => '{"name":"example/shared","autoload":{"psr-4":{"Shared\\\\":"src/"}}}',
+        'packages/shared/src/Entry.php' => '<?php namespace Shared; class Entry {}',
+        'packages/nested/composer.json' => '{"name":"example/nested","autoload":{"psr-4":{"Shared\\\\Nested\\\\":"src/"}}}',
+        'packages/nested/src/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":[]}',
+        'packages/nested/src/Features/Billing/Actions/Issue.php' => '<?php namespace Shared\Nested\Features\Billing\Actions; class Issue {}',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        expect($messages)->toContain('[architecture.dependency.unknown]')->not->toContain('[feature-private]');
+        $manifest = $project->manifest();
+        $manifest['require'] = ['example/nested' => '*'];
+        file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(implode("\n", new Architecture($project)->check()))->toContain('[feature-private]');
     });
 });

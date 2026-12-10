@@ -162,7 +162,7 @@ final readonly class Runner
         $analysis = $this->captureAnalysis($diagnostics);
         $errors = [];
         foreach ($analysis['findings'] as $finding) {
-            $line = $finding['file'].':'.($finding['line'] ?? 0).' ['.$finding['rule'].'] '.$finding['message'];
+            $line = $finding['file'].':'.($finding['line'] ?? 0).' ['.$finding['rule'].'] '.$finding['message'].(isset($finding['context']) ? ' (context: '.$finding['context'].')' : '');
             if ($finding['classification'] === 'unknown') {
                 fwrite(STDOUT, $line.PHP_EOL);
             } else {
@@ -341,7 +341,7 @@ final readonly class Runner
             if (file_put_contents($config, $this->installer->analysisProfile($member, $context['members'], true)) === false) {
                 throw new RuntimeException('Cannot write isolated PHPStan configuration.');
             }
-            $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=json'];
+            $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=dune'];
             foreach ($context['paths'] as $path) {
                 $command[] = $this->project->root.'/'.$path;
             }
@@ -388,10 +388,7 @@ final readonly class Runner
     private function tests(): int
     {
         $arguments = $this->testArguments();
-        $binary = $this->project->root.'/vendor/bin/pest';
-        if (! is_file($binary)) {
-            throw new RuntimeException('Missing tool: pest. Run composer install.');
-        }
+        $binary = $this->pestBinary();
         $inventory = new TestInventory($this->project);
         $selection = $inventory->configurationErrors();
         if ($selection !== []) {
@@ -409,7 +406,7 @@ final readonly class Runner
                 return $this->report(array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest. Include it in the root test suite.', $missing));
             }
 
-            $result = $this->tool('pest', [...$arguments, '--log-junit', $junit]);
+            $result = $this->process([PHP_BINARY, $binary, ...$arguments, '--log-junit', $junit]);
             if ($result !== 0) {
                 return $result;
             }
@@ -447,7 +444,7 @@ final readonly class Runner
     /** @return array{root: ?string, pestRoot: ?string, files: array<string, mixed>, identities: array<string, mixed>} */
     private function captureDiscovery(string $binary, string $xml, string $map): array
     {
-        $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map]);
+        $this->executor->capture([PHP_BINARY, '-d', 'auto_prepend_file='.dirname(__DIR__).'/bin/test-discovery.php', $binary, '--no-tia', '--list-tests-xml', $xml, '--colors=never'], $this->project->root, ['DUNE_TEST_DISCOVERY_MAP' => $map, 'DUNE_TEST_DISCOVERY_AUTOLOAD' => $this->vendorPath().'/autoload.php']);
         $this->readEvidence($xml);
 
         return $this->discoveryMetadata($map);
@@ -466,9 +463,9 @@ final readonly class Runner
         return ['root' => $root, 'pestRoot' => $pestRoot, 'files' => $metadata['files'], 'identities' => $metadata['identities']];
     }
 
-    private static function pestRootPath(string $checkoutRoot): ?string
+    private function pestRootPath(): ?string
     {
-        $autoload = realpath($checkoutRoot.'/vendor/autoload.php');
+        $autoload = realpath($this->vendorPath().'/autoload.php');
         if ($autoload === false) {
             return null;
         }
@@ -528,10 +525,7 @@ final readonly class Runner
 
     private function discoverTo(string $directory): int
     {
-        $binary = $this->project->root.'/vendor/bin/pest';
-        if (! is_file($binary)) {
-            throw new RuntimeException('Missing tool: pest. Run composer install.');
-        }
+        $binary = $this->pestBinary();
         $inventory = new TestInventory($this->project);
         $errors = $inventory->configurationErrors();
         if ($errors !== []) {
@@ -557,10 +551,7 @@ final readonly class Runner
         if (preg_match('~^([1-9][0-9]{0,5})/([1-9][0-9]{0,5})$~D', $selection, $parts) !== 1 || (int) $parts[1] > (int) $parts[2]) {
             throw new RuntimeException('Invalid shard selection; use index/total.');
         }
-        $binary = $this->project->root.'/vendor/bin/pest';
-        if (! is_file($binary)) {
-            throw new RuntimeException('Missing tool: pest. Run composer install.');
-        }
+        $binary = $this->pestBinary();
         $inventory = new TestInventory($this->project);
         $errors = $inventory->configurationErrors();
         if ($errors !== []) {
@@ -577,11 +568,11 @@ final readonly class Runner
         $arguments = $this->testArguments();
         $directory = $this->evidenceDirectory($outputDirectory);
         $junit = $directory.'/junit.xml';
-        $status = $this->tool('pest', [...$arguments, '--shard='.$selection, '--log-junit', $junit]);
+        $status = $this->process([PHP_BINARY, $binary, ...$arguments, '--shard='.$selection, '--log-junit', $junit]);
         $receipt = [
             'schema' => 1,
             'root' => $this->project->root,
-            'pestRoot' => self::pestRootPath($this->project->root),
+            'pestRoot' => $this->pestRootPath(),
             'index' => (int) $parts[1],
             'total' => (int) $parts[2],
             'status' => $status,
@@ -641,15 +632,21 @@ final readonly class Runner
         return $this->report([...$errors, ...array_map(static fn (string $file): string => $file.': [test-discovery] Test file omitted by Pest.', $inventory->missing($discovery, $metadata['files'], $metadata['root'])), ...$inventory->distributedExecutionErrors($discovery, array_values($executions), $metadata['identities'], $metadata['root'], array_values($executionRoots), $metadata['pestRoot'], array_values($executionPestRoots), $metadata['files'])]);
     }
 
-    /** @param list<string> $args */
-    private function tool(string $name, array $args): int
+    private function vendorPath(): string
     {
-        $binary = $this->project->root.'/vendor/bin/'.$name;
+        $vendor = ComposerInstallation::vendorDirectory($this->project->manifest()) ?? throw new RuntimeException('Invalid Composer vendor directory.');
+
+        return $this->project->root.'/'.$vendor;
+    }
+
+    private function pestBinary(): string
+    {
+        $binary = $this->vendorPath().'/bin/pest';
         if (! is_file($binary)) {
-            throw new RuntimeException('Missing tool: '.$name.'. Run composer install.');
+            throw new RuntimeException('Missing tool: pest. Run composer install.');
         }
 
-        return $this->process([PHP_BINARY, $binary, ...$args]);
+        return $binary;
     }
 
     /** @return list<array<string, mixed>> */

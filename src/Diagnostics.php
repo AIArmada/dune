@@ -70,7 +70,12 @@ final readonly class Diagnostics
                     throw new RuntimeException('Invalid PHPStan diagnostic identity.');
                 }
                 if ($line !== null && ! str_starts_with($rule, 'phpstan.') && preg_match('/^[a-zA-Z][a-zA-Z0-9.]+$/D', $rule) === 1) {
-                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message']);
+                    $metadata = $message['metadata'] ?? [];
+                    $names = is_array($metadata) ? ($metadata['resources'] ?? []) : null;
+                    if (! is_array($names) || ! array_is_list($names) || ! array_all($names, is_string(...))) {
+                        throw new RuntimeException('Invalid PHPStan resource metadata.');
+                    }
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names);
                     if ($context !== null) {
                         $finding['context'] = $context;
                         $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.$context);
@@ -137,8 +142,11 @@ final readonly class Diagnostics
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function finding(string $engine, string $rule, string $file, ?int $line, string $message): array
+    /**
+     * @param list<string> $names
+     * @return array<string, mixed>
+     */
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = []): array
     {
         $file = str_replace('\\', '/', $file);
         $root = $this->project->root.'/';
@@ -164,8 +172,7 @@ final readonly class Diagnostics
             }
         }
         if (in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true) && $this->catalogs !== null) {
-            preg_match_all('~(?:^| )((?:table|store):[A-Za-z0-9_.:-]+): (?:owner |no declared owner\.)~', $message, $matches);
-            $names = array_unique($matches[1]);
+            $names = array_unique($names);
             sort($names, SORT_STRING);
             foreach ($names as $name) {
                 $owners = $this->catalogs->resourcesForPath($name, $file);

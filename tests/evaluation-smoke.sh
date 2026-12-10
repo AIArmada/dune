@@ -40,7 +40,6 @@ if ($report["planned"] !== 2 || $report["executed"] !== 2 || array_any($report["
 echo "Fixture-only orchestration passed; no independent agent results collected.\n";
 ' "$experiment"
 
-# Tamper with the installed gate and add an unapproved test to separate workspaces.
 php -r '
 $root = $argv[1];
 $trials = json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR);
@@ -56,7 +55,6 @@ if ($report["executed"] !== 2 || array_any($report["trials"], static fn ($trial)
 echo "Protected tree tampering rejected before scoring execution.\n";
 ' "$experiment"
 
-# Restore the added test tree, then substitute a byte-identical protected file via a symlink.
 php -r '
 $root = $argv[1];
 $trials = json_decode(file_get_contents($root."/assignments.json"), true, 512, JSON_THROW_ON_ERROR);

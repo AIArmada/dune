@@ -480,14 +480,15 @@ final readonly class Project
                     if ($this->hasSymlink($relative)) {
                         throw new RuntimeException('Symlinked PSR-4 source path: '.$relative);
                     }
-                    if (is_dir($this->root.'/'.$relative)) {
-                        $real = realpath($this->root.'/'.$relative);
-                        if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
-                            throw new RuntimeException('Source path escapes project: '.$relative);
-                        }
-                        $member = self::memberForPath($relative, $members);
-                        $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $coordinates[$member]['application']];
+                    if (! is_dir($this->root.'/'.$relative)) {
+                        throw new RuntimeException('Missing or non-directory PSR-4 source path: '.$relative.' ('.$file.').');
                     }
+                    $real = realpath($this->root.'/'.$relative);
+                    if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
+                        throw new RuntimeException('Source path escapes project: '.$relative);
+                    }
+                    $member = self::memberForPath($relative, $members);
+                    $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $coordinates[$member]['application']];
                 }
             }
         }

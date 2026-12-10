@@ -10,7 +10,12 @@ it('maps every registered architecture rule to the source audit without claiming
     $mapped = array_merge(...array_column($coverage['rules'], 'enforcement'));
     expect(array_diff(array_keys(Architecture::RULES), $mapped))->toBe([])
         ->and(array_unique(array_column($coverage['rules'], 'id')))->toHaveCount(count($coverage['rules']));
+    $cli = (string) file_get_contents(dirname(__DIR__).'/docs/cli-reference.md');
+    preg_match_all('/^\| \x60([A-Za-z0-9.:-]+)\x60 \|/m', $cli, $commands);
     foreach ($coverage['rules'] as $row) {
+        foreach ($row['enforcement'] as $entry) {
+            expect(in_array($entry, [...array_keys(Architecture::RULES), ...$commands[1]], true) || file_exists(dirname(__DIR__).'/'.$entry))->toBeTrue($entry);
+        }
         expect($row['source'])->not->toBeEmpty()
             ->and($row['status'])->toBeIn(['enforced', 'partial', 'judgment', 'pending'])
             ->and($row['limitation'])->not->toBeEmpty();

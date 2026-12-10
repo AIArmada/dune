@@ -142,7 +142,7 @@
       "requirement": "Mandatory native PHPStan Level 8 with sole missingType.generics exception, consumer-owned CI and reconciled tests",
       "status": "partial",
       "enforcement": [
-        "dune:check",
+        "check",
         "doctor"
       ],
       "evidence": [

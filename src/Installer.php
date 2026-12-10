@@ -47,7 +47,7 @@ final readonly class Installer
         $larastan = $laravel && $vendorPath !== null && ($automatic || is_file($vendorPath.'/larastan/larastan/extension.neon'));
         $root = '%currentWorkingDirectory%'.($member === '.' ? '' : str_repeat('/..', count(explode('/', $member))));
         $stan = $larastan && ! $automatic
-            ? "includes:\n    - ".($temporary ? json_encode($vendorPath.'/larastan/larastan/extension.neon', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) : '../'.$vendor.'/larastan/larastan/extension.neon')."\n\n"
+            ? "includes:\n    - ".json_encode(($temporary ? $vendorPath : '../'.$vendor).'/larastan/larastan/extension.neon', JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n\n"
             : '';
         $stan .= "parameters:\n    customRulesetUsed: true\n    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n";
         if ($temporary) {
@@ -66,7 +66,7 @@ final readonly class Installer
         $stan .= "\nservices:\n    -\n        class: AIArmada\\Dune\\OwnershipRule\n        arguments:\n            projectRoot: ".$root."\n        tags:\n            - phpstan.rules.rule\n";
         $stan .= "    -\n        class: AIArmada\\Dune\\OwnershipCacheMeta\n        arguments:\n            projectRoot: ".$root."\n            contextMembers: ".$scope."\n        tags:\n            - phpstan.resultCacheMetaExtension\n";
 
-        return $stan;
+        return $stan."    errorFormatter.dune:\n        class: AIArmada\\Dune\\AnalysisErrorFormatter\n";
     }
 
     /**

@@ -20,3 +20,5 @@ services:
             contextMembers: ["."]
         tags:
             - phpstan.resultCacheMetaExtension
+    errorFormatter.dune:
+        class: AIArmada\Dune\AnalysisErrorFormatter
