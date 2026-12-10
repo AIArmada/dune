@@ -1,15 +1,15 @@
 ---
 name: dune-development
-description: Bootstrap and enforce aiarmada/dune Laravel architecture, ownership and testing.
+description: Apply Dune's Laravel architecture, ownership and testing rules.
 ---
 
 ## 1. Post-require bootstrap (`vendor/bin/dune`)
 
-Read [adoption protocol](references/bootstrap-and-conversion.md) in full.
+Read [adoption protocol](references/bootstrap-and-conversion.md).
 1. Classify app, focused/modular package or monorepo; normalize config; snapshot routes before conversion.
-2. Run `install --dry-run`, then `install`. Read references; run `rules`, `inventory`, `doctor`. Sync and doctor after Boost.
+2. Run `install --dry-run`, then `install`. Run `rules`, `inventory`, `doctor`; sync after Boost.
 3. Preview/apply `scaffold:app`, `scaffold:focused <src> <Name>` or `scaffold:package <src>`; wire providers and manifests.
-4. Hard cutover; delete superseded code; fix violations, add tests. On upgrades sync resources/templates.
+4. Hard cutover; remove obsolete code, fix violations, test and sync on upgrades.
 
 ## 2. Agent-first decision rule
 
@@ -20,7 +20,7 @@ One canonical path; explicit ownership and fail-closed proof. Preserve behavior;
 - **Layers**: `Api/` (public contracts, including native Laravel types), `Actions/` (use-cases, transactions), `Persistence/` (writes), `Models/` (final, literal table; declared lifecycle; no touches/retargeting), `Host/`/`Drivers/` (external I/O).
 - **Ownership**: unique `table:<n>`/`store:<n>` writers in `feature.json`; unresolved targets, mutating reads, unsafe callbacks and non-migration DDL fail closed.
 - **Routes**: explicit closure groups with middleware, prefix and name/as; non-static `Artisan::command` in `Routes/console.php`.
-- **Hygiene**: no runtime Dune imports, suppressions, skips, legacy or backfills. Preserve useful explanatory comments and PHPDoc.
+- **Hygiene**: no runtime Dune imports, suppressions, skips, legacy or backfills. Keep useful comments and PHPDoc.
 
 ## 4. Gate & references
 
