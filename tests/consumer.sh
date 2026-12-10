@@ -515,7 +515,28 @@ test ! -f app/Features/Greeting/FeatureServiceProvider.php
 vendor/bin/dune scaffold:feature app Greeting --apply
 vendor/bin/dune scaffold:feature app Greeting --apply
 printf '%s\n' '{"schema":1,"name":"Greeting","owns":{"table:greetings":["App\\Features\\Greeting\\Actions\\RecordGreeting","App\\Features\\Greeting\\Actions\\RenameGreeting","App\\Features\\Greeting\\Actions\\DeleteGreeting"],"table:greeting_references":["App\\Features\\Greeting\\Actions\\AttachGreetingReference","App\\Features\\Greeting\\Actions\\DeleteGreeting","App\\Features\\Greeting\\Models\\GreetingReference"]},"exports":["FeatureServiceProvider.php"]}' > app/Features/Greeting/feature.json
-printf '%s\n' '<?php declare(strict_types=1); return [App\Features\Greeting\FeatureServiceProvider::class];' > bootstrap/providers.php
+mkdir -p app/Providers
+cat > app/Providers/AppServiceProvider.php <<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Providers;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\ServiceProvider;
+final class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $isProduction = $this->app->isProduction();
+        Model::shouldBeStrict(! $isProduction);
+        DB::prohibitDestructiveCommands($isProduction);
+        Date::use(CarbonImmutable::class);
+    }
+}
+PHP
+printf '%s\n' '<?php declare(strict_types=1); return [App\Providers\AppServiceProvider::class, App\Features\Greeting\FeatureServiceProvider::class];' > bootstrap/providers.php
 mkdir -p app/Features/Greeting/Services
 cat > app/Features/Greeting/Services/Welcome.php <<'PHP'
 <?php

@@ -756,7 +756,7 @@ PHP;
         duneFixture($files, function (Project $project) use ($valid, $writer, $resource): void {
             if ($valid) {
                 expect(new Architecture($project)->check())->toBe([])
-                    ->and((new CatalogSet($project))->catalogs[0]->writers[$writer])->toBe([$resource]);
+                    ->and(new CatalogSet($project)->catalogs[0]->writers[$writer])->toBe([$resource]);
             } else {
                 expect(fn () => new Architecture($project)->check())->toThrow(RuntimeException::class, 'Invalid native model lifecycle writer');
             }

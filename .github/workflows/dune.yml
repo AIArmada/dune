@@ -39,4 +39,4 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: composer install --no-interaction --prefer-dist
-      - run: vendor/bin/pest tests/PlatformPathSafetyTest.php --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
+      - run: vendor/bin/pest tests/ArchitectureTest.php --filter='previews native feature scaffolds|rejects a symlinked explicitly declared workspace member|accepts canonical nested host database mappings' --no-tia --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete --fail-on-risky
