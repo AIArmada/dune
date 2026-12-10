@@ -53,7 +53,12 @@ final readonly class Project
 
     public function isLaravelApplication(): bool
     {
-        $artisan = $this->root.'/artisan';
+        return $this->hasApplicationEntrypoint('.');
+    }
+
+    private function hasApplicationEntrypoint(string $member): bool
+    {
+        $artisan = $this->root.($member === '.' ? '' : '/'.$member).'/artisan';
         if (is_link($artisan)) {
             if (readlink($artisan) !== 'vendor/bin/testbench') {
                 throw new RuntimeException('Unsupported artisan symlink; use the canonical Testbench entrypoint or a real Laravel application.');
@@ -199,15 +204,11 @@ final readonly class Project
             if ($member !== '.' && $name === null) {
                 throw new RuntimeException('Workspace member requires a Composer package name: '.$manifest);
             }
-            $artisan = $this->root.'/'.$prefix.'artisan';
-            if (is_link($artisan) && readlink($artisan) !== 'vendor/bin/testbench') {
-                throw new RuntimeException('Unsupported artisan symlink in workspace member: '.$member);
-            }
             $coordinates[$member] = [
                 'directory' => $member,
                 'manifest' => $manifest,
                 'package' => $name,
-                'application' => is_file($artisan) && ! is_link($artisan),
+                'application' => $this->hasApplicationEntrypoint($member),
             ];
         }
 
@@ -479,7 +480,8 @@ final readonly class Project
                         if ($real === false || str_replace('\\', '/', $real) !== $this->root.'/'.$relative) {
                             throw new RuntimeException('Source path escapes project: '.$relative);
                         }
-                        $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $namespace === 'App\\'];
+                        $member = self::memberForPath($relative, $members);
+                        $sources[] = ['namespace' => trim($namespace, '\\'), 'path' => $relative, 'application' => $coordinates[$member]['application']];
                     }
                 }
             }

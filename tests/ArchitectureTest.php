@@ -46,6 +46,7 @@ function duneApp(array $extra = []): array
 {
     return array_replace([
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"scripts":{"test":["pest --parallel"]}}',
+        'artisan' => '<?php declare(strict_types=1);',
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
         'app/Features/Billing/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing; final class FeatureServiceProvider extends \\Illuminate\\Support\\ServiceProvider {}',
         'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; final readonly class Issue {}',
@@ -141,12 +142,22 @@ it('installs idempotently while preserving test commands and detecting drift', f
     });
 });
 
-it('rejects package dependencies on the host application', function (): void {
+it('rejects proven package dependencies on an actual host regardless of its namespace', function (): void {
     duneFixture([
-        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
-        'src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Library; use App\\Models\\User; final class Thing { public function run(User $user): void {} }',
+        'composer.json' => '{"name":"example/workspace","extra":{"dune":{"workspace":{"members":["apps/host"]}}}}',
+        'apps/host/composer.json' => '{"name":"example/host","autoload":{"psr-4":{"Example\\\\Host\\\\":"app/"}}}',
+        'apps/host/artisan' => '<?php declare(strict_types=1);',
+        'apps/host/app/User.php' => '<?php namespace Example\\Host; class User {}',
+        'packages/library/composer.json' => '{"name":"example/library","autoload":{"psr-4":{"App\\\\":"src/"}}}',
+        'packages/library/src/Thing.php' => '<?php namespace App; use Example\\Host\\User; class Thing { public function run(User $user): void {} }',
+        'packages/library/src/Other.php' => '<?php namespace App; class Other { public function run(Thing $thing): void {} }',
     ], function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('[package-host]');
+        $errors = implode("\n", new Architecture($project)->check());
+        expect($errors)->toContain('Thing.php:1 [package-host]')
+            ->and($errors)->not->toContain('Other.php');
+        $applications = array_column($project->sources(), 'application', 'namespace');
+        expect($applications['App'])->toBeFalse()
+            ->and($applications['Example\\Host'])->toBeTrue();
     });
 });
 
@@ -1381,7 +1392,7 @@ it('isolates package auxiliary runtime files from host application classes', fun
         'src/Thing.php' => '<?php declare(strict_types=1); namespace Example\\Library; final class Thing {}',
         'config/library.php' => '<?php declare(strict_types=1); return \\App\\Models\\User::class;',
     ], function (Project $project): void {
-        expect(implode("\n", new Architecture($project)->check()))->toContain('config/library.php:1 [package-host]');
+        expect(new Architecture($project)->check())->toBe([]);
     });
 });
 

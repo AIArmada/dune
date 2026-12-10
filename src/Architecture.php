@@ -147,7 +147,7 @@ final readonly class Architecture
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
-            if ($packageRuntime && str_starts_with($target, 'App\\')) {
+            if ($packageRuntime && $targetCatalog !== null && $targetCatalog->source['application']) {
                 $report('package-host', $line, 'Package cannot import '.$target);
             }
             if ($targetCatalog === null) {

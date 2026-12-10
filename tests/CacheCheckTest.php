@@ -171,3 +171,40 @@ PHP,
 
     });
 });
+
+it('requires explicit runtime selection for multiple applications and uses the selected working directory', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace","extra":{"dune":{"workspace":{"members":["apps/storefront","apps/backoffice"]}}}}',
+        'apps/storefront/composer.json' => '{"name":"example/storefront","autoload":{"psr-4":{"Example\\\\Storefront\\\\":"app/"}}}',
+        'apps/storefront/artisan' => '',
+        'apps/storefront/app/Entry.php' => '<?php namespace Example\\Storefront; class Entry {}',
+        'apps/backoffice/composer.json' => '{"name":"example/backoffice","autoload":{"psr-4":{"Example\\\\Backoffice\\\\":"app/"}}}',
+        'apps/backoffice/artisan' => '',
+        'apps/backoffice/app/Entry.php' => '<?php namespace Example\\Backoffice; class Entry {}',
+    ], function (Project $project): void {
+        $executor = new class implements ProcessExecutor
+        {
+            /** @var list<string> */
+            public array $directories = [];
+
+            public function execute(array $command, string $directory, array $environment): int
+            {
+                $this->directories[] = $directory;
+
+                return 0;
+            }
+
+            public function capture(array $command, string $directory, array $environment): string
+            {
+                throw new RuntimeException('Unexpected capture');
+            }
+        };
+        $runner = new Runner($project->root, $executor);
+        expect($project->applicationDirectories())->toBe(['apps/backoffice', 'apps/storefront'])
+            ->and(fn () => $runner->run(['routes:snapshot']))->toThrow(RuntimeException::class, 'Multiple Laravel applications')
+            ->and(fn () => $runner->run(['routes:snapshot', '../storefront']))->toThrow(RuntimeException::class, 'Unknown Laravel application member')
+            ->and($runner->run(['routes:snapshot', 'apps/storefront']))->toBe(0)
+            ->and($runner->run(['routes:snapshot', 'apps/backoffice']))->toBe(0)
+            ->and($executor->directories)->toBe([$project->root.'/apps/storefront', $project->root.'/apps/backoffice']);
+    });
+});
