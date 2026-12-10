@@ -47,7 +47,7 @@ final readonly class DiagnosticRules
             'remediation' => 'Use the owning feature public Api; preserve its native Laravel contracts and bind the existing implementation where needed.',
             'correct_example' => 'Consumer depends on Billing\\Api\\InvoiceIssuer.',
             'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
-            'forbidden' => 'Do not duplicate implementation or reference another feature's private classes.',
+            'forbidden' => 'Do not duplicate implementation or reference private classes in another feature.',
         ],
         'layer-direction' => [
             'risk' => 'semantic',

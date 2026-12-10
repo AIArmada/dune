@@ -63,42 +63,13 @@ it('accepts valid feature boundaries and ownership', function (): void {
 
 it('preserves explanatory comments in native Laravel source while detecting suppression directives', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
-<?php
-
-declare(strict_types=1);
-
-namespace App\Features\Billing\Actions;
-
-/** Invoicing must preserve the original payment identity. */
-final readonly class Issue
-{
-    public function handle(): void
-    {
-        // Keep the provider identity stable across retries.
-    }
-}
-PHP,
-        'app/Features/Billing/Models/Invoice.php' => <<<'PHP'
-<?php
-
-declare(strict_types=1);
-
-namespace App\Features\Billing\Models;
-
-use Illuminate\Database\Eloquent\Model;
-
-final class Invoice extends Model
-{
-    /** Logical table name, independent of the deployment prefix. */
-    protected $table = 'invoices';
-}
-PHP,
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; /** Preserve original payment identity. */ final readonly class Issue { public function handle(): void { /* Keep the provider identity stable across retries. */ } }',
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; use Illuminate\Database\Eloquent\Model; final class Invoice extends Model { /** Logical table name, independent of the deployment prefix. */ protected $table = "invoices"; }',
     ]), function (Project $project): void {
         expect(new Architecture($project)->check())->toBe([]);
 
         $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
-        file_put_contents($path, str_replace('// Keep the provider identity stable across retries.', '// @phpstan-ignore-next-line', (string) file_get_contents($path)));
+        file_put_contents($path, str_replace('Keep the provider identity stable across retries.', '@phpstan-ignore-next-line', (string) file_get_contents($path)));
         expect(implode("\n", new Architecture($project)->check()))->toContain('[no-suppression]');
     });
 });
