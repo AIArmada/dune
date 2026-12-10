@@ -15,12 +15,52 @@ final class ComposerInstallation
      */
     public static function evidence(Project $project, array $coordinates, array $declared): array
     {
+        $contexts = self::contexts($project, $coordinates);
+
+        $result = [];
+        foreach ($coordinates as $member => $coordinate) {
+            $result[$member] = [];
+            foreach ($contexts as $context => $installation) {
+                $ownContext = $context === $member;
+                $installedMember = $coordinate['package'] !== null && ($installation['packages'][$coordinate['package']]['member'] ?? null) === $member;
+                if (! $ownContext && ! $installedMember) {
+                    continue;
+                }
+
+                $dependencies = [];
+                foreach ($declared[$member] as $name => $requirement) {
+                    $matches = [];
+                    foreach ($installation['packages'] as $package) {
+                        if ($package['package'] === $name || isset($package['aliases'][$name])) {
+                            $matches[] = $package;
+                        }
+                    }
+                    $dependencies[$name] = [
+                        'constraint' => $requirement['constraint'],
+                        'status' => $installation['status'] !== 'installed-metadata' ? 'unknown' : ($matches === [] ? 'not-observed' : (count($matches) === 1 && $matches[0]['package'] === $name ? 'installed-direct' : 'installed-provider-candidates')),
+                        'packages' => $matches,
+                    ];
+                }
+                $result[$member][$context] = ['status' => $installation['status'], 'dependencies' => $dependencies];
+            }
+            ksort($result[$member], SORT_STRING);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<string, array{directory: string, manifest: string, package: ?string, application: bool}>  $coordinates
+     * @return array<string, array{status: string, packages: array<string, array{package: string, version: string, member: ?string, status: string, aliases: array<string, array<string, string>}>}>
+     */
+    public static function contexts(Project $project, array $coordinates): array
+    {
         $contexts = [];
         foreach ($coordinates as $context => $coordinate) {
             $manifest = $project->manifest($coordinate['manifest']);
             $prefix = $context === '.' ? '' : $context.'/';
-            $vendor = $manifest['config']['vendor-dir'] ?? 'vendor';
-            if (! is_string($vendor) || $vendor === '' || preg_match('~[\\\\:*?\[\]\x00-\x1f\x7f]|(?:^|/)\.{1,2}(?:/|$)~', $vendor) === 1 || str_starts_with($vendor, '/') || str_ends_with($vendor, '/') || str_contains($vendor, '//')) {
+            $vendor = self::vendorDirectory($manifest);
+            if ($vendor === null) {
                 $contexts[$context] = ['status' => 'unsupported-vendor-directory', 'packages' => []];
 
                 continue;
@@ -88,35 +128,17 @@ final class ComposerInstallation
             $contexts[$context] = ['status' => 'installed-metadata', 'packages' => $packages];
         }
 
-        $result = [];
-        foreach ($coordinates as $member => $coordinate) {
-            $result[$member] = [];
-            foreach ($contexts as $context => $installation) {
-                $ownContext = $context === $member;
-                $installedMember = $coordinate['package'] !== null && ($installation['packages'][$coordinate['package']]['member'] ?? null) === $member;
-                if (! $ownContext && ! $installedMember) {
-                    continue;
-                }
+        return $contexts;
+    }
 
-                $dependencies = [];
-                foreach ($declared[$member] as $name => $requirement) {
-                    $matches = [];
-                    foreach ($installation['packages'] as $package) {
-                        if ($package['package'] === $name || isset($package['aliases'][$name])) {
-                            $matches[] = $package;
-                        }
-                    }
-                    $dependencies[$name] = [
-                        'constraint' => $requirement['constraint'],
-                        'status' => $installation['status'] !== 'installed-metadata' ? 'unknown' : ($matches === [] ? 'not-observed' : (count($matches) === 1 && $matches[0]['package'] === $name ? 'installed-direct' : 'installed-provider-candidates')),
-                        'packages' => $matches,
-                    ];
-                }
-                $result[$member][$context] = ['status' => $installation['status'], 'dependencies' => $dependencies];
-            }
-            ksort($result[$member], SORT_STRING);
+    /** @param array<string, mixed> $manifest */
+    public static function vendorDirectory(array $manifest): ?string
+    {
+        $vendor = $manifest['config']['vendor-dir'] ?? 'vendor';
+        if (! is_string($vendor) || $vendor === '' || preg_match('~[\\\\:*?\[\]\x00-\x1f\x7f]|(?:^|/)\.{1,2}(?:/|$)~', $vendor) === 1 || str_starts_with($vendor, '/') || str_ends_with($vendor, '/') || str_contains($vendor, '//')) {
+            return null;
         }
 
-        return $result;
+        return $vendor;
     }
 }
