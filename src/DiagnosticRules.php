@@ -31,7 +31,7 @@ final readonly class DiagnosticRules
         'route-group' => [
             'risk' => 'semantic',
             'remediation' => 'Move the route into its owning feature Routes file with an explicit closure group, effective middleware, prefix and name; preserve route identity.',
-            'correct_example' => 'Route::middleware(\'web\')->prefix(\'billing\')->name(\'billing.\')->group(function () { /* routes */ });',
+            'correct_example' => 'Route::middleware(\'web\')->prefix(\'billing\')->name(\'billing.\')->group(function () { Route::get(\'/\', ShowInvoice::class)->name(\'show\'); });',
             'incorrect_example' => 'A bare feature route or middleware stripped by exclusions.',
             'forbidden' => 'Do not remove authorization middleware or change route identity.',
         ],
@@ -45,8 +45,8 @@ final readonly class DiagnosticRules
         'feature-private' => [
             'risk' => 'semantic',
             'remediation' => 'Use the owning feature Api contract or immutable DTO; bind the existing implementation at its provider boundary.',
-            'correct_example' => 'Consumer depends on Billing\\\\Api\\\\InvoiceIssuer.',
-            'incorrect_example' => 'Consumer imports Billing\\\\Actions\\\\IssueInvoice.',
+            'correct_example' => 'Consumer depends on Billing\\Api\\InvoiceIssuer.',
+            'incorrect_example' => 'Consumer imports Billing\\Actions\\IssueInvoice.',
             'forbidden' => 'Do not duplicate the implementation or expose an internal model through the API.',
         ],
         'layer-direction' => [
@@ -94,7 +94,7 @@ final readonly class DiagnosticRules
         'namespace-path' => [
             'risk' => 'structural',
             'remediation' => 'Match the declaration to its actual PSR-4 mapping; check all references and autoload paths before moving or renaming it.',
-            'correct_example' => 'App\\\\Features\\\\Billing\\\\Actions\\\\Issue in app/Features/Billing/Actions/Issue.php.',
+            'correct_example' => 'App\\Features\\Billing\\Actions\\Issue in app/Features/Billing/Actions/Issue.php.',
             'incorrect_example' => 'A declaration whose namespace disagrees with its source path.',
             'forbidden' => 'Do not introduce aliases, exclusions or duplicate classes.',
         ],

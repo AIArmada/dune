@@ -93,7 +93,17 @@ final readonly class Diagnostics
             'filters' => ['rule' => $rule, 'feature' => $feature, 'id' => $id],
             'total_findings' => count($findings),
             'selected_findings' => count($selected),
-            'blockers' => $blockers,
+            'blockers' => array_map(static fn (array $blocker): array => [
+                ...$blocker,
+                'remediation' => match ($blocker['check']) {
+                    'catalog' => 'Resolve the exact catalog error in the existing source mapping, module, resource or writer declaration. Preserve ownership and behavior. Do not infer an owner from an invalid catalog.',
+                    'doctor' => 'Run vendor/bin/dune sync --dry-run, review the managed changes, then sync and doctor. Resolve any remaining project configuration errors.',
+                    'phpstan' => 'Resolve the reported analysis prerequisite or tool failure. Rerun the unfiltered native analysis; no ownership proof is available from a blocked check.',
+                    'feature-map' => 'Repair the reported map or its regular-file path and verify the actual journey.',
+                    default => 'Resolve the reported source or catalog failure before claiming architectural conformance.',
+                },
+                'forbidden' => 'Do not weaken enforcement, exclude source, invent ownership or mark a blocked check as passed.',
+            ], $blockers),
             'findings' => $selected,
         ];
     }

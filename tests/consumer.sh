@@ -583,6 +583,8 @@ vendor/bin/dune sync
 vendor/bin/dune doctor
 vendor/bin/dune verify:map
 composer ci
+vendor/bin/dune diagnose --json > clean-diagnostics.json
+php -r '$report = json_decode(file_get_contents("clean-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR); if ($report["status"] !== "clean" || $report["total_findings"] !== 0 || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }'
 mkdir -p verify/evidence/greeting
 cat > verify/harness.json <<'JSON'
 {"schema":1,"journeys":{"greeting":{"launch":["php","artisan","migrate","--force"],"doctor":["php","artisan","route:list","--path=greeting"],"drive":["vendor/bin/pest","tests/GreetingTest.php","tests/GreetingPersistenceTest.php","--log-junit","verify/evidence/greeting/tests.xml"],"evidence":["php","-r","exit(is_file(\"verify/evidence/greeting/tests.xml\") ? 0 : 1);"],"cleanup":["php","artisan","platform:clear"],"artifacts":["verify/evidence/greeting/tests.xml"]}}}
@@ -611,6 +613,25 @@ if vendor/bin/dune analyse > unauthorized-write.log 2>&1; then
     exit 1
 fi
 grep -F 'architecture.writeOwner' unauthorized-write.log
+diagnostic_exit=0
+vendor/bin/dune diagnose --json --rule=architecture.writeOwner > ownership-diagnostics.json || diagnostic_exit=$?
+test "$diagnostic_exit" = 1
+php -r '
+$report = json_decode(file_get_contents("ownership-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
+if ($report["status"] !== "violations" || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true)) {
+    exit(1);
+}
+foreach ($report["findings"] as $finding) {
+    if ($finding["file"] !== "app/Features/Greeting/Queries/BadWrite.php" || $finding["rule"] !== "architecture.writeOwner") {
+        continue;
+    }
+    if ($finding["feature"] !== "App\\Features\\Greeting" || $finding["resolution"] !== "use_declared_writer" || $finding["resources"][0]["resource"] !== "table:greetings" || !in_array("App\\Features\\Greeting\\Actions\\RecordGreeting", $finding["resources"][0]["owner"]["writers"], true)) {
+        exit(1);
+    }
+    exit(0);
+}
+exit(1);
+'
 rm app/Features/Greeting/Queries/BadWrite.php
 
 cat > bootstrap/bad.php <<'PHP'

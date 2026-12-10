@@ -223,15 +223,32 @@ final readonly class Runner
         } else {
             $blockers[] = ['check' => 'architecture', 'message' => 'A valid catalog is required for architecture analysis.'];
         }
-        try {
-            array_push($findings, ...$diagnostics->architecture(VerificationMap::check($this->project)));
-            $checks[] = 'feature-map';
-        } catch (Throwable $exception) {
-            $blockers[] = ['check' => 'feature-map', 'message' => $exception->getMessage()];
+        if (file_exists($this->project->root.'/verify/feature-map') || $this->project->hasSymlink('verify/feature-map')) {
+            try {
+                array_push($findings, ...$diagnostics->architecture(VerificationMap::check($this->project)));
+                $checks[] = 'feature-map';
+            } catch (Throwable $exception) {
+                $blockers[] = ['check' => 'feature-map', 'message' => $exception->getMessage()];
+            }
         }
         if (! $architectureOnly) {
+            $trustedConfiguration = false;
+            try {
+                $drift = $this->installer->drift();
+                foreach ($drift as $error) {
+                    $blockers[] = ['check' => 'doctor', 'message' => $error];
+                }
+                if ($drift === []) {
+                    $trustedConfiguration = true;
+                    $checks[] = 'doctor';
+                }
+            } catch (Throwable $exception) {
+                $blockers[] = ['check' => 'doctor', 'message' => $exception->getMessage()];
+            }
             if ($catalog === null) {
                 $blockers[] = ['check' => 'phpstan', 'message' => 'A valid catalog is required for ownership analysis.'];
+            } elseif (! $trustedConfiguration) {
+                $blockers[] = ['check' => 'phpstan', 'message' => 'Resolve managed configuration drift before relying on PHPStan results.'];
             } else {
                 try {
                     $binary = $this->project->root.'/vendor/bin/phpstan';

@@ -3707,7 +3707,6 @@ PHP;
     });
 })->with([false, true]);
 
-
 it('publishes remediation guidance for every active Dune rule', function (): void {
     expect(array_keys(\AIArmada\Dune\DiagnosticRules::POLICIES))->toEqualCanonicalizing(array_keys(Architecture::RULES));
     foreach (\AIArmada\Dune\DiagnosticRules::POLICIES as $policy) {
@@ -3730,6 +3729,7 @@ it('reports structured architecture findings and does not let filters hide failu
         expect($report['schema'])->toBe(1)
             ->and($report['scope'])->toBe('architecture-only')
             ->and($report['status'])->toBe('violations')
+            ->and($report['total_findings'])->toBe(1)
             ->and($finding['rule'])->toBe('action-shape')
             ->and($finding['file'])->toBe('app/Features/Billing/Actions/Issue.php')
             ->and($finding['feature'])->toBe('App\Features\Billing')
@@ -3777,5 +3777,16 @@ it('reports a blocked catalog without declaring architecture or ownership clean'
         expect($report['status'])->toBe('blocked')
             ->and($report['checks'])->not->toContain('architecture', 'phpstan')
             ->and(array_column($report['blockers'], 'check'))->toContain('catalog', 'architecture', 'phpstan');
+    });
+});
+
+it('does not require a verification map where the existing static gate does not require one', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--architecture-only'], $project->root);
+        expect($process->run())->toBe(0);
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['status'])->toBe('clean')
+            ->and($report['findings'])->toBe([])
+            ->and($report['checks'])->not->toContain('feature-map');
     });
 });
