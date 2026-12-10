@@ -3950,3 +3950,22 @@ it('discovers feature metadata without generated modules and accepts native prov
         expect(new Architecture($project)->check())->toBe([]);
     });
 });
+
+it('reports declared local dependency candidates without assuming Composer resolution', function (): void {
+    duneFixture(duneApp([
+        'composer.json' => '{"name":"example/app","require":{"example/ledger":"^1.0","example/virtual":"^2.0","example/external":"*"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
+        'packages/ledger/composer.json' => '{"name":"example/ledger","require":{"example/shared":"*"},"provide":{"example/virtual":"2.0"},"autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
+        'packages/ledger/src/Ledger.php' => '<?php namespace Example\Ledger; class Ledger {}',
+        'packages/shared/composer.json' => '{"name":"example/shared","replace":{"example/virtual":"*"},"autoload":{"psr-4":{"Example\\\\Shared\\\\":"src/"}}}',
+        'packages/shared/src/Shared.php' => '<?php namespace Example\Shared; class Shared {}',
+    ]), function (Project $project): void {
+        $catalog = new CatalogSet($project);
+        expect($catalog->declaredDependencies['.'])->toBe([
+            'example/ledger' => ['constraint' => '^1.0', 'candidates' => ['packages/ledger'], 'status' => 'declared-candidate'],
+            'example/virtual' => ['constraint' => '^2.0', 'candidates' => ['packages/ledger', 'packages/shared'], 'status' => 'ambiguous-candidates'],
+        ])->and($catalog->declaredDependencies['packages/ledger'])->toBe([
+            'example/shared' => ['constraint' => '*', 'candidates' => ['packages/shared'], 'status' => 'declared-candidate'],
+        ])->and($catalog->declaredDependencies['packages/shared'])->toBe([])
+            ->and($catalog->featureContext($project, 'app/Features/Billing')['declared_local_dependencies'])->toBe($catalog->declaredDependencies['.']);
+    });
+});

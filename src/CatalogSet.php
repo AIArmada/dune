@@ -20,6 +20,9 @@ final readonly class CatalogSet
     /** @var array<string, array{directory: string, manifest: string, package: ?string, application: bool}> */
     public array $coordinates;
 
+    /** @var array<string, array<string, array{constraint: string, candidates: list<string>, status: string}>> */
+    public array $declaredDependencies;
+
     /** @var array<string, array<string, array{resource: string, path: string, feature: string, feature_id: string, member: string, package: ?string, manifest: string, writers: list<string>}>> */
     private array $owners;
 
@@ -28,6 +31,7 @@ final readonly class CatalogSet
         $sources = $project->sources();
         $this->members = $project->memberDirectories();
         $this->coordinates = $project->memberCoordinates($this->members);
+        $this->declaredDependencies = $project->declaredLocalDependencies($this->coordinates);
         $this->domains = $project->workspaceDomains($sources);
         $catalogs = [];
         $owners = [];
@@ -94,6 +98,7 @@ final readonly class CatalogSet
                     'feature' => $namespace,
                     'member' => $this->coordinates[$member],
                     'domains' => $this->domainsForPath($path),
+                    'declared_local_dependencies' => $this->declaredDependencies[$member],
                     'manifest' => $path.'/feature.json',
                     'owns' => $resources,
                     'exports' => $exports,

@@ -208,6 +208,65 @@ final readonly class Project
         return $coordinates;
     }
 
+    /**
+     * @param  array<string, array{directory: string, manifest: string, package: ?string, application: bool}>  $coordinates
+     * @return array<string, array<string, array{constraint: string, candidates: list<string>, status: string}>>
+     */
+    public function declaredLocalDependencies(array $coordinates): array
+    {
+        $identities = [];
+        $manifests = [];
+        foreach ($coordinates as $member => $coordinate) {
+            $manifest = $this->manifest($coordinate['manifest']);
+            $manifests[$member] = $manifest;
+            $name = $coordinate['package'];
+            if ($name !== null) {
+                $identities[$name][$member] = true;
+            }
+            foreach (['replace', 'provide'] as $kind) {
+                $aliases = $manifest[$kind] ?? [];
+                if (! is_array($aliases)) {
+                    throw new RuntimeException('Invalid Composer '.$kind.' declaration: '.$coordinate['manifest']);
+                }
+                foreach ($aliases as $alias => $constraint) {
+                    if (! is_string($alias) || ! is_string($constraint)) {
+                        throw new RuntimeException('Invalid Composer '.$kind.' entry: '.$coordinate['manifest']);
+                    }
+                    $identities[$alias][$member] = true;
+                }
+            }
+        }
+
+        $graph = [];
+        foreach ($manifests as $member => $manifest) {
+            $dependencies = [];
+            $requires = $manifest['require'] ?? [];
+            if (! is_array($requires)) {
+                throw new RuntimeException('Invalid Composer require declaration: '.$coordinates[$member]['manifest']);
+            }
+            foreach ($requires as $name => $constraint) {
+                if (! is_string($name) || ! is_string($constraint)) {
+                    throw new RuntimeException('Invalid Composer require entry: '.$coordinates[$member]['manifest']);
+                }
+                $candidates = array_keys($identities[$name] ?? []);
+                if ($candidates === []) {
+                    continue;
+                }
+                sort($candidates, SORT_STRING);
+                $dependencies[$name] = [
+                    'constraint' => $constraint,
+                    'candidates' => $candidates,
+                    'status' => count($candidates) === 1 ? 'declared-candidate' : 'ambiguous-candidates',
+                ];
+            }
+            ksort($dependencies, SORT_STRING);
+            $graph[$member] = $dependencies;
+        }
+        ksort($graph, SORT_STRING);
+
+        return $graph;
+    }
+
     /** @param list<string> $members */
     public static function memberForPath(string $path, array $members): string
     {
