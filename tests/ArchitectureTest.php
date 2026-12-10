@@ -1610,7 +1610,7 @@ YAML;
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         $repository = $installer->managedFiles()['.github/workflows/dune.yml'];
         expect($repository)->toStartWith("name: Dune\n".$events."\npermissions:\n")
-            ->toContain("  macos:\n    runs-on: macos-latest", 'tests/PlatformPathSafetyTest.php', 'run: composer ci')
+            ->toContain("  macos:\n    runs-on: macos-latest", 'tests/ArchitectureTest.php --filter=', 'run: composer ci')
             ->not->toContain('cancel-in-progress:', 'max-parallel:');
     });
 
