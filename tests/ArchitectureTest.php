@@ -3706,3 +3706,40 @@ PHP;
         }
     });
 })->with([false, true]);
+
+it('proves literal native Laravel container contract arguments without accepting unresolved or by-reference calls', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{"table:invoices":["App\\\\Features\\\\Billing\\\\Actions\\\\SaveContainerModels"]}}',
+        'app/Features/Billing/Support/ReadContract.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Support; interface ReadContract { public function render(string $value): string; }',
+        'app/Features/Billing/Support/ReferenceContract.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Support; interface ReferenceContract { public function mutate(string &$value): void; }',
+        'app/Features/Billing/Models/SafeContainerInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; use App\Features\Billing\Support\ReadContract; final class SafeContainerInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function render(string $field): string { return app(ReadContract::class)->render($this->{$field}); } }',
+        'app/Features/Billing/Models/ReferenceContainerInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; use App\Features\Billing\Support\ReferenceContract; final class ReferenceContainerInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function mutate(string $field): void { \app(ReferenceContract::class)->mutate($this->{$field}); } }',
+        'app/Features/Billing/Models/DynamicContainerInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models; final class DynamicContainerInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function render(string $field, string $contract): mixed { return \app($contract)->render($this->{$field}); } }',
+        'app/Features/Billing/Models/Shadowed/ShadowedContainerInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Models\Shadowed; use App\Features\Billing\Support\ReadContract; function app(string $contract): object { return new class { public function render(mixed &$value): string { $value = "foreign"; return ""; } }; } final class ShadowedContainerInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; public function render(string $field): mixed { return app(ReadContract::class)->render($this->{$field}); } }',
+        'app/Features/Billing/Actions/SaveContainerModels.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\SafeContainerInvoice;
+use App\Features\Billing\Models\ReferenceContainerInvoice;
+use App\Features\Billing\Models\DynamicContainerInvoice;
+use App\Features\Billing\Models\Shadowed\ShadowedContainerInvoice;
+final readonly class SaveContainerModels {
+    public function handle(SafeContainerInvoice $safe, ReferenceContainerInvoice $reference, DynamicContainerInvoice $dynamic, ShadowedContainerInvoice $shadowed): void {
+        $safe->save();
+        $reference->save();
+        $dynamic->save();
+        $shadowed->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration=.dune/phpstan.neon', '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/SaveContainerModels.php']['messages'] ?? [];
+        $ownership = array_values(array_filter($messages, static fn (array $message): bool => $message['identifier'] === 'architecture.writeOwner'));
+        expect(array_column($ownership, 'line'))->toBe([11, 12, 13]);
+    });
+});
