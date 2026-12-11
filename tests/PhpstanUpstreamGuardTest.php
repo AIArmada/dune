@@ -105,7 +105,7 @@ it('accepts the overflow-safe comparison rewrite in a minimal fixture', function
 declare(strict_types=1);
 function w101MultiplySafe(int $quantity, int $packageQuantity): int {
     if ($quantity > 0 && $packageQuantity > intdiv(PHP_INT_MAX, $quantity)) {
-        throw new InvalidArgumentException('overflow');
+                throw new InvalidArgumentException('overflow');
     }
     return $quantity * $packageQuantity;
 }
@@ -168,5 +168,41 @@ final class W101User {
 PHP,
     ], function (string $root): void {
         expect(w101Phpstan($root, 'src'))->not->toContain('is used zero times and is not analysed');
+    });
+});
+
+
+it('keeps exact runtime class allowlists behind a string-returning boundary', function (): void {
+    w101Fixture([
+        'src/Unsafe.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+final class W101AllowedModel {}
+trait W101UnsafeAllowlist {
+    public function shouldAudit(): bool {
+        return in_array(static::class, [W101AllowedModel::class], true);
+    }
+}
+final class W101UnsafeHarness { use W101UnsafeAllowlist; }
+PHP,
+        'src/Safe.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+final class W101SafeAllowedModel {}
+trait W101SafeAllowlist {
+    private function runtimeModelClass(): string {
+        return get_class($this);
+    }
+    public function shouldAudit(): bool {
+        return in_array($this->runtimeModelClass(), [W101SafeAllowedModel::class], true);
+    }
+}
+final class W101SafeHarness { use W101SafeAllowlist; }
+PHP,
+    ], function (string $root): void {
+        $output = w101Phpstan($root, 'src');
+
+        expect($output)->toContain('Unsafe.php')
+            ->and($output)->not->toContain('Safe.php');
     });
 });
