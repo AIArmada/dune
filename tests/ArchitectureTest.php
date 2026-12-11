@@ -346,7 +346,7 @@ it('directs a same-root foreign writer to the existing owning feature and its pu
     duneFixture(duneApp([
         'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
         'app/Features/Shipping/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
-        'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Database\Connection; final readonly class Record { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Shipping/Actions/Record.php' => '<?php declare(strict_types=1); namespace App\Features\Shipping\Actions; use Illuminate\Support\Facades\DB; final readonly class Record { public function run(): void { DB::table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Record.php'], $project->root);
@@ -1643,12 +1643,12 @@ it('scopes duplicate logical resource names to explicit deployment domains', fun
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'packages/ledger/src/Features/Ledger/feature.json' => '{"schema":1,"name":"Ledger","owns":["table:invoices"]}',
         'packages/ledger/src/Features/Ledger/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
-        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
+        'packages/ledger/src/Features/Ledger/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Features\Ledger\Actions; use Illuminate\Support\Facades\DB; final readonly class Write { public function run(): void { DB::table("invoices")->insert(["id" => 1]); } }',
         'packages/common/composer.json' => '{"name":"example/common","autoload":{"psr-4":{"Example\\\\Common\\\\":"src/"}}}',
         'packages/common/src/Features/Audit/feature.json' => '{"schema":1,"name":"Audit","owns":["table:audit"]}',
         'packages/common/src/Features/Audit/FeatureServiceProvider.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit; final class FeatureServiceProvider extends \Illuminate\Support\ServiceProvider {}',
-        'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; use Illuminate\Database\Connection; final readonly class Write { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Database\Connection; final readonly class Issue { public function run(Connection $db): void { $db->table("invoices")->insert(["id" => 1]); } }',
+        'packages/common/src/Features/Audit/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Common\Features\Audit\Actions; use Illuminate\Support\Facades\DB; final readonly class Write { public function run(): void { DB::table("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use Illuminate\Support\Facades\DB; final readonly class Issue { public function run(): void { DB::table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         $catalog = new CatalogSet($project);
         expect(new Architecture($project)->check())->toBe([])
@@ -1953,16 +1953,15 @@ it('enforces explicit logical table, fresh model and named store mutations witho
 namespace App\Features\Orders\Actions;
 
 use App\Features\Billing\Models\Invoice;
-use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB as Database;
 
 class Write
 {
-    public function run(Connection $db, Invoice $invoice, int $id): void
+    public function run(Invoice $invoice, int $id): void
     {
-        $db->table('orders')->where('id', $id)->delete();
-        $db->table('invoices')->where('id', $id)->delete();
+        Database::table('orders')->where('id', $id)->delete();
+        Database::table('invoices')->where('id', $id)->delete();
         (new Invoice)->save();
         Database::delete('DELETE FROM invoices WHERE id = ?', [$id]);
         Cache::store('billing')->put('key', 1);
@@ -1980,7 +1979,7 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Orders/Actions/Write.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
-            ->and(array_column($messages, 'line'))->toBe([15, 16, 17, 18, 20], $process->getOutput())
+            ->and(array_column($messages, 'line'))->toBe([14, 15, 16, 17, 19], $process->getOutput())
             ->and(array_column($messages, 'identifier'))->toBe([...array_fill(0, 4, 'architecture.writeOwner'), 'architecture.writeOwner.unknown']);
     });
 });
@@ -2041,5 +2040,164 @@ it('does not assign an invisible longer namespace to a private feature', functio
         $manifest['require'] = ['example/nested' => '*'];
         file_put_contents($project->root.'/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
         expect(implode("\n", new Architecture($project)->check()))->toContain('[feature-private]');
+    });
+});
+
+it('does not treat PHPDoc-only resource names as confirmed foreign writes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Write.php' => <<<'PHP'
+<?php
+namespace App\Features\Shipping\Actions;
+
+use Illuminate\Database\Query\Builder;
+
+final class Write
+{
+    /** @param 'invoices' $table */
+    public function write(Builder $query, string $table): void
+    {
+        $query->from($table)->delete();
+        $query->from('invoices')->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Write.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Shipping/Actions/Write.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner']);
+    });
+});
+
+it('reports explicitly selected database connections as unresolved rather than assuming a shared physical resource', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Archive.php' => <<<'PHP'
+<?php
+
+namespace App\Features\Shipping\Actions;
+
+use Illuminate\Support\Facades\DB;
+
+final class Archive
+{
+    public function run(string $connection): void
+    {
+        DB::connection('archive')->table('invoices')->delete();
+        DB::connection($connection)->delete('DELETE FROM invoices WHERE id = ?', [1]);
+        DB::delete('DELETE FROM invoices WHERE id = ?', [1]);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Shipping/Actions/Archive.php'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Shipping/Actions/Archive.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner'])
+            ->and($messages[0]['message'])->toContain('table:invoices')
+            ->and($messages[1]['message'])->toContain('table:invoices');
+    });
+});
+
+it('retains real trait source locations and associates writes with the actual using feature', function (): void {
+    duneFixture(duneApp([
+        'app/Support/DeletesInvoices.php' => '<?php namespace App\Support; use Illuminate\Support\Facades\DB; trait DeletesInvoices { public function remove(): void { DB::table("invoices")->delete(); } }',
+        'app/Features/Billing/Actions/Remove.php' => '<?php namespace App\Features\Billing\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Remove.php' => '<?php namespace App\Features\Shipping\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+        'app/Features/Returns/feature.json' => '{"schema":1,"name":"Returns","owns":[]}',
+        'app/Features/Returns/Actions/Remove.php' => '<?php namespace App\Features\Returns\Actions; final class Remove { use \App\Support\DeletesInvoices; }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $analysis = $diagnostics->phpstan($process->getOutput(), $process->getExitCode() ?? 2, '.');
+        $report = $diagnostics->report($analysis['findings'], [], ['phpstan']);
+        expect($analysis['blockers'])->toBe([])
+            ->and($report['violations'])->toBe(2)
+            ->and($report['unknowns'])->toBe(0)
+            ->and(array_unique(array_column($report['findings'], 'file')))->toBe(['app/Support/DeletesInvoices.php'])
+            ->and(array_column($report['findings'], 'analysis_file'))->toEqualCanonicalizing(['app/Features/Returns/Actions/Remove.php', 'app/Features/Shipping/Actions/Remove.php'])
+            ->and(array_column($report['findings'], 'feature_id'))->toEqualCanonicalizing(['app/Features/Returns', 'app/Features/Shipping'])
+            ->and(array_unique(array_column($report['findings'], 'id')))->toHaveCount(2);
+        foreach ($report['findings'] as $finding) {
+            expect($finding['resources'][0]['relationship'])->toBe('foreign_feature')
+                ->and($finding['resources'][0]['owner']['feature_id'])->toBe('app/Features/Billing')
+                ->and($finding['analysis_description'])->toContain('in context of class App\\Features\\');
+        }
+    });
+});
+
+it('keeps same-feature alternate connections unresolved without weakening default foreign writes', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"],"exports":["Models/Invoice.php"]}',
+        'app/Features/Billing/Actions/Archive.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Database\ConnectionResolverInterface;
+use Illuminate\Support\Facades\DB;
+
+final class Archive
+{
+    public function run(ConnectionResolverInterface $resolver): void
+    {
+        DB::connection('archive')->table('invoices')->delete();
+        DB::connection('archive')->delete('DELETE FROM invoices');
+        $connection = DB::connection('archive');
+        $connection->table('invoices')->delete();
+        $connection->delete('DELETE FROM invoices');
+        $resolver->connection('archive')->table('invoices')->delete();
+        Invoice::on('archive')->delete();
+        DB::connection(null)->table('invoices')->delete();
+    }
+}
+PHP,
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Archive.php' => <<<'PHP'
+<?php
+namespace App\Features\Shipping\Actions;
+
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+
+final class Archive
+{
+    public function run(): void
+    {
+        $connection = DB::connection('archive');
+        $connection->table('invoices')->delete();
+        $connection->delete('DELETE FROM invoices');
+        Invoice::on('archive')->delete();
+        DB::connection(null)->table('invoices')->delete();
+        DB::table('invoices')->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['errors'])->toBe([]);
+        $own = $report['files'][$project->root.'/app/Features/Billing/Actions/Archive.php']['messages'] ?? [];
+        $foreign = $report['files'][$project->root.'/app/Features/Shipping/Actions/Archive.php']['messages'] ?? [];
+        expect(array_column($own, 'line'))->toBe([12, 13, 15, 16, 17, 18], $process->getOutput())
+            ->and(array_column($own, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column($foreign, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner', 'architecture.writeOwner'], $process->getOutput());
+        foreach ([...$own, ...$foreign] as $message) {
+            expect($message['message'])->toContain('table:invoices');
+        }
     });
 });

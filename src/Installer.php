@@ -30,8 +30,11 @@ final readonly class Installer
         return ['.dune/phpstan.neon' => $this->analysisProfile('.', $contexts->observed['.'])];
     }
 
-    /** @param list<string> $members */
-    public function analysisProfile(string $member, array $members, bool $temporary = false): string
+    /**
+     * @param  list<string>  $members
+     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>}|null  $evidence
+     */
+    public function analysisProfile(string $member, array $members, bool $temporary = false, ?array $evidence = null): string
     {
         $manifestPath = $member === '.' ? 'composer.json' : $member.'/composer.json';
         $manifest = $this->project->manifest($manifestPath);
@@ -60,6 +63,16 @@ final readonly class Installer
                 foreach ($configDirectories as $path) {
                     $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
                 }
+            }
+        }
+        $evidence ??= new AnalysisEvidence($this->project)->collect($member, $members);
+        foreach (['stubFiles', 'scanFiles'] as $key) {
+            if ($evidence[$key] === []) {
+                continue;
+            }
+            $stan .= '    '.$key.":\n";
+            foreach ($evidence[$key] as $path) {
+                $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
             }
         }
         $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);

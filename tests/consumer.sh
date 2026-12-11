@@ -601,9 +601,23 @@ cat baseline-diagnostics.json
 php -r '
 $report = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512, JSON_THROW_ON_ERROR);
 if (!in_array($report["status"], ["clean", "unknown"], true) || $report["violations"] !== 0 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }
+$expected = [
+    "app/Features/Greeting/Actions/AttachGreetingReference.php" => 1,
+    "app/Features/Greeting/Actions/DeleteGreeting.php" => 1,
+    "app/Features/Greeting/Actions/RecordGreeting.php" => 1,
+    "app/Features/Greeting/Models/GreetingReference.php" => 2,
+];
 foreach ($report["findings"] as $finding) {
-    if ($finding["classification"] !== "unknown" || !in_array($finding["file"], ["app/Features/Greeting/Models/GreetingReference.php", "app/Features/Greeting/Actions/AttachGreetingReference.php", "app/Features/Greeting/Actions/DeleteGreeting.php"], true)) { exit(1); }
+    if ($finding["classification"] !== "unknown" || $finding["rule"] !== "architecture.writeOwner.unknown" || ($expected[$finding["file"]] ?? 0) < 1) { exit(1); }
+    $expected[$finding["file"]]--;
+    $resource = match ($finding["file"]) {
+        "app/Features/Greeting/Actions/DeleteGreeting.php" => "table:greeting_references",
+        "app/Features/Greeting/Actions/RecordGreeting.php" => "table:greetings",
+        default => null,
+    };
+    if ($resource !== null && (($finding["resources"][0]["resource"] ?? null) !== $resource || ($finding["resources"][0]["relationship"] ?? null) !== "same_feature")) { exit(1); }
 }
+if (array_sum($expected) !== 0) { exit(1); }
 '
 mkdir -p verify/evidence/greeting
 cat > verify/harness.json <<'JSON'
@@ -620,12 +634,12 @@ cat > app/Features/Greeting/Queries/LocalWrite.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Greeting\Queries;
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Facades\DB;
 final readonly class LocalWrite
 {
-    public function handle(ConnectionInterface $db): void
+    public function handle(): void
     {
-        $db->table('greetings')->delete();
+        DB::table('greetings')->delete();
     }
 }
 PHP
@@ -633,12 +647,12 @@ cat > app/Features/Shipping/Actions/ForeignWrite.php <<'PHP'
 <?php
 declare(strict_types=1);
 namespace App\Features\Shipping\Actions;
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Facades\DB;
 final readonly class ForeignWrite
 {
-    public function handle(ConnectionInterface $db): void
+    public function handle(): void
     {
-        $db->table('greetings')->delete();
+        DB::table('greetings')->delete();
     }
 }
 PHP

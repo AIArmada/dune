@@ -144,7 +144,7 @@ final readonly class Runner
     {
         $errors = [];
         $diagnostics = new Diagnostics($this->project, new CatalogSet($this->project));
-        foreach ($diagnostics->architecture(new Architecture($this->project)->check()) as $finding) {
+        foreach ($diagnostics->unique($diagnostics->architecture(new Architecture($this->project)->check())) as $finding) {
             $line = $finding['file'].($finding['line'] === null ? '' : ':'.$finding['line']).' ['.$finding['rule'].'] '.$finding['message'];
             if ($finding['classification'] === 'unknown') {
                 fwrite(STDOUT, $line.PHP_EOL);
@@ -162,7 +162,7 @@ final readonly class Runner
         $analysis = $this->captureAnalysis($diagnostics);
         $errors = [];
         foreach ($analysis['findings'] as $finding) {
-            $line = $finding['file'].':'.($finding['line'] ?? 0).' ['.$finding['rule'].'] '.$finding['message'].(isset($finding['context']) ? ' (context: '.$finding['context'].')' : '');
+            $line = $finding['file'].':'.($finding['line'] ?? 0).' ['.$finding['rule'].'] '.$finding['message'].(isset($finding['analysis_file']) ? ' (analysed in '.$finding['analysis_file'].')' : '').(isset($finding['context']) ? ' (context: '.$finding['context'].')' : '');
             if ($finding['classification'] === 'unknown') {
                 fwrite(STDOUT, $line.PHP_EOL);
             } else {
@@ -322,7 +322,7 @@ final readonly class Runner
             }
         }
 
-        return ['findings' => $findings, 'blockers' => $blockers];
+        return ['findings' => $diagnostics->unique($findings), 'blockers' => $blockers];
     }
 
     /**
@@ -337,12 +337,19 @@ final readonly class Runner
             throw new RuntimeException('Cannot create isolated PHPStan configuration directory.');
         }
         try {
+            $evidence = new AnalysisEvidence($this->project)->collect($member, $context['members']);
             $config = $temp.'/phpstan.neon';
-            if (file_put_contents($config, $this->installer->analysisProfile($member, $context['members'], true)) === false) {
+            if (file_put_contents($config, $this->installer->analysisProfile($member, $context['members'], true, $evidence)) === false) {
                 throw new RuntimeException('Cannot write isolated PHPStan configuration.');
             }
             $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=dune'];
-            foreach ($context['paths'] as $path) {
+            $paths = $context['paths'];
+            foreach ($evidence['paths'] as $path) {
+                if (! array_any($paths, static fn (string $existing): bool => $path === $existing || str_starts_with($path, $existing.'/'))) {
+                    $paths[] = $path;
+                }
+            }
+            foreach ($paths as $path) {
                 $command[] = $this->project->root.'/'.$path;
             }
             $exit = 0;
