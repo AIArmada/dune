@@ -329,7 +329,6 @@ it('does not let analyseAndScan exclusions hide analysed source', function (): v
     });
 });
 
-
 it('rejects malformed PHPStan excludePaths shapes instead of silently ignoring them', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
@@ -338,10 +337,10 @@ it('rejects malformed PHPStan excludePaths shapes instead of silently ignoring t
         $evidence = new AnalysisEvidence($project);
         $config = $project->root.'/phpstan.neon';
 
-        file_put_contents($config, "parameters:\\n    excludePaths:\\n        analyseAndScan: src/Testing\\n");
+        file_put_contents($config, "parameters:\n    excludePaths:\n        analyseAndScan: src/Testing\n");
         expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
 
-        file_put_contents($config, "parameters:\\n    excludePaths:\\n        - '*/Testing/*'\\n");
+        file_put_contents($config, "parameters:\n    excludePaths:\n        - '*/Testing/*'\n");
         expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
     });
 });
