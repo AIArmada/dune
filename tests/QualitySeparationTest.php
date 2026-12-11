@@ -217,7 +217,7 @@ it('rejects malformed native evidence shapes and outside workspace includes', fu
             expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
         }
         file_put_contents($config, "# An empty configuration\n");
-        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => []]);
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => [], 'excludePaths' => []]);
     });
 });
 
@@ -235,10 +235,10 @@ it('never reimports managed evidence or traverses dependency paths as supplement
     ], function (Project $project): void {
         symlink($project->root.'/local', $project->root.'/deps/package');
         $evidence = new AnalysisEvidence($project);
-        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => ['evidence.stub.php'], 'scanFiles' => ['deps/real.php'], 'paths' => []]);
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => ['evidence.stub.php'], 'scanFiles' => ['deps/real.php'], 'paths' => [], 'excludePaths' => []]);
         file_put_contents($project->root.'/phpstan.neon', "includes:\n    - .dune/phpstan.neon\n");
         unlink($project->root.'/evidence.stub.php');
-        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => []]);
+        expect($evidence->collect('.', ['.']))->toBe(['stubFiles' => [], 'scanFiles' => [], 'paths' => [], 'excludePaths' => []]);
         file_put_contents($project->root.'/phpstan.neon', "parameters:\n    scanFiles:\n        - deps/package/Entry.php\n");
         expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class, 'Invalid local PHPStan scanFiles evidence');
     });
@@ -265,5 +265,66 @@ PHP,
         expect($process->run())->toBe(0);
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         expect($report['total_findings'])->toBe(1)->and($report['unknowns'])->toBe(1);
+    });
+});
+
+it('preserves declared Testing analyseAndScan exclusions for test-only traits', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
+        'src/Testing/EntryTrait.php' => '<?php namespace Example\Library\Testing; trait EntryTrait { public function id(): int { return 1; } }',
+        'tests/UsesTrait.php' => '<?php namespace Example\Tests; use Example\Library\Testing\EntryTrait; final class UsesTrait { use EntryTrait; }',
+        'phpstan.neon' => "parameters:\n    level: 8\n    paths:\n        - src\n    excludePaths:\n        analyseAndScan:\n            - '*/Testing/*'\n",
+        'vendor/autoload.php' => '<?php',
+    ], function (Project $project): void {
+        mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
+        symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
+        expect((new AnalysisEvidence($project))->collect('.', ['.'])['excludePaths'])->toContain('*/Testing/*');
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(0, $process->getErrorOutput());
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['blockers'])->toBe([])
+            ->and(array_column($report['findings'], 'rule'))->not->toBe(['trait.unused']);
+    });
+});
+
+it('still reports unused traits outside declared Testing exclusions', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry {}',
+        'src/Testing/EntryTrait.php' => '<?php namespace Example\Library\Testing; trait EntryTrait { public function id(): int { return 1; } }',
+        'tests/UsesTrait.php' => '<?php namespace Example\Tests; use Example\Library\Testing\EntryTrait; final class UsesTrait { use EntryTrait; }',
+        'vendor/autoload.php' => '<?php',
+    ], function (Project $project): void {
+        mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
+        symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['blockers'])->toBe([])
+            ->and(array_column($report['findings'], 'rule'))->toContain('trait.unused');
+    });
+});
+
+it('does not let analyseAndScan exclusions hide analysed source', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/library","autoload":{"psr-4":{"Example\\\\Library\\\\":"src/"}}}',
+        'src/Entry.php' => '<?php namespace Example\Library; final class Entry { public function value(): int { return "bad"; } }',
+        'phpstan.neon' => "parameters:\n    level: 8\n    paths:\n        - src\n    excludePaths:\n        analyseAndScan:\n            - src\n",
+        'vendor/autoload.php' => '<?php',
+    ], function (Project $project): void {
+        mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
+        symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
+        expect((new AnalysisEvidence($project))->collect('.', ['.'])['excludePaths'])->toBe([]);
+        $installer = new Installer($project);
+        expect($installer->managedFiles()['.dune/phpstan.neon'])->not->toContain('excludePaths');
+        $installer->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        expect($report['blockers'])->toBe([])
+            ->and(array_column($report['findings'], 'rule'))->toContain('return.type');
     });
 });
