@@ -88,7 +88,7 @@ declare(strict_types=1);
 function w101Multiply(int $quantity, int $packageQuantity): int {
     $product = $quantity * $packageQuantity;
     if (! is_int($product)) {
-        throw new InvalidArgumentException('overflow');
+                throw new InvalidArgumentException('overflow');
     }
     return $product;
 }
