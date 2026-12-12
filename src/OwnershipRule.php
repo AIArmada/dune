@@ -480,6 +480,7 @@ final class OwnershipRule implements Rule
         if ($class !== CapsuleManager::class) {
             return false;
         }
+
         return ! $this->capsuleConnectionUnresolved($expression, $scope);
     }
 
