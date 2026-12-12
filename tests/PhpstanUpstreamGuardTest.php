@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 use Symfony\Component\Process\Process;
 
-/** @param array<string, string> $files */
 function w101Fixture(array $files, Closure $test): void
 {
     $root = sys_get_temp_dir().'/dune-w101-'.bin2hex(random_bytes(8));
     mkdir($root, 0775, true);
     try {
         foreach ($files as $path => $content) {
+            if (! is_string($path) || ! is_string($content)) {
+                throw new InvalidArgumentException('Fixture paths and contents must be strings.');
+            }
             $file = $root.'/'.$path;
             if (! is_dir(dirname($file))) {
                 mkdir(dirname($file), 0775, true);
@@ -42,19 +44,36 @@ function w101Mixed(mixed $value): mixed
     return $value;
 }
 
+function w101WouldOverflow(int $left, int $right): bool
+{
+    if ($left === 0 || $right === 0) {
+        return false;
+    }
+
+    if ($left > 0) {
+        return $right > 0
+            ? $left > intdiv(PHP_INT_MAX, $right)
+            : $right < intdiv(PHP_INT_MIN, $left);
+    }
+
+    return $right > 0
+        ? $left < intdiv(PHP_INT_MIN, $right)
+        : $left < intdiv(PHP_INT_MAX, $right);
+}
+
 it('keeps integer overflow guards live at runtime', function (): void {
     expect(w101Mixed(PHP_INT_MAX + 1))->not->toBeInt()
         ->and(w101Mixed(array_sum([PHP_INT_MAX, 1])))->not->toBeInt()
         ->and(w101Mixed(PHP_INT_MAX * 2))->not->toBeInt()
+        ->and(w101Mixed(PHP_INT_MIN * -1))->not->toBeInt()
         ->and(w101Mixed(2 * 3))->toBeInt();
 });
 
-it('proves the comparison-before-multiply rewrite equivalent to the overflow guard', function (int $quantity, int $packageQuantity): void {
-    $product = $quantity * $packageQuantity;
-    $guarded = is_int(w101Mixed($product));
-    $rewritten = ! ($quantity > 0 && $packageQuantity > intdiv(PHP_INT_MAX, $quantity));
+it('proves the comparison-before-multiply rewrite equivalent to the overflow guard', function (int $left, int $right): void {
+    $product = $left * $right;
+    $overflowed = ! is_int(w101Mixed($product));
 
-    expect($rewritten)->toBe($guarded);
+    expect(w101WouldOverflow($left, $right))->toBe($overflowed);
 })->with([
     [1, 1],
     [2, 3],
@@ -62,6 +81,19 @@ it('proves the comparison-before-multiply rewrite equivalent to the overflow gua
     [PHP_INT_MAX, 2],
     [3037000500, 3037000500],
     [3037000499, 3037000499],
+    [PHP_INT_MIN, 1],
+    [PHP_INT_MIN, -1],
+    [PHP_INT_MIN, 2],
+    [PHP_INT_MIN, -2],
+    [-1, PHP_INT_MAX],
+    [-2, PHP_INT_MAX],
+    [-2, PHP_INT_MIN],
+    [-1, PHP_INT_MIN],
+    [0, PHP_INT_MIN],
+    [PHP_INT_MIN, 0],
+    [-3, -3],
+    [-PHP_INT_MAX, -1],
+    [-PHP_INT_MAX, -2],
 ]);
 
 it('keeps numeric string array key coercion live at runtime', function (): void {
@@ -88,7 +120,7 @@ declare(strict_types=1);
 function w101Multiply(int $quantity, int $packageQuantity): int {
     $product = $quantity * $packageQuantity;
     if (! is_int($product)) {
-                throw new InvalidArgumentException('overflow');
+        throw new InvalidArgumentException('overflow');
     }
     return $product;
 }
@@ -98,16 +130,29 @@ PHP,
     });
 });
 
-it('accepts the overflow-safe comparison rewrite in a minimal fixture', function (): void {
+it('accepts a sign-complete overflow-safe multiplication guard in a minimal fixture', function (): void {
     w101Fixture([
         'src/Guard.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
-function w101MultiplySafe(int $quantity, int $packageQuantity): int {
-    if ($quantity > 0 && $packageQuantity > intdiv(PHP_INT_MAX, $quantity)) {
-                throw new InvalidArgumentException('overflow');
+function w101WouldOverflow(int $left, int $right): bool {
+    if ($left === 0 || $right === 0) {
+        return false;
     }
-    return $quantity * $packageQuantity;
+    if ($left > 0) {
+        return $right > 0
+            ? $left > intdiv(PHP_INT_MAX, $right)
+            : $right < intdiv(PHP_INT_MIN, $left);
+    }
+    return $right > 0
+        ? $left < intdiv(PHP_INT_MIN, $right)
+        : $left < intdiv(PHP_INT_MAX, $right);
+}
+function w101MultiplySafe(int $left, int $right): int {
+    if (w101WouldOverflow($left, $right)) {
+        throw new InvalidArgumentException('overflow');
+    }
+    return $left * $right;
 }
 PHP,
     ], function (string $root): void {
@@ -120,8 +165,10 @@ it('documents the phpstan numeric key coercion modelling defect in a minimal fix
         'src/Key.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
-/** @param non-empty-string $key */
 function w101IsIntKey(string $key): bool {
+    if ($key === '') {
+        return false;
+    }
     return is_int(array_key_first([$key => true]));
 }
 PHP,
@@ -170,7 +217,6 @@ PHP,
         expect(w101Phpstan($root, 'src'))->not->toContain('is used zero times and is not analysed');
     });
 });
-
 
 it('keeps exact runtime class allowlists behind a string-returning boundary', function (): void {
     w101Fixture([
