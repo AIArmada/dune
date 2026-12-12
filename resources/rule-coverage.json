@@ -35,7 +35,7 @@
         "tests/package-consumer.sh",
         "tests/context-isolation.sh"
       ],
-      "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof. Dependency resolution uses member-scoped possible Composer contexts; unresolved ambiguous local names remain unknown. Actual PHPStan execution partitions observed autoload contexts."
+      "limitation": "Resolved names, imports, literal class strings and fully qualified PHPDoc references are covered across source roots, including private feature references from root config, routes and bootstrap. Computed names and relative PHPDoc aliases remain outside proof. Dependency resolution uses member-scoped possible Composer contexts; explicitly suggested unique local class declarations can resolve compile-time class imports and exact native class_exists/interface_exists/trait_exists/enum_exists early-return guard literals plus the immediately following direct call's matching class literal, only when the existence function matches the declared class/interface/trait/enum kind (class_exists also accepts enums). Global function imports qualify; open namespaced fallback, ambiguous or absent declarations, other executable uses and unresolved names remain unknown. Actual PHPStan execution partitions observed autoload contexts."
     },
     {
       "id": "resource-ownership",

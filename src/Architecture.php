@@ -66,6 +66,7 @@ final readonly class Architecture
         }
 
         $traverser = new NodeTraverser(new NameResolver);
+        $optionalDeclarations = [];
         foreach ($targets as $target) {
             $file = $target['file'];
             $code = file_get_contents($this->project->root.'/'.$file);
@@ -73,7 +74,7 @@ final readonly class Architecture
                 throw new RuntimeException('Cannot read '.$file);
             }
             $ast = $traverser->traverse($this->parser->parse($code) ?? []);
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs, $optionalDeclarations));
         }
 
         return array_values(array_unique($errors));
@@ -83,9 +84,10 @@ final readonly class Architecture
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  list<Catalog>  $targetsByNamespace
+     * @param  array<string, string>  $optionalDeclarations
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs, array &$optionalDeclarations): array
     {
         $members = $catalogs->members;
         $errors = [];
@@ -111,36 +113,52 @@ final readonly class Architecture
             }
         }
         $dependencies = [];
-        foreach ($finder->findInstanceOf($ast, Node\Name\FullyQualified::class) as $name) {
-            $dependencies[] = [$name->toString(), $name->getStartLine()];
-        }
+        $proven = $this->guardedClassNames($ast, $finder);
         foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
             foreach ($import->uses as $use) {
-                $dependencies[] = [$use->name->toString(), $use->getStartLine()];
+                $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $import->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
+                $dependencies[] = [$use->name->toString(), $use->getStartLine(), $classImport ? 'import' : null];
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\GroupUse::class) as $group) {
             foreach ($group->uses as $use) {
-                $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine()];
+                $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $group->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
+                $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine(), $classImport ? 'import' : null];
             }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Name\FullyQualified::class) as $name) {
+            $dependencies[] = [$name->toString(), $name->getStartLine(), $proven[spl_object_id($name)] ?? null];
         }
         foreach ($finder->findInstanceOf($ast, Node\Scalar\String_::class) as $literal) {
             if (preg_match('~^\\\\?(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*$~D', $literal->value) === 1) {
-                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine()];
+                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine(), null];
             }
         }
         foreach (token_get_all($code) as $token) {
             if (is_array($token) && $token[0] === T_DOC_COMMENT && preg_match_all('~\\\\(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*~', $token[1], $matches, PREG_OFFSET_CAPTURE)) {
                 foreach ($matches[0] as [$target, $offset]) {
-                    $dependencies[] = [ltrim($target, '\\'), $token[2] + substr_count(substr($token[1], 0, $offset), "\n")];
+                    $dependencies[] = [ltrim($target, '\\'), $token[2] + substr_count(substr($token[1], 0, $offset), "\n"), null];
                 }
             }
         }
-        foreach ($dependencies as [$target, $line]) {
+        $optional = null;
+        foreach ($dependencies as [$target, $line, $proof]) {
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
+            if ($runtime && $resolution['ambiguous'] && $proof !== null) {
+                if ($optional === null) {
+                    $manifest = $this->project->manifest($catalogs->coordinates[$member]['manifest']);
+                    $suggestions = $manifest['suggest'] ?? [];
+                    $requirements = $manifest['require'] ?? [];
+                    $optional = is_array($suggestions) && is_array($requirements) ? array_diff_key($suggestions, $requirements) : [];
+                }
+                $candidate = $this->optionalTarget($target, $member, $optional, $targetsByNamespace, $catalogs, $optionalDeclarations, $proof);
+                if ($candidate !== null && array_all($resolution['targets'], static fn (Catalog $existing): bool => $existing === $candidate)) {
+                    $resolution = ['targets' => [$candidate], 'ambiguous' => false, 'host_only' => false];
+                }
+            }
             if ($runtime && $resolution['ambiguous']) {
                 $report('architecture.dependency.unknown', $line, 'Cannot establish the local dependency context for '.$target.'. Verify the declared dependency and actual Composer installation.');
             }
@@ -193,6 +211,158 @@ final readonly class Architecture
         }
 
         return $errors;
+    }
+
+    /**
+     * @param  array<mixed>  $optional
+     * @param  list<Catalog>  $ordered
+     * @param  array<string, string>  $declarations
+     */
+    private function optionalTarget(string $class, string $member, array $optional, array $ordered, CatalogSet $catalogs, array &$declarations, string $proof): ?Catalog
+    {
+        $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with(strtolower($class), strtolower($catalog->source['namespace']).'\\')));
+        if (count($matches) !== 1) {
+            return null;
+        }
+
+        $candidate = $matches[0];
+        $targetMember = Project::memberForPath($candidate->source['path'], $catalogs->members);
+        $package = $catalogs->coordinates[$targetMember]['package'];
+        if ($targetMember === $member || $candidate->source['application'] || $package === null || ! is_string($optional[$package] ?? null) || trim($optional[$package]) === '') {
+            return null;
+        }
+        if (count(array_filter($catalogs->coordinates, static fn (array $coordinate): bool => $coordinate['package'] === $package)) !== 1) {
+            return null;
+        }
+
+        $prefix = $candidate->source['namespace'].'\\';
+        if (! str_starts_with($class, $prefix)) {
+            return null;
+        }
+
+        $path = $candidate->source['path'].'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
+
+        $key = $path.':'.$class;
+        $declarations[$key] ??= $this->declarationKind($path, $class);
+        $kind = $declarations[$key];
+        $matchesProof = match ($proof) {
+            'import' => $kind !== '',
+            'class_exists' => in_array($kind, ['class', 'enum'], true),
+            'interface_exists' => $kind === 'interface',
+            'trait_exists' => $kind === 'trait',
+            'enum_exists' => $kind === 'enum',
+            default => false,
+        };
+
+        return $matchesProof ? $candidate : null;
+    }
+
+    private function declarationKind(string $path, string $class): string
+    {
+        $absolute = $this->project->root.'/'.$path;
+        if (! is_file($absolute)) {
+            return '';
+        }
+
+        $code = file_get_contents($absolute);
+        if ($code === false) {
+            return '';
+        }
+
+        $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($code) ?? []);
+        $declarations = new NodeFinder()->findInstanceOf($ast, Node\Stmt\ClassLike::class);
+
+        $matches = array_values(array_filter($declarations, static fn (Node\Stmt\ClassLike $declaration): bool => $declaration->name !== null && isset($declaration->namespacedName) && $declaration->namespacedName->toString() === $class));
+        if (count($matches) !== 1) {
+            return '';
+        }
+
+        return match (true) {
+            $matches[0] instanceof Node\Stmt\Class_ => 'class',
+            $matches[0] instanceof Node\Stmt\Interface_ => 'interface',
+            $matches[0] instanceof Node\Stmt\Trait_ => 'trait',
+            $matches[0] instanceof Node\Stmt\Enum_ => 'enum',
+            default => '',
+        };
+    }
+
+    /**
+     * @param  array<Node>  $ast
+     * @return array<int, string>
+     */
+    private function guardedClassNames(array $ast, NodeFinder $finder): array
+    {
+        if ($finder->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Goto_ || $node instanceof Node\Stmt\Label) !== null) {
+            return [];
+        }
+
+        $proven = [];
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassMethod::class) as $method) {
+            $statements = $method->stmts ?? [];
+            foreach ($statements as $index => $statement) {
+                if (! $statement instanceof Node\Stmt\If_ || $statement->else !== null || $statement->elseifs !== [] || count($statement->stmts) !== 1 || ! $statement->stmts[0] instanceof Node\Stmt\Return_ || $statement->stmts[0]->expr !== null || ! $statement->cond instanceof Node\Expr\BooleanNot) {
+                    continue;
+                }
+
+                $guard = $statement->cond->expr;
+                if (! $guard instanceof Node\Expr\FuncCall || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
+                    continue;
+                }
+
+                $kind = $this->nativeExistenceCheck($guard);
+                if ($kind === null) {
+                    continue;
+                }
+
+                $name = $this->classLiteral($guard->getArgs()[0]);
+                if ($name === null) {
+                    continue;
+                }
+
+                $proven[spl_object_id($name)] = $kind;
+                $next = $statements[$index + 1] ?? null;
+                if (! $next instanceof Node\Stmt\Expression) {
+                    continue;
+                }
+
+                $expression = $next->expr instanceof Node\Expr\Assign ? $next->expr->expr : $next->expr;
+                if ((! $expression instanceof Node\Expr\MethodCall && ! $expression instanceof Node\Expr\StaticCall && ! $expression instanceof Node\Expr\FuncCall) || $expression->isFirstClassCallable()) {
+                    continue;
+                }
+
+                foreach ($expression->getArgs() as $argument) {
+                    $reference = $this->classLiteral($argument);
+                    if ($reference !== null && $reference->toString() === $name->toString()) {
+                        $proven[spl_object_id($reference)] = $kind;
+                    }
+                }
+            }
+        }
+
+        return $proven;
+    }
+
+    private function nativeExistenceCheck(Node\Expr\FuncCall $call): ?string
+    {
+        if (! $call->name instanceof Node\Name) {
+            return null;
+        }
+
+        $resolved = $call->name instanceof Node\Name\FullyQualified ? $call->name : $call->name->getAttribute('namespacedName');
+        if (! $resolved instanceof Node\Name) {
+            return null;
+        }
+
+        $kind = strtolower($resolved->toString());
+
+        return in_array($kind, ['class_exists', 'interface_exists', 'trait_exists', 'enum_exists'], true) ? $kind : null;
+    }
+
+    private function classLiteral(Node\Arg $argument): ?Node\Name\FullyQualified
+    {
+        $value = $argument->value;
+
+        return ! $argument->unpack && ! $argument->byRef && $argument->name === null && $value instanceof Node\Expr\ClassConstFetch && $value->class instanceof Node\Name\FullyQualified && $value->name instanceof Node\Identifier && strtolower($value->name->toString()) === 'class' ? $value->class : null;
     }
 
     private static function suppressedTest(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall|Node\Expr\FuncCall $call): bool
