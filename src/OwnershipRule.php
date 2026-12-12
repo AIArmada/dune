@@ -18,6 +18,7 @@ use Illuminate\Database\DatabaseManager;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\MariaDbConnection;
 use Illuminate\Database\Migrations\Migration;
@@ -142,6 +143,9 @@ final class OwnershipRule implements Rule
     /** @var array<string, list<string>> */
     private array $tableConfigKeys = [];
 
+    /** @var array<string, list<Node\Stmt>> */
+    private array $sourceNodes = [];
+
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
     {
         $project = new Project($projectRoot);
@@ -212,6 +216,7 @@ final class OwnershipRule implements Rule
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
             $model = null;
+            $pivot = null;
             $unsupported = in_array($method, self::UNRESOLVED_DB_METHODS, true);
             if (! $unsupported && ! $this->isA($type, [Factory::class])) {
                 if ($this->nativeReceiver($type, [QueryBuilder::class], $method)) {
@@ -219,11 +224,14 @@ final class OwnershipRule implements Rule
                 }
                 $model = $resource === null ? $this->modelResource($node, $scope) : null;
                 $resource ??= $model['resource'] ?? null;
+            } elseif ($this->isA($type, [BelongsToMany::class]) && in_array($method, ['attach', 'attachorfail', 'detach', 'detachorfail', 'sync', 'syncorfail', 'syncwithoutdetaching', 'syncwithoutdetachingorfail', 'syncwithpivotvalues', 'syncwithpivotvaluesorfail', 'toggle', 'toggleorfail', 'updateexistingpivot', 'updateexistingpivotorfail'], true)) {
+                $pivot = $this->pivotEvidence($node, $scope);
+                $resource = $pivot['table'] ?? null;
             }
 
             $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope) || ($model['connection'] ?? false);
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? []);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && $pivot === null && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? [], $pivot);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -255,9 +263,10 @@ final class OwnershipRule implements Rule
     /**
      * @param  list<string>  $resources
      * @param  list<string>  $configKeys
+     * @param  array{model: string, relation: string, table: ?string, config_keys: list<string>}|null  $pivot
      * @return list<IdentifierRuleError>
      */
-    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false, ?string $modelCandidate = null, array $configKeys = []): array
+    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false, ?string $modelCandidate = null, array $configKeys = [], ?array $pivot = null): array
     {
         sort($resources, SORT_STRING);
         $class = $scope->getClassReflection()?->getName() ?? '<none>';
@@ -311,6 +320,9 @@ final class OwnershipRule implements Rule
         }
         if ($configKeys !== []) {
             $metadata['table_config_keys'] = $configKeys;
+        }
+        if ($pivot !== null) {
+            $metadata['pivot_candidate'] = $pivot;
         }
 
         return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata($metadata)->build()];
@@ -523,7 +535,7 @@ final class OwnershipRule implements Rule
             if ($node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true)) {
                 $exact = true;
             } elseif (! $node instanceof Node\Expr\StaticCall) {
-                $fresh = $this->freshModelRoot($node->var, $scope);
+                $fresh = $this->freshModelRoot($node->var, $scope) ?? $this->localFreshModelRoot($node, $scope);
                 if ($fresh !== null && $fresh['class'] === $class) {
                     $exact = true;
                     $explicitTable = $fresh['table'];
@@ -618,7 +630,7 @@ final class OwnershipRule implements Rule
         $table = null;
         if ($expression instanceof Node\Expr\MethodCall && $this->methodName($expression, $scope) === 'settable' && ! $expression->isFirstClassCallable() && count($expression->args) === 1) {
             $argument = $this->targetArgument($expression, 'table');
-            $table = $argument === null ? null : $this->resourceName($argument->value, true, $scope);
+            $table = $argument === null || ! $argument->value instanceof Node\Scalar\String_ ? null : $this->resourceName($argument->value, true, $scope);
             if ($table === null) {
                 return null;
             }
@@ -629,6 +641,94 @@ final class OwnershipRule implements Rule
         }
 
         return ['class' => $scope->resolveName($expression->class), 'table' => $table];
+    }
+
+    /** @return array{class: string, table: ?string}|null */
+    private function localFreshModelRoot(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): ?array
+    {
+        if (! $node->var instanceof Node\Expr\Variable || ! is_string($node->var->name) || $node->getStartFilePos() < 0 || $node->getEndFilePos() < 0 || $node->args !== []) {
+            return null;
+        }
+        $variable = $node->var->name;
+        if (in_array($variable, ['this', 'GLOBALS', '_SERVER', '_GET', '_POST', '_FILES', '_COOKIE', '_SESSION', '_REQUEST', '_ENV'], true)) {
+            return null;
+        }
+        foreach (new NodeFinder()->findInstanceOf($this->sourceNodes($scope->getFile()), Node\Stmt\ClassMethod::class) as $method) {
+            if ($method->stmts === null || array_any($method->params, static fn (Node\Param $parameter): bool => $parameter->var instanceof Node\Expr\Variable && $parameter->var->name === $variable)) {
+                continue;
+            }
+            $first = $method->stmts[0] ?? null;
+            if (! $first instanceof Node\Stmt\Expression || ! $first->expr instanceof Node\Expr\Assign || ! $first->expr->var instanceof Node\Expr\Variable || $first->expr->var->name !== $variable) {
+                continue;
+            }
+            $second = $method->stmts[1] ?? null;
+            if (! $second instanceof Node\Stmt\Expression || ! $second->expr instanceof Node\Expr\MethodCall || $second->expr->getStartFilePos() !== $node->getStartFilePos() || $second->expr->getEndFilePos() !== $node->getEndFilePos()) {
+                continue;
+            }
+
+            return $this->freshModelRoot($first->expr->expr, $scope);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  Scope&DependencyTracker  $scope
+     * @return array{model: string, relation: string, table: ?string, config_keys: list<string>}|null
+     */
+    private function pivotEvidence(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
+    {
+        if ($node instanceof Node\Expr\StaticCall || ! $node->var instanceof Node\Expr\MethodCall || $node->var->isFirstClassCallable() || ! $node->var->name instanceof Node\Identifier) {
+            return null;
+        }
+        $relation = $node->var;
+        $names = $scope->getType($relation->var)->getObjectClassNames();
+        if (count($names) !== 1 || $names[0] === Model::class || ! $this->isA(new ObjectType($names[0]), [Model::class]) || ! $this->reflectionProvider->hasClass($names[0])) {
+            return null;
+        }
+        $model = $this->reflectionProvider->getClass($names[0]);
+        $method = $relation->name->toString();
+        $scope->trackClassDependency($model->getName());
+        foreach ([$model, ...$model->getParents(), ...$model->getTraits(true)] as $ancestor) {
+            $file = $ancestor->getFileName();
+            if ($file !== null) {
+                $scope->trackFileDependency($file);
+            }
+        }
+        $factory = $relation;
+        if (! in_array(strtolower($method), ['belongstomany', 'morphtomany', 'morphedbymany'], true)) {
+            if ($relation->args !== [] || ! $model->hasNativeMethod($method)) {
+                return null;
+            }
+            $declaring = $model->getNativeMethod($method)->getDeclaringClass();
+            $declaration = $this->classLikeNode($declaring, Node\Stmt\Class_::class)?->getMethod($method);
+            $statement = $declaration?->stmts[0] ?? null;
+            if ($declaration === null || $declaration->params !== [] || count($declaration->stmts ?? []) !== 1 || ! $statement instanceof Node\Stmt\Return_) {
+                return null;
+            }
+            $expression = $statement->expr;
+            while ($expression instanceof Node\Expr\MethodCall && $expression->name instanceof Node\Identifier && in_array(strtolower($expression->name->toString()), ['withpivot', 'withtimestamps', 'orderbypivot', 'wherepivot', 'wherepivotin', 'wherepivotnull', 'using', 'as', 'withpivotvalue'], true)) {
+                $expression = $expression->var;
+            }
+            if (! $expression instanceof Node\Expr\MethodCall || ! $expression->var instanceof Node\Expr\Variable || $expression->var->name !== 'this' || ! $expression->name instanceof Node\Identifier) {
+                return null;
+            }
+            $factory = $expression;
+        }
+        if (! $factory->name instanceof Node\Identifier || $factory->isFirstClassCallable()) {
+            return null;
+        }
+        $name = strtolower($factory->name->toString());
+        if (! in_array($name, ['belongstomany', 'morphtomany', 'morphedbymany'], true) || ! $this->nativeOperation($model->getName(), $name, [Model::class])) {
+            return null;
+        }
+        $argument = $this->targetArgumentFromArgs($factory->args, 'table', $name === 'belongstomany' ? 1 : 2);
+        if ($argument === null) {
+            return null;
+        }
+        $table = $argument->value instanceof Node\Scalar\String_ && preg_match('/^[A-Za-z0-9_.:-]+$/D', $argument->value->value) === 1 ? 'table:'.$argument->value->value : null;
+
+        return ['model' => $model->getName(), 'relation' => $method, 'table' => $table, 'config_keys' => $this->configurationKeys([$argument->value])];
     }
 
     /**
@@ -886,25 +986,39 @@ final class OwnershipRule implements Rule
                 if (strtolower($method->name->toString()) !== 'gettable') {
                     continue;
                 }
-                foreach (new NodeFinder()->findInstanceOf($method->stmts ?? [], Node\Expr\CallLike::class) as $call) {
-                    if ((! $call instanceof Node\Expr\FuncCall || ! $call->name instanceof Node\Name || strtolower($call->name->toString()) !== 'config')
-                        && (! $call instanceof Node\Expr\StaticCall || ! $call->class instanceof Node\Name || $call->class->toString() !== Config::class || ! $call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== 'get')) {
-                        continue;
-                    }
-                    if ($call->isFirstClassCallable()) {
-                        continue;
-                    }
-                    $argument = $this->targetArgumentFromArgs($call->getArgs(), 'key');
-                    if ($argument !== null && $argument->value instanceof Node\Scalar\String_ && preg_match('/^[A-Za-z0-9_.:-]+$/D', $argument->value->value) === 1) {
-                        $keys[$argument->value->value] = true;
-                    }
-                }
+                $keys = [...$keys, ...$this->configurationKeys($method->stmts ?? [])];
             }
         }
-        $names = array_map(strval(...), array_keys($keys));
-        sort($names, SORT_STRING);
+        $keys = array_values(array_unique($keys));
+        sort($keys, SORT_STRING);
 
-        return $names;
+        return $keys;
+    }
+
+    /**
+     * @param  list<Node>  $nodes
+     * @return list<string>
+     */
+    private function configurationKeys(array $nodes): array
+    {
+        $keys = [];
+        foreach (new NodeFinder()->findInstanceOf($nodes, Node\Expr\CallLike::class) as $call) {
+            if ((! $call instanceof Node\Expr\FuncCall || ! $call->name instanceof Node\Name || strtolower($call->name->toString()) !== 'config')
+                && (! $call instanceof Node\Expr\StaticCall || ! $call->class instanceof Node\Name || $call->class->toString() !== Config::class || ! $call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== 'get')) {
+                continue;
+            }
+            if ($call->isFirstClassCallable()) {
+                continue;
+            }
+            $argument = $this->targetArgumentFromArgs($call->getArgs(), 'key');
+            if ($argument !== null && $argument->value instanceof Node\Scalar\String_ && preg_match('/^[A-Za-z0-9_.:-]+$/D', $argument->value->value) === 1) {
+                $keys[] = $argument->value->value;
+            }
+        }
+        $keys = array_values(array_unique($keys));
+        sort($keys, SORT_STRING);
+
+        return $keys;
     }
 
     private function hasTableAttribute(Node\Stmt\ClassLike $node): bool
@@ -929,14 +1043,21 @@ final class OwnershipRule implements Rule
         if ($file === null || ! is_file($file)) {
             return null;
         }
-        $contents = file_get_contents($file);
-        if ($contents === false) {
-            return null;
-        }
-        $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []);
+        $ast = $this->sourceNodes($file);
         $found = new NodeFinder()->findFirst($ast, static fn (Node $node): bool => $node instanceof $kind && isset($node->namespacedName) && $node->namespacedName->toString() === $reflection->getName());
 
         return $found instanceof Node\Stmt\ClassLike ? $found : null;
+    }
+
+    /** @return list<Node\Stmt> */
+    private function sourceNodes(string $file): array
+    {
+        if (! array_key_exists($file, $this->sourceNodes)) {
+            $contents = file_get_contents($file);
+            $this->sourceNodes[$file] = $contents === false ? [] : new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []);
+        }
+
+        return $this->sourceNodes[$file];
     }
 
     /** @return array{protected: bool, static: bool, hooks: bool, default: ?Node\Expr}|null */
@@ -1002,7 +1123,7 @@ final class OwnershipRule implements Rule
     }
 
     /** @param array<Node\Arg|Node\ArgPlaceholder|Node\VariadicPlaceholder> $args */
-    private function targetArgumentFromArgs(array $args, string $parameter): ?Node\Arg
+    private function targetArgumentFromArgs(array $args, string $parameter, int $position = 0): ?Node\Arg
     {
         $target = null;
         foreach ($args as $index => $arg) {
@@ -1012,7 +1133,7 @@ final class OwnershipRule implements Rule
             if ($arg->unpack) {
                 return null;
             }
-            if ($arg->name?->toString() === $parameter || ($index === 0 && $arg->name === null)) {
+            if ($arg->name?->toString() === $parameter || ($index === $position && $arg->name === null)) {
                 if ($target !== null) {
                     return null;
                 }

@@ -106,6 +106,14 @@ final readonly class Diagnostics
                         }
                         $finding['table_config_keys'] = $configKeys;
                     }
+                    $pivot = $metadata['pivot_candidate'] ?? null;
+                    if ($pivot !== null) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || ! is_array($pivot) || ! is_string($pivot['model'] ?? null) || $pivot['model'] === '' || ! is_string($pivot['relation'] ?? null) || $pivot['relation'] === '' || ! array_key_exists('table', $pivot) || ($pivot['table'] !== null && ! is_string($pivot['table'])) || ! is_array($pivot['config_keys'] ?? null) || ! array_is_list($pivot['config_keys']) || ! array_all($pivot['config_keys'], static fn (mixed $key): bool => is_string($key) && $key !== '')) {
+                            throw new RuntimeException('Invalid PHPStan pivot candidate metadata.');
+                        }
+                        $finding['pivot_candidate'] = $pivot;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($pivot, JSON_THROW_ON_ERROR));
+                    }
                     $locations = [];
                     if ($analysisFile !== null) {
                         $locations['analysis_file'] = $this->relativePath($analysisFile);
