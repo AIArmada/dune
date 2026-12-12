@@ -418,7 +418,7 @@ final readonly class Architecture
         return $literal === null ? null : [$literal, $kind];
     }
 
-    private function literalClassNameNode(Node\Expr $expression): Node\Name\FullyQualified | Node\Scalar\String_ | null
+    private function literalClassNameNode(Node\Expr $expression): Node\Name\FullyQualified|Node\Scalar\String_|null
     {
         if ($expression instanceof Node\Scalar\String_) {
             return $expression;
@@ -427,7 +427,7 @@ final readonly class Architecture
         return $expression instanceof Node\Expr\ClassConstFetch && $expression->class instanceof Node\Name\FullyQualified && $expression->name instanceof Node\Identifier && strtolower($expression->name->toString()) === 'class' ? $expression->class : null;
     }
 
-    private function literalClassName(Node\Name\FullyQualified | Node\Scalar\String_ $node): string
+    private function literalClassName(Node\Name\FullyQualified|Node\Scalar\String_ $node): string
     {
         return $node instanceof Node\Name\FullyQualified ? $node->toString() : ltrim($node->value, '\\');
     }
