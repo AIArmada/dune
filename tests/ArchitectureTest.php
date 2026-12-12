@@ -2475,3 +2475,79 @@ it('retains optional function and constant imports and disables guard proof for 
             ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:3 [architecture.dependency.unknown] Cannot establish the local dependency context for Optional\Driver.');
     });
 });
+
+it('resolves direct optional nonloading type operands without proving executable uses or private access', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Contract;
+            use Optional\Failure;
+            use Optional\Concern;
+            use Optional\Missing;
+            use Optional\Features\Hidden\Actions\PrivateDriver;
+            final class Entry {
+                public function run(object $value): void {
+                    if ($value instanceof Driver) {}
+                    if ($value instanceof Contract) {}
+                    try { throw new \RuntimeException; } catch (Failure) {}
+                    if ($value instanceof Concern) {}
+                    if ($value instanceof Missing) {}
+                    if ($value instanceof PrivateDriver) {}
+                    if ($value instanceof Driver) { app(Driver::class); }
+                    $callback = fn () => new Driver;
+                    $name = Driver::class;
+                    if ($value instanceof $name) {}
+                    app(Driver::class);
+                }
+            }
+            PHP,
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+        'packages/optional/src/Failure.php' => '<?php namespace Optional; class Failure extends \\RuntimeException {}',
+        'packages/optional/src/Concern.php' => '<?php namespace Optional; trait Concern {}',
+        'packages/optional/src/Features/Hidden/feature.json' => '{"schema":1,"name":"Hidden","owns":[]}',
+        'packages/optional/src/Features/Hidden/Actions/PrivateDriver.php' => '<?php namespace Optional\\Features\\Hidden\\Actions; class PrivateDriver {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $messages = new Architecture($project)->check();
+        $unknown = implode("\n", array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':11 ', $file.':12 ', $file.':13 ', $file.':16 ')
+            ->and($unknown)->toContain($file.':7 ', $file.':14 ', $file.':15 ', $file.':17 ', $file.':18 ', $file.':19 ', $file.':21 ')
+            ->and(implode("\n", $messages))->toContain($file.':16 [feature-private]');
+
+        $manifest = $project->manifest('packages/client/composer.json');
+        unset($manifest['suggest']);
+        file_put_contents($project->root.'/packages/client/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        $withoutSuggestion = implode("\n", new Architecture($project)->check());
+        expect($withoutSuggestion)->toContain($file.':11 [architecture.dependency.unknown]', $file.':12 [architecture.dependency.unknown]', $file.':13 [architecture.dependency.unknown]');
+    });
+});
+
+it('executes missing literal instanceof and catch operands without loading the optional package', function (): void {
+    $program = <<<'PHP'
+        $attempts = [];
+        spl_autoload_register(static function (string $name) use (&$attempts): void {
+            $attempts[] = $name;
+            throw new RuntimeException('Unexpected autoload: '.$name);
+        });
+        $value = new stdClass;
+        $matches = $value instanceof \MissingOptional\Driver;
+        $caught = false;
+        try {
+            throw new RuntimeException;
+        } catch (\MissingOptional\Failure) {
+            throw new LogicException('Unexpected match');
+        } catch (RuntimeException) {
+            $caught = true;
+        }
+        echo json_encode([$matches, $caught, $attempts], JSON_THROW_ON_ERROR);
+        PHP;
+    $process = new Process([PHP_BINARY, '-n', '-r', $program]);
+    expect($process->run())->toBe(0, $process->getErrorOutput())
+        ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([false, true, []]);
+});
