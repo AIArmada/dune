@@ -841,10 +841,13 @@ final class OwnershipRule implements Rule
      */
     private function pivotEvidence(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
-        if ($node instanceof Node\Expr\StaticCall || ! $node->var instanceof Node\Expr\MethodCall || $node->var->isFirstClassCallable() || ! $node->var->name instanceof Node\Identifier) {
+        if ($node instanceof Node\Expr\StaticCall || ! $node->var instanceof Node\Expr\MethodCall || $node->var->isFirstClassCallable()) {
             return null;
         }
         $relation = $node->var;
+        if (! $relation->name instanceof Node\Identifier) {
+            return null;
+        }
         $names = $scope->getType($relation->var)->getObjectClassNames();
         if (count($names) !== 1 || $names[0] === Model::class || ! $this->isA(new ObjectType($names[0]), [Model::class]) || ! $this->reflectionProvider->hasClass($names[0])) {
             return null;
