@@ -2297,3 +2297,70 @@ it('resolves only declared optional imports and directly guarded class literals'
         expect($withoutSuggestion)->toContain($file.':3 [architecture.dependency.unknown]', $file.':8 [architecture.dependency.unknown]', $file.':11 [architecture.dependency.unknown]');
     });
 });
+
+it('distinguishes lexically bound existence checks from namespaced fallback and verifies the optional declaration', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Optional integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Provider.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Features\Shipping\Api\Manager;
+            use Optional\Features\Shipping\Api\Contract;
+            use Optional\Features\Shipping\Api\Missing;
+            use function class_exists as native_class_exists;
+            use function interface_exists;
+            class Provider {
+                public function original(): void {
+                    if (! class_exists(Manager::class)) {
+                        return;
+                    }
+                    $manager = app(Manager::class);
+                }
+                public function imported(): void {
+                    if (! native_class_exists(Manager::class)) {
+                        return;
+                    }
+                    $manager = app(Manager::class);
+                }
+                public function contract(): void {
+                    if (! interface_exists(Contract::class)) {
+                        return;
+                    }
+                    $contract = app(Contract::class);
+                }
+                public function missing(): void {
+                    if (! \class_exists(Missing::class)) {
+                        return;
+                    }
+                    app(Missing::class);
+                }
+            }
+            PHP,
+        'packages/client/config/global.php' => <<<'PHP'
+            <?php
+            use Optional\Features\Shipping\Api\Manager;
+            return new class {
+                public function register(): void {
+                    if (! class_exists(Manager::class)) {
+                        return;
+                    }
+                    app(Manager::class);
+                }
+            };
+            PHP,
+        'packages/client/src/Shadow.php' => '<?php namespace Client; function class_exists(string $class): bool { return true; }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'packages/optional/src/Features/Shipping/Api/Manager.php' => '<?php namespace Optional\Features\Shipping\Api; class Manager {}',
+        'packages/optional/src/Features/Shipping/Api/Contract.php' => '<?php namespace Optional\Features\Shipping\Api; interface Contract {}',
+        'packages/optional/src/Features/Shipping/Api/Missing.php' => '<?php namespace Optional\Features\Shipping\Api; function unrelated(): void {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Provider.php';
+        $messages = new Architecture($project)->check();
+        $unknown = array_values(array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->toHaveCount(5)
+            ->and(implode("\n", $unknown))->toContain($file.':5 ', $file.':10 ', $file.':13 ', $file.':28 ', $file.':31 ')
+            ->and(implode("\n", $unknown))->not->toContain($file.':16 ', $file.':19 ', $file.':22 ', $file.':25 ', 'packages/client/config/global.php');
+    });
+});

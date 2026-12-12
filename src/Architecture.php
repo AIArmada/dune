@@ -66,6 +66,7 @@ final readonly class Architecture
         }
 
         $traverser = new NodeTraverser(new NameResolver);
+        $optionalDeclarations = [];
         foreach ($targets as $target) {
             $file = $target['file'];
             $code = file_get_contents($this->project->root.'/'.$file);
@@ -73,7 +74,7 @@ final readonly class Architecture
                 throw new RuntimeException('Cannot read '.$file);
             }
             $ast = $traverser->traverse($this->parser->parse($code) ?? []);
-            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs));
+            array_push($errors, ...$this->inspect($file, $code, $ast, $target['catalog'], $sources, $targetsByNamespace, $catalogs, $optionalDeclarations));
         }
 
         return array_values(array_unique($errors));
@@ -83,9 +84,10 @@ final readonly class Architecture
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  list<Catalog>  $targetsByNamespace
+     * @param  array<string, bool>  $optionalDeclarations
      * @return list<string>
      */
-    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs): array
+    private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs, array &$optionalDeclarations): array
     {
         $members = $catalogs->members;
         $errors = [];
@@ -155,7 +157,7 @@ final readonly class Architecture
                     $requirements = $manifest['require'] ?? [];
                     $optional = is_array($suggestions) && is_array($requirements) ? array_diff_key($suggestions, $requirements) : [];
                 }
-                $candidate = $this->optionalTarget($target, $member, $optional, $targetsByNamespace, $catalogs);
+                $candidate = $this->optionalTarget($target, $member, $optional, $targetsByNamespace, $catalogs, $optionalDeclarations);
                 if ($candidate !== null && array_all($resolution['targets'], static fn (Catalog $existing): bool => $existing === $candidate)) {
                     $resolution = ['targets' => [$candidate], 'ambiguous' => false, 'host_only' => false];
                 }
@@ -217,8 +219,9 @@ final readonly class Architecture
     /**
      * @param  array<mixed>  $optional
      * @param  list<Catalog>  $ordered
+     * @param  array<string, bool>  $declarations
      */
-    private function optionalTarget(string $class, string $member, array $optional, array $ordered, CatalogSet $catalogs): ?Catalog
+    private function optionalTarget(string $class, string $member, array $optional, array $ordered, CatalogSet $catalogs, array &$declarations): ?Catalog
     {
         $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with(strtolower($class), strtolower($catalog->source['namespace']).'\\')));
         if (count($matches) !== 1) {
@@ -242,7 +245,28 @@ final readonly class Architecture
 
         $path = $candidate->source['path'].'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
 
-        return is_file($this->project->root.'/'.$path) ? $candidate : null;
+        $key = $path.':'.$class;
+        $declarations[$key] ??= $this->declaresClass($path, $class);
+
+        return $declarations[$key] ? $candidate : null;
+    }
+
+    private function declaresClass(string $path, string $class): bool
+    {
+        $absolute = $this->project->root.'/'.$path;
+        if (! is_file($absolute)) {
+            return false;
+        }
+
+        $code = file_get_contents($absolute);
+        if ($code === false) {
+            return false;
+        }
+
+        $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($code) ?? []);
+        $declarations = new NodeFinder()->findInstanceOf($ast, Node\Stmt\ClassLike::class);
+
+        return count(array_filter($declarations, static fn (Node\Stmt\ClassLike $declaration): bool => $declaration->name !== null && isset($declaration->namespacedName) && $declaration->namespacedName->toString() === $class)) === 1;
     }
 
     /**
@@ -264,7 +288,7 @@ final readonly class Architecture
                 }
 
                 $guard = $statement->cond->expr;
-                if (! $guard instanceof Node\Expr\FuncCall || ! $guard->name instanceof Node\Name\FullyQualified || strtolower($guard->name->toString()) !== 'class_exists' || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
+                if (! $guard instanceof Node\Expr\FuncCall || ! $this->nativeExistenceCheck($guard) || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
                     continue;
                 }
 
@@ -294,6 +318,20 @@ final readonly class Architecture
         }
 
         return $proven;
+    }
+
+    private function nativeExistenceCheck(Node\Expr\FuncCall $call): bool
+    {
+        if (! $call->name instanceof Node\Name) {
+            return false;
+        }
+
+        $resolved = $call->name instanceof Node\Name\FullyQualified ? $call->name : $call->name->getAttribute('namespacedName');
+        if (! $resolved instanceof Node\Name) {
+            return false;
+        }
+
+        return in_array(strtolower($resolved->toString()), ['class_exists', 'interface_exists', 'trait_exists', 'enum_exists'], true);
     }
 
     private function classLiteral(Node\Arg $argument): ?Node\Name\FullyQualified
