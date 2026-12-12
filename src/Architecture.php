@@ -84,7 +84,7 @@ final readonly class Architecture
      * @param  array<Node>  $ast
      * @param  list<array{namespace: string, path: string, application: bool}>  $sources
      * @param  list<Catalog>  $targetsByNamespace
-     * @param  array<string, bool>  $optionalDeclarations
+     * @param  array<string, string>  $optionalDeclarations
      * @return list<string>
      */
     private function inspect(string $file, string $code, array $ast, ?Catalog $catalog, array $sources, array $targetsByNamespace, CatalogSet $catalogs, array &$optionalDeclarations): array
@@ -117,47 +117,44 @@ final readonly class Architecture
         foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
             foreach ($import->uses as $use) {
                 $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $import->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
-                if ($classImport) {
-                    $proven[spl_object_id($use->name)] = true;
-                }
-                $dependencies[] = [$use->name->toString(), $use->getStartLine(), $classImport];
+                $dependencies[] = [$use->name->toString(), $use->getStartLine(), $classImport ? 'import' : null];
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\GroupUse::class) as $group) {
             foreach ($group->uses as $use) {
                 $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $group->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
-                $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine(), $classImport];
+                $dependencies[] = [$group->prefix->toString().'\\'.$use->name->toString(), $use->getStartLine(), $classImport ? 'import' : null];
             }
         }
         foreach ($finder->findInstanceOf($ast, Node\Name\FullyQualified::class) as $name) {
-            $dependencies[] = [$name->toString(), $name->getStartLine(), isset($proven[spl_object_id($name)])];
+            $dependencies[] = [$name->toString(), $name->getStartLine(), $proven[spl_object_id($name)] ?? null];
         }
         foreach ($finder->findInstanceOf($ast, Node\Scalar\String_::class) as $literal) {
             if (preg_match('~^\\\\?(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*$~D', $literal->value) === 1) {
-                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine(), false];
+                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine(), null];
             }
         }
         foreach (token_get_all($code) as $token) {
             if (is_array($token) && $token[0] === T_DOC_COMMENT && preg_match_all('~\\\\(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*~', $token[1], $matches, PREG_OFFSET_CAPTURE)) {
                 foreach ($matches[0] as [$target, $offset]) {
-                    $dependencies[] = [ltrim($target, '\\'), $token[2] + substr_count(substr($token[1], 0, $offset), "\n"), false];
+                    $dependencies[] = [ltrim($target, '\\'), $token[2] + substr_count(substr($token[1], 0, $offset), "\n"), null];
                 }
             }
         }
         $optional = null;
-        foreach ($dependencies as [$target, $line, $conditionalReference]) {
+        foreach ($dependencies as [$target, $line, $proof]) {
             if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
-            if ($runtime && $resolution['ambiguous'] && $conditionalReference) {
+            if ($runtime && $resolution['ambiguous'] && $proof !== null) {
                 if ($optional === null) {
                     $manifest = $this->project->manifest($catalogs->coordinates[$member]['manifest']);
                     $suggestions = $manifest['suggest'] ?? [];
                     $requirements = $manifest['require'] ?? [];
                     $optional = is_array($suggestions) && is_array($requirements) ? array_diff_key($suggestions, $requirements) : [];
                 }
-                $candidate = $this->optionalTarget($target, $member, $optional, $targetsByNamespace, $catalogs, $optionalDeclarations);
+                $candidate = $this->optionalTarget($target, $member, $optional, $targetsByNamespace, $catalogs, $optionalDeclarations, $proof);
                 if ($candidate !== null && array_all($resolution['targets'], static fn (Catalog $existing): bool => $existing === $candidate)) {
                     $resolution = ['targets' => [$candidate], 'ambiguous' => false, 'host_only' => false];
                 }
@@ -219,9 +216,9 @@ final readonly class Architecture
     /**
      * @param  array<mixed>  $optional
      * @param  list<Catalog>  $ordered
-     * @param  array<string, bool>  $declarations
+     * @param  array<string, string>  $declarations
      */
-    private function optionalTarget(string $class, string $member, array $optional, array $ordered, CatalogSet $catalogs, array &$declarations): ?Catalog
+    private function optionalTarget(string $class, string $member, array $optional, array $ordered, CatalogSet $catalogs, array &$declarations, string $proof): ?Catalog
     {
         $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with(strtolower($class), strtolower($catalog->source['namespace']).'\\')));
         if (count($matches) !== 1) {
@@ -246,32 +243,52 @@ final readonly class Architecture
         $path = $candidate->source['path'].'/'.str_replace('\\', '/', substr($class, strlen($prefix))).'.php';
 
         $key = $path.':'.$class;
-        $declarations[$key] ??= $this->declaresClass($path, $class);
+        $declarations[$key] ??= $this->declarationKind($path, $class);
+        $kind = $declarations[$key];
+        $matchesProof = match ($proof) {
+            'import' => $kind !== '',
+            'class_exists' => in_array($kind, ['class', 'enum'], true),
+            'interface_exists' => $kind === 'interface',
+            'trait_exists' => $kind === 'trait',
+            'enum_exists' => $kind === 'enum',
+            default => false,
+        };
 
-        return $declarations[$key] ? $candidate : null;
+        return $matchesProof ? $candidate : null;
     }
 
-    private function declaresClass(string $path, string $class): bool
+    private function declarationKind(string $path, string $class): string
     {
         $absolute = $this->project->root.'/'.$path;
         if (! is_file($absolute)) {
-            return false;
+            return '';
         }
 
         $code = file_get_contents($absolute);
         if ($code === false) {
-            return false;
+            return '';
         }
 
         $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($code) ?? []);
         $declarations = new NodeFinder()->findInstanceOf($ast, Node\Stmt\ClassLike::class);
 
-        return count(array_filter($declarations, static fn (Node\Stmt\ClassLike $declaration): bool => $declaration->name !== null && isset($declaration->namespacedName) && $declaration->namespacedName->toString() === $class)) === 1;
+        $matches = array_values(array_filter($declarations, static fn (Node\Stmt\ClassLike $declaration): bool => $declaration->name !== null && isset($declaration->namespacedName) && $declaration->namespacedName->toString() === $class));
+        if (count($matches) !== 1) {
+            return '';
+        }
+
+        return match (true) {
+            $matches[0] instanceof Node\Stmt\Class_ => 'class',
+            $matches[0] instanceof Node\Stmt\Interface_ => 'interface',
+            $matches[0] instanceof Node\Stmt\Trait_ => 'trait',
+            $matches[0] instanceof Node\Stmt\Enum_ => 'enum',
+            default => '',
+        };
     }
 
     /**
      * @param  array<Node>  $ast
-     * @return array<int, true>
+     * @return array<int, string>
      */
     private function guardedClassNames(array $ast, NodeFinder $finder): array
     {
@@ -288,7 +305,12 @@ final readonly class Architecture
                 }
 
                 $guard = $statement->cond->expr;
-                if (! $guard instanceof Node\Expr\FuncCall || ! $this->nativeExistenceCheck($guard) || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
+                if (! $guard instanceof Node\Expr\FuncCall || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
+                    continue;
+                }
+
+                $kind = $this->nativeExistenceCheck($guard);
+                if ($kind === null) {
                     continue;
                 }
 
@@ -297,7 +319,7 @@ final readonly class Architecture
                     continue;
                 }
 
-                $proven[spl_object_id($name)] = true;
+                $proven[spl_object_id($name)] = $kind;
                 $next = $statements[$index + 1] ?? null;
                 if (! $next instanceof Node\Stmt\Expression) {
                     continue;
@@ -311,7 +333,7 @@ final readonly class Architecture
                 foreach ($expression->getArgs() as $argument) {
                     $reference = $this->classLiteral($argument);
                     if ($reference !== null && $reference->toString() === $name->toString()) {
-                        $proven[spl_object_id($reference)] = true;
+                        $proven[spl_object_id($reference)] = $kind;
                     }
                 }
             }
@@ -320,18 +342,20 @@ final readonly class Architecture
         return $proven;
     }
 
-    private function nativeExistenceCheck(Node\Expr\FuncCall $call): bool
+    private function nativeExistenceCheck(Node\Expr\FuncCall $call): ?string
     {
         if (! $call->name instanceof Node\Name) {
-            return false;
+            return null;
         }
 
         $resolved = $call->name instanceof Node\Name\FullyQualified ? $call->name : $call->name->getAttribute('namespacedName');
         if (! $resolved instanceof Node\Name) {
-            return false;
+            return null;
         }
 
-        return in_array(strtolower($resolved->toString()), ['class_exists', 'interface_exists', 'trait_exists', 'enum_exists'], true);
+        $kind = strtolower($resolved->toString());
+
+        return in_array($kind, ['class_exists', 'interface_exists', 'trait_exists', 'enum_exists'], true) ? $kind : null;
     }
 
     private function classLiteral(Node\Arg $argument): ?Node\Name\FullyQualified
