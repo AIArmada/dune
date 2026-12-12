@@ -337,10 +337,16 @@ it('rejects malformed PHPStan excludePaths shapes instead of silently ignoring t
         $evidence = new AnalysisEvidence($project);
         $config = $project->root.'/phpstan.neon';
 
-        file_put_contents($config, "parameters:\n    excludePaths:\n        analyseAndScan: src/Testing\n");
-        expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
-
-        file_put_contents($config, "parameters:\n    excludePaths:\n        - '*/Testing/*'\n");
-        expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
+        foreach ([
+            "parameters:\n    excludePaths: false\n",
+            "parameters:\n    excludePaths:\n        analyse: src/Testing\n",
+            "parameters:\n    excludePaths:\n        analyseAndScan: src/Testing\n",
+            "parameters:\n    excludePaths:\n        analyseAndScan:\n            - 1\n",
+            "parameters:\n    excludePaths:\n        unknown:\n            - '*/Testing/*'\n",
+            "parameters:\n    excludePaths:\n        - '*/Testing/*'\n",
+        ] as $invalid) {
+            file_put_contents($config, $invalid);
+            expect(fn () => $evidence->collect('.', ['.']))->toThrow(RuntimeException::class);
+        }
     });
 });
