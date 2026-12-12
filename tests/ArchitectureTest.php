@@ -2285,9 +2285,9 @@ it('resolves only declared optional imports and directly guarded class literals'
         $file = 'packages/client/src/Entry.php';
         $messages = new Architecture($project)->check();
         $unknown = array_values(array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
-        expect($unknown)->toHaveCount(8)
-            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ')
-            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':29 ', $file.':30 ', $file.':32 ', $file.':35 ')
+        expect($unknown)->toHaveCount(7)
+            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ', $file.':29 ')
+            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':30 ', $file.':32 ', $file.':35 ')
             ->and(implode("\n", $messages))->toContain($file.':5 [feature-private]');
 
         $manifest = $project->manifest('packages/client/composer.json');
@@ -2445,7 +2445,7 @@ it('fails closed on optional target identity collisions and preserves required d
     });
 });
 
-it('retains optional function and constant imports and disables guard proof for goto', function (): void {
+it('retains optional function and constant imports and disables guard propagation for goto', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/workspace"}',
         'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
@@ -2470,8 +2470,9 @@ it('retains optional function and constant imports and disables guard proof for 
         'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
     ], function (Project $project): void {
         $messages = new Architecture($project)->check();
-        expect($messages)->toHaveCount(6)
-            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'Optional\Driver.')
+        expect($messages)->toHaveCount(5)
+            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'packages/client/src/Entry.php:13 [architecture.dependency.unknown]')
+            ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:9 [architecture.dependency.unknown]')
             ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:3 [architecture.dependency.unknown] Cannot establish the local dependency context for Optional\Driver.');
     });
 });
@@ -2552,6 +2553,50 @@ it('executes missing literal instanceof and catch operands without loading the o
         ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([false, true, []]);
 });
 
+it('proves only literal native existence operands and inert strict comparisons', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Contract;
+            use Optional\Missing;
+            final class Entry {
+                public function run(string $name, object $keys): void {
+                    $exists = \class_exists(Driver::class);
+                    $exists = \class_exists('Optional\\Driver');
+                    $exists = class_exists(Driver::class);
+                    $exists = \class_exists(Contract::class);
+                    $exists = \class_exists(Missing::class);
+                    $exact = \class_exists(Driver::class) ? Driver::class : null;
+                    $sibling = \class_exists(Driver::class) ? Contract::class : null;
+                    $wrong = \class_exists(Driver::class) ? null : Driver::class;
+                    $compare = $name === Driver::class;
+                    $compare = $name !== 'Optional\\Driver';
+                    $match = match ($name) { Driver::class => true, default => false };
+                    $lookup = [Driver::class => true, 'Optional\\Contract' => false][$name] ?? null;
+                    $lookup = $keys[Driver::class];
+                    $assignment = Driver::class;
+                    $load = app(Driver::class);
+                    $loose = $name == Driver::class;
+                    $match = match ($name) { 'other' => Driver::class, default => null };
+                }
+            }
+            PHP,
+        'packages/client/src/Shadow.php' => '<?php namespace Client; function class_exists(string $name): bool { return true; }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $unknown = implode("\n", array_filter(new Architecture($project)->check(), static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':8 ', $file.':9 ', $file.':13 ', $file.':16 ', $file.':17 ', $file.':18 ', $file.':19 ')
+            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':15 ', $file.':20 ', $file.':21 ', $file.':22 ', $file.':23 ', $file.':24 ');
+    });
+});
+
 it('does not silently discard case-variant local namespaces or private feature references', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/workspace"}',
@@ -2573,5 +2618,120 @@ it('does not silently discard case-variant local namespaces or private feature r
     ], function (Project $project): void {
         $messages = implode("\n", new Architecture($project)->check());
         expect($messages)->toContain('packages/client/src/Entry.php:5 [architecture.dependency.unknown]', 'packages/client/src/Entry.php:6 [architecture.dependency.unknown]', 'packages/client/src/Entry.php:6 [feature-private]');
+    });
+});
+
+it('retains optional literals that can feed unresolved dynamic class consumers', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Compare.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Compare {
+                public function run(string $name): object|null {
+                    if ($name === \Optional\Driver::class) { return new $name; }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/MatchCase.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class MatchCase {
+                public function run(string $name): mixed {
+                    return match ($name) { \Optional\Driver::class => new $name, default => null };
+                }
+            }
+            PHP,
+        'packages/client/src/Resolve.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Resolve {
+                public function run(): mixed {
+                    $name = \class_exists(\Optional\Driver::class) ? \Optional\Driver::class : null;
+                    return app($name);
+                }
+            }
+            PHP,
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+    ], function (Project $project): void {
+        $unknown = implode("\n", new Architecture($project)->check());
+        expect($unknown)->toContain('packages/client/src/Compare.php:5 [architecture.dependency.unknown]', 'packages/client/src/MatchCase.php:5 [architecture.dependency.unknown]', 'packages/client/src/Resolve.php:5 [architecture.dependency.unknown]');
+    });
+});
+
+it('retains computed container and reflection consumers and pins literal existence kinds', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/StaticResolve.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class StaticResolve {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return \Illuminate\Support\Facades\App::make($name);
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/ComputedResolve.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class ComputedResolve {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return app($name ?: 'fallback');
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/Reflect.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Reflect {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return new \ReflectionClass($name);
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/Existence.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use function class_exists as nativeClassExists;
+            final class Existence {
+                public function run(string $name): void {
+                    nativeClassExists(\Optional\Driver::class);
+                    \interface_exists(\Optional\Contract::class);
+                    \trait_exists(\Optional\Concern::class);
+                    \enum_exists(\Optional\State::class);
+                    \class_exists(\Optional\Contract::class);
+                    \class_exists(\Optional\Driver::class, false);
+                    \class_exists(class: \Optional\Driver::class);
+                    \class_exists(...[\Optional\Driver::class]);
+                    ['key' => \Optional\Driver::class][$name];
+                    $name === \Optional\Features\Hidden\Actions\PrivateDriver::class;
+                }
+            }
+            PHP,
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+        'packages/optional/src/Concern.php' => '<?php namespace Optional; trait Concern {}',
+        'packages/optional/src/State.php' => '<?php namespace Optional; enum State { case Ready; }',
+        'packages/optional/src/Features/Hidden/feature.json' => '{"schema":1,"name":"Hidden","owns":[]}',
+        'packages/optional/src/Features/Hidden/Actions/PrivateDriver.php' => '<?php namespace Optional\Features\Hidden\Actions; class PrivateDriver {}',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        $file = 'packages/client/src/Existence.php';
+        expect($messages)->toContain('packages/client/src/StaticResolve.php:5 [architecture.dependency.unknown]', 'packages/client/src/ComputedResolve.php:5 [architecture.dependency.unknown]', 'packages/client/src/Reflect.php:5 [architecture.dependency.unknown]', $file.':10 [architecture.dependency.unknown]', $file.':11 [architecture.dependency.unknown]', $file.':12 [architecture.dependency.unknown]', $file.':13 [architecture.dependency.unknown]', $file.':14 [architecture.dependency.unknown]', $file.':15 [feature-private]')
+            ->not->toContain($file.':6 [architecture.dependency.unknown]', $file.':7 [architecture.dependency.unknown]', $file.':8 [architecture.dependency.unknown]', $file.':9 [architecture.dependency.unknown]', $file.':15 [architecture.dependency.unknown]');
     });
 });
