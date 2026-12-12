@@ -432,7 +432,7 @@ final class OwnershipRule implements Rule
 
                 return $argument === null ? null : $this->resourceName($argument->value, $database, $scope);
             }
-            if (! $database || $receiver instanceof Node\Expr\StaticCall || ! $this->plainQueryModifier($receiver, $scope)) {
+            if (! $database || $receiver instanceof Node\Expr\StaticCall || ! $this->nativeQueryModifier($receiver, $scope)) {
                 return null;
             }
             $receiver = $receiver->var;
@@ -557,14 +557,16 @@ final class OwnershipRule implements Rule
         return $resource;
     }
 
-    private function plainQueryModifier(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): bool
+    private function nativeQueryModifier(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): bool
     {
         $method = $this->methodName($node, $scope);
-        if ($method === null || ! in_array($method, self::QUERY_MODIFIERS, true) || ! $this->nativeReceiver($this->receiverType($node, $scope), [QueryBuilder::class], $method)) {
-            return false;
-        }
 
-        return array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
+        return $method !== null && in_array($method, self::QUERY_MODIFIERS, true) && $this->nativeReceiver($this->receiverType($node, $scope), [QueryBuilder::class], $method);
+    }
+
+    private function plainQueryModifier(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): bool
+    {
+        return $this->nativeQueryModifier($node, $scope) && array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
     }
 
     private function plainArgument(Node\Expr $value, Scope $scope): bool
