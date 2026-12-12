@@ -563,7 +563,7 @@ final class OwnershipRule implements Rule
         if ($explicitTable !== null && ($info['nativeAccessor'] ?? false)) {
             $table = $explicitTable;
             $tableExact = true;
-            $exact = $exact && $this->nativeOperation($class, 'setTable', [Model::class]);
+            $exact = $this->nativeOperation($class, 'setTable', [Model::class]);
         }
 
         return ['class' => $class, 'resource' => $table, 'exact' => $exact && $table !== null && $tableExact && ($info['exactModel'] ?? false) && $operationNative, 'connection' => $info['connection'] ?? false, 'configKeys' => $this->tableConfigKeys[$class]];
