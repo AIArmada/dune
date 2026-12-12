@@ -603,19 +603,20 @@ $report = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512,
 if (!in_array($report["status"], ["clean", "unknown"], true) || $report["violations"] !== 0 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }
 $expected = [
     "app/Features/Greeting/Actions/AttachGreetingReference.php" => 1,
-    "app/Features/Greeting/Actions/DeleteGreeting.php" => 1,
+    "app/Features/Greeting/Actions/DeleteGreeting.php" => 2,
+    "app/Features/Greeting/Actions/RenameGreeting.php" => 1,
     "app/Features/Greeting/Actions/RecordGreeting.php" => 1,
     "app/Features/Greeting/Models/GreetingReference.php" => 2,
 ];
 foreach ($report["findings"] as $finding) {
     if ($finding["classification"] !== "unknown" || $finding["rule"] !== "architecture.writeOwner.unknown" || ($expected[$finding["file"]] ?? 0) < 1) { exit(1); }
     $expected[$finding["file"]]--;
-    $resource = match ($finding["file"]) {
-        "app/Features/Greeting/Actions/DeleteGreeting.php" => "table:greeting_references",
-        "app/Features/Greeting/Actions/RecordGreeting.php" => "table:greetings",
-        default => null,
+    $resources = match ($finding["file"]) {
+        "app/Features/Greeting/Actions/DeleteGreeting.php" => ["table:greetings", "table:greeting_references"],
+        "app/Features/Greeting/Actions/RecordGreeting.php" => ["table:greetings"],
+        default => [],
     };
-    if ($resource !== null && (($finding["resources"][0]["resource"] ?? null) !== $resource || ($finding["resources"][0]["relationship"] ?? null) !== "same_feature")) { exit(1); }
+    if ($resources !== [] && (!in_array($finding["resources"][0]["resource"] ?? null, $resources, true) || ($finding["resources"][0]["relationship"] ?? null) !== "same_feature")) { exit(1); }
 }
 if (array_sum($expected) !== 0) { exit(1); }
 '

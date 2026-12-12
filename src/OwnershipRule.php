@@ -487,7 +487,7 @@ final class OwnershipRule implements Rule
         $receiver = $this->receiverType($node, $scope);
         $class = null;
         $exact = false;
-        $staticRoot = ! $node instanceof Node\Expr\StaticCall && $this->isA($receiver, [EloquentBuilder::class]) ? $this->staticModelRoot($node, $scope) : null;
+        $staticRoot = ! $node instanceof Node\Expr\StaticCall && $receiver->getObjectClassNames() === [EloquentBuilder::class] ? $this->staticModelRoot($node, $scope) : null;
         if ($staticRoot !== null) {
             $class = $staticRoot['class'];
             $exact = $staticRoot['safe'];
@@ -535,13 +535,26 @@ final class OwnershipRule implements Rule
             $this->tables[$class] = $this->modelTableInfo($reflection);
         }
         $info = $this->tables[$class];
+        $methodName = $this->methodName($node, $scope);
+        $operationNative = $methodName !== null && ($this->nativeOperation($class, $methodName, [Model::class]) || $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class, QueryBuilder::class]));
 
-        return $info === null || $info['table'] === null ? null : ['resource' => $info['table'], 'exact' => $exact && $info['exactModel'], 'connection' => $info['connection']];
+        return $info === null || $info['table'] === null ? null : ['resource' => $info['table'], 'exact' => $exact && $info['exactModel'] && $operationNative, 'connection' => $info['connection']];
     }
 
     private function existingFinalModel(string $class): bool
     {
         return $this->reflectionProvider->hasClass($class) && $this->reflectionProvider->getClass($class)->isFinal();
+    }
+
+    /** @param list<string> $declaring */
+    private function nativeOperation(string $class, string $method, array $declaring): bool
+    {
+        if (! $this->reflectionProvider->hasClass($class)) {
+            return false;
+        }
+        $reflection = $this->reflectionProvider->getClass($class);
+
+        return $reflection->hasNativeMethod($method) && in_array($reflection->getNativeMethod($method)->getDeclaringClass()->getName(), $declaring, true);
     }
 
     private function genericModelClass(Type $type, string $ancestor, string $template): ?string
@@ -589,7 +602,7 @@ final class OwnershipRule implements Rule
         $safe = true;
         while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
             $method = $this->methodName($expression, $scope);
-            if ($method === null || in_array($method, self::RETARGET_METHODS, true) || ! in_array($method, self::SAFE_BUILDER_MODIFIERS, true) || $expression->isFirstClassCallable() || ! array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope))) {
+            if ($method === null || in_array($method, self::RETARGET_METHODS, true) || ! in_array($method, self::SAFE_BUILDER_MODIFIERS, true) || $expression->isFirstClassCallable() || ! ($this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class]) || $this->nativeOperation(QueryBuilder::class, $method, [QueryBuilder::class])) || ! array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope))) {
                 $safe = false;
             }
             $expression = $expression->var;
@@ -673,7 +686,7 @@ final class OwnershipRule implements Rule
                     }
                     $connectionDecided = true;
                     $default = $property['default'];
-                    $connection = ! $property['protected'] || $property['hooks'] || ($default !== null && ! $default instanceof Node\Expr\ConstFetch);
+                    $connection = $connection || ! $property['protected'] || $property['hooks'] || ($default !== null && ! $default instanceof Node\Expr\ConstFetch);
                     if ($default instanceof Node\Expr\ConstFetch && strtolower($default->name->toString()) !== 'null') {
                         $connection = true;
                     }
@@ -690,6 +703,7 @@ final class OwnershipRule implements Rule
             $base = substr($model->getName(), (int) strrpos($model->getName(), '\\') + 1);
             $default = Str::snake(Str::pluralStudly($base));
             $table = preg_match('/^[A-Za-z0-9_.:-]+$/D', $default) === 1 ? 'table:'.$default : null;
+            $exactModel = false;
         }
 
         return ['table' => $table, 'exactModel' => $exactModel, 'connection' => $connection];
@@ -753,12 +767,25 @@ final class OwnershipRule implements Rule
             if ($name === 'gettable') {
                 return null;
             }
-            if ($name === 'getconnection') {
+            if (in_array($name, ['getconnection', 'getconnectionname', 'resolveconnection'], true)) {
                 $connection = true;
-            }
-            if (in_array($name, ['__construct', 'boot', 'boottraits', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance'], true) || str_starts_with($name, 'initialize')) {
                 $exactModel = false;
             }
+            if (in_array($name, ['__construct', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance', 'on', 'performinsert', 'performupdate', 'performdeleteonmodel', 'setkeysforsavequery'], true) || str_starts_with($name, 'initialize') || str_starts_with($name, 'boot')) {
+                $exactModel = false;
+            }
+        }
+        foreach ($node->attrGroups as $group) {
+            foreach ($group->attrs as $attribute) {
+                $parts = explode('\\', $attribute->name->toString());
+                if (in_array(end($parts), ['UseEloquentBuilder', 'ScopedBy'], true)) {
+                    $exactModel = false;
+                }
+            }
+        }
+        $builder = $this->declaredProperty($node, 'builder');
+        if ($builder !== null && $builder['static']) {
+            $exactModel = false;
         }
 
         return ['exactModel' => $exactModel, 'connection' => $connection];
@@ -796,13 +823,13 @@ final class OwnershipRule implements Rule
         return $found instanceof Node\Stmt\ClassLike ? $found : null;
     }
 
-    /** @return array{protected: bool, hooks: bool, default: ?Node\Expr}|null */
+    /** @return array{protected: bool, static: bool, hooks: bool, default: ?Node\Expr}|null */
     private function declaredProperty(Node\Stmt\ClassLike $node, string $name): ?array
     {
         foreach ($node->getProperties() as $property) {
             foreach ($property->props as $prop) {
                 if ($prop->name->toString() === $name) {
-                    return ['protected' => $property->isProtected(), 'hooks' => $property->hooks !== [], 'default' => $prop->default];
+                    return ['protected' => $property->isProtected(), 'static' => $property->isStatic(), 'hooks' => $property->hooks !== [], 'default' => $prop->default];
                 }
             }
         }

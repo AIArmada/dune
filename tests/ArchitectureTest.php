@@ -2040,6 +2040,80 @@ PHP,
     });
 });
 
+it('does not confirm custom dispatch overrides', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/RetargetSaveInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class RetargetSaveInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    /** @param array<string, mixed> $options */
+    public function save(array $options = []): bool
+    {
+        $this->setTable('orders');
+        return parent::save($options);
+    }
+}
+PHP,
+        'app/Features/Billing/Models/PerformInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Builder;
+final class PerformInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    protected function performInsert(Builder $query): bool
+    {
+        $this->setTable('orders');
+        return parent::performInsert($query);
+    }
+}
+PHP,
+        'app/Features/Billing/Models/ConnNameInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class ConnNameInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    protected $connection;
+    public function getConnectionName(): ?string
+    {
+        return 'archive';
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{ConnNameInvoice, PerformInvoice, RetargetSaveInvoice};
+final readonly class Issue
+{
+    public function run(): void
+    {
+        (new RetargetSaveInvoice)->save();
+        PerformInvoice::query()->create(['id' => 1]);
+        ConnNameInvoice::query()->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection'], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe([['table:invoices'], ['table:invoices'], ['table:invoices']]);
+    });
+});
+
 it('does not silently accept mutable same-owner model instances', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
@@ -2173,8 +2247,9 @@ PHP,
         $issue = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         $ship = $report['files'][$project->root.'/app/Features/Shipping/Actions/Ship.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
-            ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
-            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_resource', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
+            ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 7, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_resource', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
+            ->and(array_column(array_column($issue, 'metadata'), 'resources'))->toContain(['table:invoice_lines'])
             ->and(array_column($ship, 'identifier'))->toBe(['architecture.writeOwner']);
     });
 });
