@@ -41,13 +41,14 @@ jobs:
         run: |
           set -euo pipefail
           git restore src/OwnershipRule.php
+          git fetch --no-tags --depth=1 origin c608f071d18b6a6cc229553626884218aa5fc4441a6eb3f216e2bcb4719333b4
           git diff --exit-code c608f071d18b6a6cc229553626884218aa5fc4441a6eb3f216e2bcb4719333b4 HEAD -- . ':!.github/workflows/pr34-dispatch-proof.yml'
           vendor/bin/pest tests/ArchitectureTest.php --filter='does not confirm custom dispatch overrides' --no-tia --fail-on-empty-test-suite --fail-on-skipped --log-junit "$RUNNER_TEMP/proof/green.xml" > "$RUNNER_TEMP/proof/green.log" 2>&1
           cat "$RUNNER_TEMP/proof/green.log"
           python3 - "$RUNNER_TEMP/proof/green.xml" <<'PY'
           import sys, xml.etree.ElementTree as ET
           cases=list(ET.parse(sys.argv[1]).iter('testcase'))
-          assert len(cases)==1 and not list(cases[0]) and int(cases[0].get('assertions',0))>0, cases
+          assert len(cases)==1 and not any(cases[0].findall(tag) for tag in ('failure','error','skipped')) and int(cases[0].get('assertions',0))>0, cases
           PY
       - uses: actions/upload-artifact@v7
         if: always()
