@@ -469,6 +469,115 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     }
 })->with([true, false]);
 PHP
+cat > tests/NativeOwnershipEvidenceTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
+uses(Tests\TestCase::class);
+final class NativeTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    protected $table = 'dune_owner_probe_a';
+    /** @return BelongsToMany<NativeTableProbe, $this> */
+    public function links(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, config('dune.owner_probe_pivot', 'dune_owner_pivot_a'), 'parent_id', 'related_id');
+    }
+}
+final class ConfiguredTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    public function getTable(): string
+    {
+        return config('dune.owner_probe_table', 'dune_owner_probe_a');
+    }
+}
+final class LiteralTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    public function getTable(): string
+    {
+        return 'dune_owner_probe_a';
+    }
+}
+it('observes native configured table changes and explicit selection without treating defaults as permanent targets', function (): void {
+    expect(DB::connection()->getDriverName())->toBe('pgsql');
+    try {
+        foreach (['dune_owner_probe_a', 'dune_owner_probe_b'] as $table) {
+            Schema::create($table, static function (Blueprint $blueprint): void {
+                $blueprint->id();
+                $blueprint->string('value');
+            });
+        }
+        $native = new NativeTableProbe;
+        $native->setTable('dune_owner_probe_b');
+        $native->value = 'explicit';
+        expect($native->save())->toBeTrue();
+        $fixed = new LiteralTableProbe;
+        $fixed->setTable('dune_owner_probe_b');
+        $fixed->value = 'literal';
+        expect($fixed->save())->toBeTrue();
+        config(['dune.owner_probe_table' => 'dune_owner_probe_a']);
+        $first = new ConfiguredTableProbe;
+        $first->value = 'configured-a';
+        expect($first->save())->toBeTrue();
+        config(['dune.owner_probe_table' => 'dune_owner_probe_b']);
+        $second = new ConfiguredTableProbe;
+        $second->value = 'configured-b';
+        expect($second->save())->toBeTrue()
+            ->and(DB::table('dune_owner_probe_a')->orderBy('id')->pluck('value')->all())->toBe(['literal', 'configured-a'])
+            ->and(DB::table('dune_owner_probe_b')->orderBy('id')->pluck('value')->all())->toBe(['explicit', 'configured-b']);
+        $query = NativeTableProbe::query();
+        $query->where('value', 'literal');
+        expect($query->update(['value' => 'updated']))->toBe(1)
+            ->and(DB::table('dune_owner_probe_a')->where('value', 'updated')->count())->toBe(1)
+            ->and(DB::table('dune_owner_probe_b')->where('value', 'updated')->count())->toBe(0);
+    } finally {
+        config(['dune.owner_probe_table' => null]);
+        Schema::dropIfExists('dune_owner_probe_b');
+        Schema::dropIfExists('dune_owner_probe_a');
+    }
+});
+it('observes native many to many writes under different runtime pivot configuration', function (): void {
+    try {
+        Schema::create('dune_owner_probe_a', static function (Blueprint $blueprint): void {
+            $blueprint->id();
+            $blueprint->string('value');
+        });
+        foreach (['dune_owner_pivot_a', 'dune_owner_pivot_b'] as $table) {
+            Schema::create($table, static function (Blueprint $blueprint): void {
+                $blueprint->unsignedBigInteger('parent_id');
+                $blueprint->unsignedBigInteger('related_id');
+                $blueprint->unique(['parent_id', 'related_id']);
+            });
+        }
+        $parent = NativeTableProbe::create(['value' => 'parent']);
+        $related = NativeTableProbe::create(['value' => 'related']);
+        config(['dune.owner_probe_pivot' => 'dune_owner_pivot_a']);
+        $parent->links()->attach($related->getKey());
+        config(['dune.owner_probe_pivot' => 'dune_owner_pivot_b']);
+        $parent->links()->sync([$related->getKey()]);
+        expect($parent->links()->getTable())->toBe('dune_owner_pivot_b')
+            ->and(DB::table('dune_owner_pivot_a')->count())->toBe(1)
+            ->and(DB::table('dune_owner_pivot_b')->count())->toBe(1);
+        $parent->links()->detach($related->getKey());
+        expect(DB::table('dune_owner_pivot_a')->count())->toBe(1)
+            ->and(DB::table('dune_owner_pivot_b')->count())->toBe(0);
+    } finally {
+        config(['dune.owner_probe_pivot' => null]);
+        Schema::dropIfExists('dune_owner_pivot_b');
+        Schema::dropIfExists('dune_owner_pivot_a');
+        Schema::dropIfExists('dune_owner_probe_a');
+    }
+});
+PHP
 cat > tests/TestCase.php <<'PHP'
 <?php
 declare(strict_types=1);
@@ -603,19 +712,20 @@ $report = json_decode(file_get_contents("baseline-diagnostics.json"), true, 512,
 if (!in_array($report["status"], ["clean", "unknown"], true) || $report["violations"] !== 0 || $report["blockers"] !== [] || !in_array("phpstan", $report["checks"], true) || !in_array("doctor", $report["checks"], true)) { exit(1); }
 $expected = [
     "app/Features/Greeting/Actions/AttachGreetingReference.php" => 1,
-    "app/Features/Greeting/Actions/DeleteGreeting.php" => 1,
+    "app/Features/Greeting/Actions/DeleteGreeting.php" => 2,
+    "app/Features/Greeting/Actions/RenameGreeting.php" => 1,
     "app/Features/Greeting/Actions/RecordGreeting.php" => 1,
     "app/Features/Greeting/Models/GreetingReference.php" => 2,
 ];
 foreach ($report["findings"] as $finding) {
     if ($finding["classification"] !== "unknown" || $finding["rule"] !== "architecture.writeOwner.unknown" || ($expected[$finding["file"]] ?? 0) < 1) { exit(1); }
     $expected[$finding["file"]]--;
-    $resource = match ($finding["file"]) {
-        "app/Features/Greeting/Actions/DeleteGreeting.php" => "table:greeting_references",
-        "app/Features/Greeting/Actions/RecordGreeting.php" => "table:greetings",
-        default => null,
+    $resources = match ($finding["file"]) {
+        "app/Features/Greeting/Actions/DeleteGreeting.php" => ["table:greetings", "table:greeting_references"],
+        "app/Features/Greeting/Actions/RecordGreeting.php" => ["table:greetings"],
+        default => [],
     };
-    if ($resource !== null && (($finding["resources"][0]["resource"] ?? null) !== $resource || ($finding["resources"][0]["relationship"] ?? null) !== "same_feature")) { exit(1); }
+    if ($resources !== [] && (!in_array($finding["resources"][0]["resource"] ?? null, $resources, true) || ($finding["resources"][0]["relationship"] ?? null) !== "same_feature")) { exit(1); }
 }
 if (array_sum($expected) !== 0) { exit(1); }
 '

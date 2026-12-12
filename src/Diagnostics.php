@@ -75,13 +75,45 @@ final readonly class Diagnostics
                     if (! is_array($names) || ! array_is_list($names) || ! array_all($names, static fn (mixed $name): bool => is_string($name))) {
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
+                    $reason = $metadata['reason'] ?? null;
+                    $allowedReasons = match ($rule) {
+                        'architecture.writeOwner' => ['confirmed_foreign_write'],
+                        'architecture.writeOwner.unknown' => ['unsupported_operation', 'unresolved_connection', 'unconfirmed_target', 'unresolved_resource', 'unresolved_model_table', 'undeclared_resource', 'unresolved_caller'],
+                        default => [],
+                    };
+                    if ($reason !== null && ! in_array($reason, $allowedReasons, true)) {
+                        throw new RuntimeException('Invalid PHPStan ownership reason metadata.');
+                    }
                     $analysisFile = $message['analysisFile'] ?? null;
                     $description = $message['analysisDescription'] ?? null;
                     $traitContexts = $message['traitContexts'] ?? [];
                     if (($analysisFile !== null && ! is_string($analysisFile)) || ($description !== null && ! is_string($description)) || ! is_array($traitContexts)) {
                         throw new RuntimeException('Invalid PHPStan trait analysis context.');
                     }
-                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile);
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile, $reason);
+                    $modelCandidate = $metadata['model_candidate'] ?? null;
+                    if ($modelCandidate !== null) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || ! is_string($modelCandidate) || $modelCandidate === '') {
+                            throw new RuntimeException('Invalid PHPStan model candidate metadata.');
+                        }
+                        $finding['model_candidate'] = $modelCandidate;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($modelCandidate, JSON_THROW_ON_ERROR));
+                    }
+                    $configKeys = $metadata['table_config_keys'] ?? [];
+                    if ($configKeys !== []) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || $modelCandidate === null || ! is_array($configKeys) || ! array_is_list($configKeys) || ! array_all($configKeys, static fn (mixed $key): bool => is_string($key) && $key !== '')) {
+                            throw new RuntimeException('Invalid PHPStan table configuration metadata.');
+                        }
+                        $finding['table_config_keys'] = $configKeys;
+                    }
+                    $pivot = $metadata['pivot_candidate'] ?? null;
+                    if ($pivot !== null) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || ! is_array($pivot) || ! is_string($pivot['model'] ?? null) || $pivot['model'] === '' || ! is_string($pivot['relation'] ?? null) || $pivot['relation'] === '' || ! array_key_exists('table', $pivot) || ($pivot['table'] !== null && (! is_string($pivot['table']) || $pivot['table'] === '')) || ! is_array($pivot['config_keys'] ?? null) || ! array_is_list($pivot['config_keys']) || ! array_all($pivot['config_keys'], static fn (mixed $key): bool => is_string($key) && $key !== '')) {
+                            throw new RuntimeException('Invalid PHPStan pivot candidate metadata.');
+                        }
+                        $finding['pivot_candidate'] = $pivot;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($pivot, JSON_THROW_ON_ERROR));
+                    }
                     $locations = [];
                     if ($analysisFile !== null) {
                         $locations['analysis_file'] = $this->relativePath($analysisFile);
@@ -189,7 +221,7 @@ final readonly class Diagnostics
      * @param  list<string>  $names
      * @return array<string, mixed>
      */
-    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null): array
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null, ?string $reason = null): array
     {
         $file = $this->relativePath($file);
         $ownershipRule = in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true);
@@ -241,7 +273,7 @@ final readonly class Diagnostics
             default => 'review_required',
         };
 
-        return [
+        $finding = [
             'id' => 'DUNE-'.hash('sha256', json_encode([$engine, $rule, $file, $line, $message], JSON_THROW_ON_ERROR)),
             'engine' => $engine,
             'rule' => $rule,
@@ -262,6 +294,11 @@ final readonly class Diagnostics
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
             'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
+        if ($reason !== null) {
+            $finding['reason'] = $reason;
+        }
+
+        return $finding;
     }
 
     private function relativePath(string $path): string

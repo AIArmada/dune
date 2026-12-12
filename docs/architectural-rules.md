@@ -32,7 +32,7 @@ Native transaction placement is not an architecture rule. Preserve atomicity, ac
 | --- | --- | --- |
 | `architecture.writeOwner` | Confirmed foreign durable mutation of a known declared resource | Use the existing owner's public entry surface; preserve authorization, connection and transaction behavior. |
 | `architecture.schemaMutation` | `Schema::*` / `SchemaBuilder` mutations or raw DDL SQL outside canonical `Migration` subclass files in `database/migrations/` or `Database/Migrations/` | Move schema changes into standard `extends Illuminate\Database\Migrations\Migration` migration files. |
-| `architecture.writeOwner.unknown` | A recognized mutation or full SQL execution has unresolved target or caller evidence | Verify actual behavior and ownership in focused consumer tests; unknown is not a violation or verified safety. |
+| `architecture.writeOwner.unknown` | A recognized mutation or full SQL execution has unresolved target or caller evidence; the finding `reason` names the missing proof (`unsupported_operation`, `unresolved_connection`, `unconfirmed_target`, `unresolved_resource`, `unresolved_model_table`, `undeclared_resource`, `unresolved_caller`) | Verify actual behavior and ownership in focused consumer tests; unknown is not a violation or verified safety. |
 
 ---
 
