@@ -1984,33 +1984,61 @@ PHP,
     });
 });
 
-it('invalidates cached direct model evidence when the model declaration or resource owner changes', function (): void {
+it('invalidates only dependent model callers on ancestor source changes and retains catalog invalidation', function (): void {
     duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; final class Invoice extends BaseInvoice {}',
+        'app/Features/Billing/Models/BaseInvoice.php' => '<?php namespace App\Features\Billing\Models; class BaseInvoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
         'app/Features/Billing/Actions/Issue.php' => '<?php namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; class Issue { public function run(): void { (new Invoice)->save(); } }',
+        'app/Features/Billing/Actions/Second.php' => '<?php namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; class Second { public function run(): void { (new Invoice)->save(); } }',
+        'app/Features/Billing/Actions/Unrelated.php' => '<?php namespace App\Features\Billing\Actions; class Unrelated extends \stdClass { public function run(): int { return 1; } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $run = static function () use ($project): array {
-            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
+            $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', '-vv', 'app'], $project->root);
             $process->run();
             $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
             expect($report['errors'])->toBe([]);
 
-            return array_merge(...array_column(array_values($report['files']), 'messages'));
+            return [$report, $process->getErrorOutput()];
         };
-        $model = $project->root.'/app/Features/Billing/Models/Invoice.php';
+        $cache = $project->root.'/.dune/cache/resultCache.php';
+        $model = $project->root.'/app/Features/Billing/Models/BaseInvoice.php';
+        $unrelated = $project->root.'/app/Features/Billing/Actions/Unrelated.php';
         $meta = new OwnershipCacheMeta($project->root);
         $original = file_get_contents($model);
         $hash = $meta->getHash();
-        expect($run())->toBe([]);
+        [$cold, $coldLog] = $run();
+        expect($cold['files'])->toBe([])
+            ->and($coldLog)->toContain('Result cache not used')
+            ->and(is_file($cache))->toBeTrue();
+        [$warm, $warmLog] = $run();
+        expect($warm)->toBe($cold)
+            ->and($warmLog)->toContain('0 files will be reanalysed');
+        file_put_contents($unrelated, str_replace('return 1', 'return 2', (string) file_get_contents($unrelated)));
+        [$incremental, $incrementalLog] = $run();
+        expect($incremental)->toBe($cold)
+            ->and($incrementalLog)->toContain('Result cache restored')
+            ->and($meta->getHash())->toBe($hash);
+
         file_put_contents($model, str_replace('"invoices"', '"unclaimed"', $original));
+        [$changed, $changedLog] = $run();
         expect($meta->getHash())->toBe($hash)
-            ->and(array_column($run(), 'identifier'))->toBe(['architecture.writeOwner.unknown']);
+            ->and($changedLog)->toContain('Result cache restored')
+            ->and(array_keys($changed['files']))->toHaveCount(2);
+        foreach ($changed['files'] as $report) {
+            expect(array_column($report['messages'], 'identifier'))->toBe(['architecture.writeOwner.unknown']);
+        }
+        unlink($cache);
+        [$fresh] = $run();
+        expect($fresh)->toBe($changed);
         file_put_contents($model, $original);
-        expect($run())->toBe([]);
+        [$restored] = $run();
+        expect($restored['files'])->toBe([]);
         $manifestHash = $meta->getHash();
         file_put_contents($project->root.'/app/Features/Billing/feature.json', '{"schema":1,"name":"Billing","owns":[]}');
+        [$ownerChanged] = $run();
         expect($meta->getHash())->not->toBe($manifestHash)
-            ->and(array_column($run(), 'identifier'))->toBe(['architecture.writeOwner.unknown']);
+            ->and(array_keys($ownerChanged['files']))->toHaveCount(2);
     });
 });
 

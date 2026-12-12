@@ -21,7 +21,8 @@ foreach (["apps/first", "apps/second"] as $member) {
 }
 '
 status=0
-vendor/bin/dune diagnose --json > foreign-write.json || status=$?
+vendor/bin/dune diagnose --json > foreign-write.json 2> cold-cache.log || status=$?
+cat cold-cache.log
 cat foreign-write.json
 test "$status" -eq 1
 php -r '
@@ -55,7 +56,9 @@ final class TypeProbe
 }
 PHP
 status=0
-vendor/bin/dune diagnose --json > type-violation.json || status=$?
+vendor/bin/dune diagnose --json > type-violation.json 2> incremental-cache.log || status=$?
+cat incremental-cache.log
+grep -E 'Result cache restored.*1 file will be reanalysed' incremental-cache.log
 test "$status" -eq 1
 php -r '
 $report = json_decode(file_get_contents("type-violation.json"), true, 512, JSON_THROW_ON_ERROR);
@@ -83,4 +86,9 @@ if vendor/bin/dune routes:snapshot > ambiguous.log 2>&1; then
   exit 1
 fi
 grep -F 'Multiple Laravel applications' ambiguous.log
+echo 'PHPStan context timings (seconds):'
+for phase in cold warm incremental; do
+  printf '%s: ' "$phase"
+  awk '/Elapsed time:/{sum += $(NF-1)} END {printf "%.2f\n", sum}' "$phase-cache.log"
+done
 echo 'PASS real independent Laravel applications and shared package use isolated contexts, native routes and caches'

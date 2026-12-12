@@ -140,7 +140,7 @@ final class OwnershipRule implements Rule
     }
 
     /**
-     * @param Scope&DependencyTracker $scope
+     * @param  Scope&DependencyTracker  $scope
      * @return list<IdentifierRuleError>
      */
     public function processNode(Node $node, Scope $scope): array
@@ -427,7 +427,7 @@ final class OwnershipRule implements Rule
     }
 
     /**
-     * @param Scope&DependencyTracker $scope
+     * @param  Scope&DependencyTracker  $scope
      * @return array{resource: string, exact: bool}|null
      */
     private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
