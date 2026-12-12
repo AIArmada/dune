@@ -1521,9 +1521,9 @@ it('preserves process details for valid but blocked PHPStan JSON and falls back 
 
     $failure = new ProcessFailure('fallback failure', '', 2, '', new RuntimeException('failure'));
     expect($failure->diagnosticDetail())->toContain('status 2', 'fallback failure');
-    $failure = new ProcessFailure('failure', '', 2, str_repeat('x', 5000)."\xFF".'tail', new RuntimeException('failure'));
+    $failure = new ProcessFailure('failure', '', 2, 'root cause '.str_repeat('x', 5000)."\xFF".'tail', new RuntimeException('failure'));
     expect(strlen($failure->diagnosticDetail()))->toBeLessThan(4200)
-        ->and(json_encode($failure->diagnosticDetail(), JSON_THROW_ON_ERROR))->toContain('tail');
+        ->and(json_encode($failure->diagnosticDetail(), JSON_THROW_ON_ERROR))->toContain('root cause', 'tail');
 });
 
 it('keeps clean diagnostic stdout separate from successful PHPStan stderr warnings', function (): void {

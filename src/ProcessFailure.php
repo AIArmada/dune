@@ -21,8 +21,8 @@ final class ProcessFailure extends RuntimeException
             $detail = trim($this->getMessage());
         }
 
-        if (strlen($detail) > 8192) {
-            $detail = substr($detail, 0, 4096)."\n[output truncated]\n".substr($detail, -4096);
+        if (strlen($detail) > 4096) {
+            $detail = substr($detail, 0, 2048)."\n[output truncated]\n".substr($detail, -2048);
         }
 
         return 'Process exited with status '.$this->exitStatus.': '.mb_convert_encoding($detail, 'UTF-8', 'UTF-8');
