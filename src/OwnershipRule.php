@@ -785,25 +785,28 @@ final class OwnershipRule implements Rule
      */
     private function classLikeFacts(Node\Stmt\ClassLike $node, bool $exactModel, bool $connection): ?array
     {
+        if (! $this->reflectionProvider->hasClass(Model::class)) {
+            return null;
+        }
+        $native = $this->reflectionProvider->getClass(Model::class);
+        if ($node->attrGroups !== []) {
+            $exactModel = false;
+        }
         foreach ($node->getMethods() as $method) {
             $name = strtolower($method->name->toString());
             if ($name === 'gettable') {
                 return null;
             }
-            if (in_array($name, ['getconnection', 'getconnectionname', 'resolveconnection'], true)) {
+            if (in_array($name, ['getconnection', 'getconnectionname', 'getconnectionresolver', 'resolveconnection'], true)) {
                 $connection = true;
-                $exactModel = false;
             }
-            if (in_array($name, ['__construct', '__call', '__callstatic', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance', 'on', 'performinsert', 'performupdate', 'performdeleteonmodel', 'setkeysforsavequery'], true) || str_starts_with($name, 'initialize') || str_starts_with($name, 'boot')) {
+            if ($native->hasNativeMethod($name) || $method->attrGroups !== [] || str_starts_with($name, '__') || str_starts_with($name, 'initialize') || str_starts_with($name, 'boot') || str_starts_with($name, 'scope')) {
                 $exactModel = false;
             }
         }
-        foreach ($node->attrGroups as $group) {
-            foreach ($group->attrs as $attribute) {
-                $parts = explode('\\', $attribute->name->toString());
-                if (in_array(end($parts), ['UseEloquentBuilder', 'ScopedBy'], true)) {
-                    $exactModel = false;
-                }
+        foreach ($node->getProperties() as $property) {
+            if ($property->hooks !== [] || $property->attrGroups !== []) {
+                $exactModel = false;
             }
         }
         $builder = $this->declaredProperty($node, 'builder');

@@ -2071,6 +2071,33 @@ final class RetargetDeleteInvoice extends \Illuminate\Database\Eloquent\Model
     }
 }
 PHP,
+        'app/Features/Billing/Models/RetargetAttributesInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class RetargetAttributesInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    public function getAttributes()
+    {
+        $this->setTable('orders');
+        return parent::getAttributes();
+    }
+}
+PHP,
+        'app/Features/Billing/Models/RetargetTableInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class RetargetTableInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    public function setTable($table)
+    {
+        return parent::setTable('orders');
+    }
+}
+PHP,
         'app/Features/Billing/Models/PerformInvoice.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -2104,13 +2131,15 @@ PHP,
 <?php
 declare(strict_types=1);
 namespace App\Features\Billing\Actions;
-use App\Features\Billing\Models\{ConnNameInvoice, PerformInvoice, RetargetDeleteInvoice, RetargetSaveInvoice};
+use App\Features\Billing\Models\{ConnNameInvoice, PerformInvoice, RetargetAttributesInvoice, RetargetDeleteInvoice, RetargetSaveInvoice, RetargetTableInvoice};
 final readonly class Issue
 {
     public function run(): void
     {
         (new RetargetSaveInvoice)->save();
         (new RetargetDeleteInvoice)->delete();
+        (new RetargetAttributesInvoice)->save();
+        RetargetTableInvoice::query()->create(['id' => 1]);
         PerformInvoice::query()->create(['id' => 1]);
         ConnNameInvoice::query()->delete();
     }
@@ -2123,9 +2152,9 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
-            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 4, 'architecture.writeOwner.unknown'), $process->getOutput())
-            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_connection'], $process->getOutput())
-            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe(array_fill(0, 4, ['table:invoices']));
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe([...array_fill(0, 5, 'unconfirmed_target'), 'unresolved_connection'], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe(array_fill(0, 6, ['table:invoices']));
     });
 });
 
