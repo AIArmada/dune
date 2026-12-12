@@ -2565,7 +2565,7 @@ it('retains SQL exemptions when runtime connection dispatch is unresolved', func
             PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
             '--configuration='.duneOwnershipConfig($project),
             '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
-            '--error-format=json', '--no-progress', $file,
+            '--error-format=json', '--no-progress', $file, 'app/Features/Billing/Queries/CustomConnection.php',
         ], $project->root);
         $process->run();
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
