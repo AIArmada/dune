@@ -2665,3 +2665,61 @@ it('executes isolated private nullable type declarations with and without an opt
     expect($process->run())->toBe(0, $process->getErrorOutput())
         ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([true, true, true, []]);
 });
+
+it('proves direct positive and terminating negative exact guards without deferred or shadowable propagation', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Other;
+            final class Entry {
+                public function positive(object $value): void {
+                    if ($value instanceof Driver) {
+                        app(Driver::class);
+                        Driver::make();
+                        app(Other::class);
+                        $later = fn () => app(Driver::class);
+                        if (true) { app(Driver::class); }
+                    }
+                    app(Driver::class);
+                }
+                public function terminating(object $value): string {
+                    if (! $value instanceof Driver) { throw new \RuntimeException; }
+                    return Driver::class;
+                }
+                public function negative(object $value): void {
+                    if (! $value instanceof Driver) { $value = new \stdClass; }
+                    app(Driver::class);
+                }
+                public function bound(): void {
+                    if (\class_exists('Optional\\Driver')) {
+                        app('Optional\\Driver');
+                        Driver::make();
+                    }
+                }
+                public function shadowable(): void {
+                    if (class_exists(Driver::class)) {
+                        app(Driver::class);
+                    }
+                }
+                public function either(object $value): void {
+                    if ($value instanceof Driver || $value instanceof Other) {
+                        app(Driver::class);
+                    }
+                }
+            }
+            PHP,
+        'packages/client/src/Shadow.php' => '<?php namespace Client; function class_exists(string $name): bool { return true; }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver { public static function make(): self { return new self; } }',
+        'packages/optional/src/Other.php' => '<?php namespace Optional; class Other {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $unknown = implode("\n", array_filter(new Architecture($project)->check(), static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':8 ', $file.':9 ', $file.':18 ', $file.':25 ', $file.':26 ')
+            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':22 ', $file.':30 ', $file.':31 ', $file.':36 ');
+    });
+});

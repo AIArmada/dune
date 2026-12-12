@@ -382,46 +382,83 @@ final readonly class Architecture
         foreach ($finder->findInstanceOf($ast, Node\Stmt\ClassMethod::class) as $method) {
             $statements = $method->stmts ?? [];
             foreach ($statements as $index => $statement) {
-                if (! $statement instanceof Node\Stmt\If_ || $statement->else !== null || $statement->elseifs !== [] || count($statement->stmts) !== 1 || ! $statement->stmts[0] instanceof Node\Stmt\Return_ || $statement->stmts[0]->expr !== null || ! $statement->cond instanceof Node\Expr\BooleanNot) {
+                if (! $statement instanceof Node\Stmt\If_) {
                     continue;
                 }
-
-                $guard = $statement->cond->expr;
-                if (! $guard instanceof Node\Expr\FuncCall || $guard->isFirstClassCallable() || count($guard->getArgs()) !== 1) {
+                $guard = $statement->cond;
+                $negative = $guard instanceof Node\Expr\BooleanNot;
+                if ($negative) {
+                    $guard = $guard->expr;
+                }
+                $proof = $this->existenceCondition($guard);
+                if ($proof === null) {
                     continue;
                 }
-
-                $kind = $this->nativeExistenceCheck($guard);
-                if ($kind === null) {
-                    continue;
-                }
-
-                $name = $this->classLiteral($guard->getArgs()[0]);
-                if ($name === null) {
-                    continue;
-                }
-
-                $proven[spl_object_id($name)] = $kind;
-                $next = $statements[$index + 1] ?? null;
-                if (! $next instanceof Node\Stmt\Expression) {
-                    continue;
-                }
-
-                $expression = $next->expr instanceof Node\Expr\Assign ? $next->expr->expr : $next->expr;
-                if ((! $expression instanceof Node\Expr\MethodCall && ! $expression instanceof Node\Expr\StaticCall && ! $expression instanceof Node\Expr\FuncCall) || $expression->isFirstClassCallable()) {
-                    continue;
-                }
-
-                foreach ($expression->getArgs() as $argument) {
-                    $reference = $this->classLiteral($argument);
-                    if ($reference !== null && $reference->toString() === $name->toString()) {
-                        $proven[spl_object_id($reference)] = $kind;
+                [$name, $kind] = $proof;
+                if ($negative) {
+                    $terminator = $statement->stmts[0] ?? null;
+                    if ($statement->else !== null || $statement->elseifs !== [] || count($statement->stmts) !== 1 || (! $terminator instanceof Node\Stmt\Return_ && ! ($terminator instanceof Node\Stmt\Expression && $terminator->expr instanceof Node\Expr\Throw_))) {
+                        continue;
                     }
+                    $next = $statements[$index + 1] ?? null;
+                    if ($next !== null) {
+                        $this->proveGuardedStatement($next, $name, $kind, $proven);
+                    }
+
+                    continue;
+                }
+                foreach ($statement->stmts as $direct) {
+                    $this->proveGuardedStatement($direct, $name, $kind, $proven);
                 }
             }
         }
 
         return $proven;
+    }
+
+    /** @return array{Node\Name\FullyQualified|Node\Scalar\String_, string}|null */
+    private function existenceCondition(Node\Expr $condition): ?array
+    {
+        if ($condition instanceof Node\Expr\Instanceof_ && $condition->class instanceof Node\Name\FullyQualified) {
+            return [$condition->class, 'instanceof'];
+        }
+
+        return $condition instanceof Node\Expr\FuncCall ? $this->literalExistenceOperand($condition) : null;
+    }
+
+    /** @param array<int, string> $proven */
+    private function proveGuardedStatement(Node\Stmt $statement, Node\Name\FullyQualified|Node\Scalar\String_ $name, string $kind, array &$proven): void
+    {
+        $expression = match (true) {
+            $statement instanceof Node\Stmt\Expression => $statement->expr,
+            $statement instanceof Node\Stmt\Return_ => $statement->expr,
+            default => null,
+        };
+        if ($expression instanceof Node\Expr\Assign) {
+            $expression = $expression->expr;
+        }
+        if ($expression === null) {
+            return;
+        }
+        $reference = $this->literalClassNameNode($expression);
+        if ($reference !== null && $this->literalClassName($reference) === $this->literalClassName($name)) {
+            $proven[spl_object_id($reference)] = $kind;
+        }
+        if ((! $expression instanceof Node\Expr\MethodCall && ! $expression instanceof Node\Expr\StaticCall && ! $expression instanceof Node\Expr\FuncCall) || $expression->isFirstClassCallable()) {
+            return;
+        }
+        if ($expression instanceof Node\Expr\StaticCall && $expression->class instanceof Node\Name\FullyQualified && $kind !== 'trait_exists' && $this->literalClassName($expression->class) === $this->literalClassName($name)) {
+            $proven[spl_object_id($expression->class)] = $kind;
+        }
+        foreach ($expression->getArgs() as $argument) {
+            if ($argument->unpack || $argument->byRef || $argument->name !== null) {
+                continue;
+            }
+            $reference = $this->literalClassNameNode($argument->value);
+            if ($reference !== null && $this->literalClassName($reference) === $this->literalClassName($name)) {
+                $proven[spl_object_id($reference)] = $kind;
+            }
+        }
     }
 
     /** @return array{Node\Name\FullyQualified|Node\Scalar\String_, string}|null */
@@ -468,13 +505,6 @@ final readonly class Architecture
         $kind = strtolower($resolved->toString());
 
         return in_array($kind, ['class_exists', 'interface_exists', 'trait_exists', 'enum_exists'], true) ? $kind : null;
-    }
-
-    private function classLiteral(Node\Arg $argument): ?Node\Name\FullyQualified
-    {
-        $value = $argument->value;
-
-        return ! $argument->unpack && ! $argument->byRef && $argument->name === null && $value instanceof Node\Expr\ClassConstFetch && $value->class instanceof Node\Name\FullyQualified && $value->name instanceof Node\Identifier && strtolower($value->name->toString()) === 'class' ? $value->class : null;
     }
 
     private static function suppressedTest(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall|Node\Expr\FuncCall $call): bool
