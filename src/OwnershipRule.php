@@ -461,13 +461,36 @@ final class OwnershipRule implements Rule
             $expression = $expression->var;
         }
 
-        return $expression instanceof Node\Expr\StaticCall && $expression->class instanceof Node\Name && $scope->resolveName($expression->class) === DB::class
-            && $this->methodName($expression, $scope) === 'table' && ! $expression->isFirstClassCallable() && $this->plainArguments($expression, $scope);
+        return $expression instanceof Node\Expr\StaticCall && $this->defaultTableRoot($expression, $scope);
+    }
+
+    private function defaultTableRoot(Node\Expr\StaticCall $expression, Scope $scope): bool
+    {
+        if (! $expression->class instanceof Node\Name || $this->methodName($expression, $scope) !== 'table' || $expression->isFirstClassCallable() || ! $this->plainArguments($expression, $scope)) {
+            return false;
+        }
+        $class = $scope->resolveName($expression->class);
+        if ($class === DB::class) {
+            return true;
+        }
+        if ($class !== CapsuleManager::class) {
+            return false;
+        }
+        foreach ($expression->args as $index => $argument) {
+            if (! $argument instanceof Node\Arg || $argument->unpack) {
+                return false;
+            }
+            if (($argument->name?->toString() === 'connection' || ($argument->name === null && $index === 2)) && ! $scope->getNativeType($argument->value)->isNull()->yes()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function defaultConnectionRoot(Node\Expr $expression, Scope $scope): bool
     {
-        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || $scope->resolveName($expression->class) !== DB::class || $this->methodName($expression, $scope) !== 'connection' || $expression->isFirstClassCallable()) {
+        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || ! in_array($scope->resolveName($expression->class), [DB::class, CapsuleManager::class], true) || $this->methodName($expression, $scope) !== 'connection' || $expression->isFirstClassCallable()) {
             return false;
         }
         if ($expression->args === []) {
@@ -498,7 +521,7 @@ final class OwnershipRule implements Rule
             array_unshift($steps, $expression);
             $expression = $expression->var;
         }
-        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || $scope->resolveName($expression->class) !== DB::class || $this->methodName($expression, $scope) !== 'table' || $expression->isFirstClassCallable() || count($expression->args) !== 1) {
+        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || ! $this->defaultTableRoot($expression, $scope) || count($expression->args) !== 1) {
             return null;
         }
         $argument = $this->targetArgument($expression, 'table');
