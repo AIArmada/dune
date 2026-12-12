@@ -2522,6 +2522,78 @@ PHP,
     });
 });
 
+it('tracks straight line native table setters and builder modifiers without assuming aliases or scopes are inert', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Orders/feature.json' => '{"schema":1,"name":"Orders","owns":["table:orders"]}',
+        'app/Features/Billing/Models/Order.php' => '<?php namespace App\Features\Billing\Models; class Order extends \Illuminate\Database\Eloquent\Model { protected $table = "orders"; }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{Invoice, Order};
+final class Issue
+{
+    public function owned(): void
+    {
+        $invoice = new Invoice;
+        $invoice->setTable('orders');
+        $invoice->setTable('invoices');
+        $invoice->save();
+    }
+    public function foreign(): void
+    {
+        $invoice = new Invoice;
+        $invoice->setTable('orders');
+        $invoice->save();
+    }
+    public function builderOwned(): void
+    {
+        $query = Invoice::query();
+        $query->whereKey(1);
+        $query->where('name', 'x');
+        $query->update(['name' => 'y']);
+    }
+    public function builderForeign(): void
+    {
+        $query = Order::query();
+        $query->whereKey(1);
+        $query->delete();
+    }
+    public function builderAlias(): void
+    {
+        $query = Invoice::query();
+        $alias = $query;
+        $alias->from('orders');
+        $query->delete();
+    }
+    public function builderCallback(): void
+    {
+        $query = Invoice::query();
+        $query->where(fn ($builder) => $builder->from('orders'));
+        $query->delete();
+    }
+    public function builderConnection(): void
+    {
+        $query = Invoice::on('archive');
+        $query->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'line'))->toBe([17, 30, 37, 43, 48], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['violation', 'violation', 'unknown', 'unknown', 'unknown'])
+            ->and($findings[0]['resources'][0]['resource'])->toBe('table:orders')
+            ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders');
+    });
+});
+
 it('invalidates only dependent model callers on ancestor source changes and retains catalog invalidation', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; final class Invoice extends BaseInvoice {}',

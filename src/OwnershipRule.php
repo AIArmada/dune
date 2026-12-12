@@ -71,7 +71,7 @@ final class OwnershipRule implements Rule
 
     private const array RETARGET_METHODS = ['settable', 'setconnection', 'setmodel', 'from', 'setquery'];
 
-    private const array SAFE_BUILDER_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull', 'wherebetween', 'orwherebetween', 'wherecolumn', 'orwherecolumn', 'whereexists', 'orwhereexists', 'wherenotexists', 'orwherenotexists', 'whereintegerinraw', 'whereintegernotinraw', 'orderby', 'orderbydesc', 'latest', 'oldest', 'limit', 'offset', 'take', 'skip', 'reorder', 'inrandomorder', 'has', 'orhas', 'doesnthave', 'ordoesnthave', 'wherehas', 'orwherehas', 'wheredoesnthave', 'orwheredoesnthave', 'withoutglobalscope', 'withoutglobalscopes', 'withoutscope', 'withoutscopes'];
+    private const array SAFE_BUILDER_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull', 'wherebetween', 'orwherebetween', 'wherecolumn', 'orwherecolumn', 'whereintegerinraw', 'whereintegernotinraw', 'wherekey', 'wherekeynot', 'orderby', 'orderbydesc', 'latest', 'oldest', 'limit', 'offset', 'take', 'skip', 'reorder', 'inrandomorder', 'withoutglobalscope', 'withoutglobalscopes'];
 
     private const array STATIC_BUILDER_METHODS = ['query', 'on', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships'];
 
@@ -646,7 +646,39 @@ final class OwnershipRule implements Rule
     /** @return array{class: string, table: ?string}|null */
     private function localFreshModelRoot(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): ?array
     {
-        if ($scope->isInTrait() || $scope->isInAnonymousFunction() || ! $node->var instanceof Node\Expr\Variable || ! is_string($node->var->name) || $node->getStartFilePos() < 0 || $node->getEndFilePos() < 0 || $node->args !== []) {
+        if ($node->args !== []) {
+            return null;
+        }
+        $local = $this->localReceiver($node, $scope);
+        if ($local === null) {
+            return null;
+        }
+        $fresh = $this->freshModelRoot($local['root'], $scope);
+        if ($fresh === null) {
+            return null;
+        }
+        foreach ($local['steps'] as $step) {
+            if ($this->methodName($step, $scope) !== 'settable' || $step->isFirstClassCallable() || count($step->args) !== 1) {
+                return null;
+            }
+            $argument = $this->targetArgument($step, 'table');
+            if ($argument === null || ! $argument->value instanceof Node\Scalar\String_) {
+                return null;
+            }
+            $table = $this->resourceName($argument->value, true, $scope);
+            if ($table === null) {
+                return null;
+            }
+            $fresh['table'] = $table;
+        }
+
+        return $fresh;
+    }
+
+    /** @return array{root: Node\Expr, steps: list<Node\Expr\MethodCall>}|null */
+    private function localReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): ?array
+    {
+        if ($scope->isInTrait() || $scope->isInAnonymousFunction() || ! $node->var instanceof Node\Expr\Variable || ! is_string($node->var->name) || $node->getStartFilePos() < 0 || $node->getEndFilePos() < 0) {
             return null;
         }
         $variable = $node->var->name;
@@ -661,12 +693,17 @@ final class OwnershipRule implements Rule
             if (! $first instanceof Node\Stmt\Expression || ! $first->expr instanceof Node\Expr\Assign || ! $first->expr->var instanceof Node\Expr\Variable || $first->expr->var->name !== $variable) {
                 continue;
             }
-            $second = $method->stmts[1] ?? null;
-            if (! $second instanceof Node\Stmt\Expression || ! $second->expr instanceof Node\Expr\MethodCall || $second->expr->getStartFilePos() !== $node->getStartFilePos() || $second->expr->getEndFilePos() !== $node->getEndFilePos()) {
-                continue;
+            $steps = [];
+            foreach (array_slice($method->stmts, 1) as $statement) {
+                if (! $statement instanceof Node\Stmt\Expression || ! $statement->expr instanceof Node\Expr\MethodCall || ! $statement->expr->var instanceof Node\Expr\Variable || $statement->expr->var->name !== $variable) {
+                    break;
+                }
+                $expression = $statement->expr;
+                if ($expression->getStartFilePos() === $node->getStartFilePos() && $expression->getEndFilePos() === $node->getEndFilePos()) {
+                    return ['root' => $first->expr->expr, 'steps' => $steps];
+                }
+                $steps[] = $expression;
             }
-
-            return $this->freshModelRoot($first->expr->expr, $scope);
         }
 
         return null;
@@ -745,11 +782,17 @@ final class OwnershipRule implements Rule
         }
         $expression = $node->var;
         $safe = true;
-        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
-            $method = $this->methodName($expression, $scope);
-            if ($method === null || in_array($method, self::RETARGET_METHODS, true) || ! in_array($method, self::SAFE_BUILDER_MODIFIERS, true) || $expression->isFirstClassCallable() || ! ($this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class]) || $this->nativeOperation(QueryBuilder::class, $method, [QueryBuilder::class])) || ! array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope))) {
-                $safe = false;
+        if ($expression instanceof Node\Expr\Variable) {
+            $local = $this->localReceiver($node, $scope);
+            if ($local === null) {
+                return null;
             }
+            $expression = $local['root'];
+            $safe = array_all($local['steps'], fn (Node\Expr\MethodCall $step): bool => $this->safeBuilderModifier($step, $scope))
+                && array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
+        }
+        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
+            $safe = $safe && $this->safeBuilderModifier($expression, $scope);
             $expression = $expression->var;
         }
         if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || in_array($expression->class->toLowerString(), ['static', 'parent', 'self'], true)) {
@@ -762,7 +805,17 @@ final class OwnershipRule implements Rule
 
         $class = $scope->resolveName($expression->class);
 
-        return ['class' => $class, 'safe' => $safe && $this->nativeOperation($class, $method, [Model::class])];
+        return ['class' => $class, 'safe' => $safe && $this->nativeOperation($class, $method, [Model::class]) && (! $node->var instanceof Node\Expr\Variable || ($method === 'query' && $expression->args === []))];
+    }
+
+    private function safeBuilderModifier(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $expression, Scope $scope): bool
+    {
+        $method = $this->methodName($expression, $scope);
+
+        return $method !== null && ! in_array($method, self::RETARGET_METHODS, true) && in_array($method, self::SAFE_BUILDER_MODIFIERS, true)
+            && ! $expression->isFirstClassCallable()
+            && ($this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class]) || $this->nativeOperation(QueryBuilder::class, $method, [QueryBuilder::class]))
+            && array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
     }
 
     /** @return array{table: ?string, exactModel: bool, tableExact: bool, nativeAccessor: bool, connection: bool}|null */

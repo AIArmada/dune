@@ -469,6 +469,77 @@ it('serializes native quiet reference insertion and deletion across two PostgreS
     }
 })->with([true, false]);
 PHP
+cat > tests/NativeOwnershipEvidenceTest.php <<'PHP'
+<?php
+declare(strict_types=1);
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
+uses(Tests\TestCase::class);
+final class NativeTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    protected $table = 'dune_owner_probe_a';
+}
+final class ConfiguredTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    public function getTable(): string
+    {
+        return config('dune.owner_probe_table', 'dune_owner_probe_a');
+    }
+}
+final class LiteralTableProbe extends Model
+{
+    public $timestamps = false;
+    protected $guarded = [];
+    public function getTable(): string
+    {
+        return 'dune_owner_probe_a';
+    }
+}
+it('observes native configured table changes and explicit selection without treating defaults as permanent targets', function (): void {
+    expect(DB::connection()->getDriverName())->toBe('pgsql');
+    try {
+        foreach (['dune_owner_probe_a', 'dune_owner_probe_b'] as $table) {
+            Schema::create($table, static function (Blueprint $blueprint): void {
+                $blueprint->id();
+                $blueprint->string('value');
+            });
+        }
+        $native = new NativeTableProbe;
+        $native->setTable('dune_owner_probe_b');
+        $native->value = 'explicit';
+        expect($native->save())->toBeTrue();
+        $fixed = new LiteralTableProbe;
+        $fixed->setTable('dune_owner_probe_b');
+        $fixed->value = 'literal';
+        expect($fixed->save())->toBeTrue();
+        config(['dune.owner_probe_table' => 'dune_owner_probe_a']);
+        $first = new ConfiguredTableProbe;
+        $first->value = 'configured-a';
+        expect($first->save())->toBeTrue();
+        config(['dune.owner_probe_table' => 'dune_owner_probe_b']);
+        $second = new ConfiguredTableProbe;
+        $second->value = 'configured-b';
+        expect($second->save())->toBeTrue()
+            ->and(DB::table('dune_owner_probe_a')->orderBy('id')->pluck('value')->all())->toBe(['literal', 'configured-a'])
+            ->and(DB::table('dune_owner_probe_b')->orderBy('id')->pluck('value')->all())->toBe(['explicit', 'configured-b']);
+        $query = NativeTableProbe::query();
+        $query->where('value', 'literal');
+        expect($query->update(['value' => 'updated']))->toBe(1)
+            ->and(DB::table('dune_owner_probe_a')->where('value', 'updated')->count())->toBe(1)
+            ->and(DB::table('dune_owner_probe_b')->where('value', 'updated')->count())->toBe(0);
+    } finally {
+        config(['dune.owner_probe_table' => null]);
+        Schema::dropIfExists('dune_owner_probe_b');
+        Schema::dropIfExists('dune_owner_probe_a');
+    }
+});
+PHP
 cat > tests/TestCase.php <<'PHP'
 <?php
 declare(strict_types=1);
