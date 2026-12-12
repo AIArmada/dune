@@ -132,29 +132,29 @@ PHP,
 
 it('accepts a sign-complete overflow-safe multiplication guard in a minimal fixture', function (): void {
     w101Fixture([
-        'src/Guard.php' => <<<'PHP'
-<?php
-declare(strict_types=1);
-function w101WouldOverflow(int $left, int $right): bool {
-    if ($left === 0 || $right === 0) {
-        return false;
-    }
-    if ($left > 0) {
-        return $right > 0
-            ? $left > intdiv(PHP_INT_MAX, $right)
-            : $right < intdiv(PHP_INT_MIN, $left);
-    }
-    return $right > 0
-        ? $left < intdiv(PHP_INT_MIN, $right)
-        : $left < intdiv(PHP_INT_MAX, $right);
-}
-function w101MultiplySafe(int $left, int $right): int {
-    if (w101WouldOverflow($left, $right)) {
-        throw new InvalidArgumentException('overflow');
-    }
-    return $left * $right;
-}
-PHP,
+        'src/Guard.php' => <<<'PHP_WRAP'
+        <?php
+        declare(strict_types=1);
+        function w101WouldOverflow(int $left, int $right): bool {
+            if ($left === 0 || $right === 0) {
+                return false;
+            }
+            if ($left > 0) {
+                return $right > 0
+                    ? $left > intdiv(PHP_INT_MAX, $right)
+                    : $right < intdiv(PHP_INT_MIN, $left);
+            }
+            return $right > 0
+                ? $left < intdiv(PHP_INT_MIN, $right)
+                : $left < intdiv(PHP_INT_MAX, $right);
+        }
+        function w101MultiplySafe(int $left, int $right): int {
+            if (w101WouldOverflow($left, $right)) {
+                throw new InvalidArgumentException('overflow');
+            }
+            return $left * $right;
+        }
+        PHP_WRAP,
     ], function (string $root): void {
         expect(w101Phpstan($root, 'src'))->not->toContain('will always evaluate to true');
     });
