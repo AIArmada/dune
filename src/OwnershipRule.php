@@ -215,12 +215,18 @@ final class OwnershipRule implements Rule
         }
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
+            $queryConfirmed = true;
             $model = null;
             $pivot = null;
             $unsupported = in_array($method, self::UNRESOLVED_DB_METHODS, true);
             if (! $unsupported && ! $this->isA($type, [Factory::class])) {
                 if ($this->nativeReceiver($type, [QueryBuilder::class], $method)) {
-                    $resource = $this->literalResource($node, true, $scope) ?? $this->localQueryBuilderResource($node, $scope);
+                    $resource = $this->literalResource($node, true, $scope);
+                    if ($resource !== null) {
+                        $queryConfirmed = $this->hasDefaultQueryRoot($node, $scope);
+                    } else {
+                        $resource = $this->localQueryBuilderResource($node, $scope);
+                    }
                 }
                 $model = $resource === null ? $this->modelResource($node, $scope) : null;
                 $resource ??= $model['resource'] ?? null;
@@ -231,7 +237,7 @@ final class OwnershipRule implements Rule
 
             $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope) || ($model['connection'] ?? false);
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && $pivot === null && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? [], $pivot);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, $queryConfirmed && ($model['exact'] ?? true) && $pivot === null && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? [], $pivot);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -429,6 +435,52 @@ final class OwnershipRule implements Rule
         }
 
         return null;
+    }
+
+    private function hasDefaultQueryRoot(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        if ($node instanceof Node\Expr\StaticCall || $this->receiverType($node, $scope)->getObjectClassNames() !== [QueryBuilder::class]) {
+            return false;
+        }
+        $expression = $node->var;
+        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
+            if ($expression->isFirstClassCallable()) {
+                return false;
+            }
+            $method = $this->methodName($expression, $scope);
+            if ($method === 'table') {
+                return $this->defaultConnectionRoot($expression->var, $scope) && $this->plainArguments($expression, $scope);
+            }
+            if ($method === 'from') {
+                if (! $this->nativeReceiver($this->receiverType($expression, $scope), [QueryBuilder::class], 'from') || ! $this->plainArguments($expression, $scope)) {
+                    return false;
+                }
+            } elseif (! $this->plainQueryModifier($expression, $scope)) {
+                return false;
+            }
+            $expression = $expression->var;
+        }
+
+        return $expression instanceof Node\Expr\StaticCall && $expression->class instanceof Node\Name && $scope->resolveName($expression->class) === DB::class
+            && $this->methodName($expression, $scope) === 'table' && ! $expression->isFirstClassCallable() && $this->plainArguments($expression, $scope);
+    }
+
+    private function defaultConnectionRoot(Node\Expr $expression, Scope $scope): bool
+    {
+        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || $scope->resolveName($expression->class) !== DB::class || $this->methodName($expression, $scope) !== 'connection' || $expression->isFirstClassCallable()) {
+            return false;
+        }
+        if ($expression->args === []) {
+            return true;
+        }
+        $argument = $this->targetArgument($expression, 'name');
+
+        return count($expression->args) === 1 && $argument !== null && $argument->value instanceof Node\Expr\ConstFetch && strtolower($argument->value->name->toString()) === 'null';
+    }
+
+    private function plainArguments(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        return array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
     }
 
     private function localQueryBuilderResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?string

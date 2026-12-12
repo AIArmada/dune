@@ -210,14 +210,14 @@ class Issue
 {
     public function run(Builder $query, string $table): void
     {
-        $query->from('invoices')->insert(['id' => 1]);
+        \Illuminate\Support\Facades\DB::table('invoices')->insert(['id' => 1]);
         $query->from($table)->insert(['id' => 1]);
         $query->from('invoices')->from($table)->insert(['id' => 1]);
         $query->from('invoices')->fromRaw('other')->delete();
     }
 }
 PHP,
-        'app/Features/Billing/Queries/Record.php' => '<?php namespace App\Features\Billing\Queries; use Illuminate\Database\Query\Builder; class Record { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Queries/Record.php' => '<?php namespace App\Features\Billing\Queries; use Illuminate\Database\Query\Builder; class Record { public function run(Builder $query): void { \\Illuminate\\Support\\Facades\\DB::table("invoices")->insert(["id" => 1]); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
@@ -334,7 +334,7 @@ it('rejects private feature imports across monorepo packages while allowing thei
 it('distinguishes known foreign package writes from unassociated root configuration', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Write { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Write { public function run(Builder $query): void { \\Illuminate\\Support\\Facades\\DB::table("invoices")->insert(["id" => 1]); } }',
         'config/bad.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Query\\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
     ]), function (Project $project): void {
         new Installer($project)->install();
@@ -530,7 +530,7 @@ it('permits native transaction placement while enforcing migration-only schema m
 
 it('resolves constant dynamic mutation calls and explicit constant targets without allowing unknown retargeting', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { private const string TABLE = "invoices"; public function run(Builder $query): void { $method = "insert"; $query->from(self::TABLE)->{$method}(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { private const string TABLE = "invoices"; public function run(Builder $query): void { $method = "insert"; \\Illuminate\\Support\\Facades\\DB::table(self::TABLE)->{$method}(["id" => 1]); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { public function run(Builder $query, string $table): void { $method = "delete"; $query->from($table)->{$method}(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
@@ -608,7 +608,7 @@ it('previews installer changes without writing and preserves custom CI steps', f
 
 it('resolves named table arguments instead of trusting an alias in the first position', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from(as: "alias", table: "invoices")->delete(); $query->from(as: "invoices", table: "foreign")->delete(); $query->from("invoices", "alias")->delete(); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { \\Illuminate\\Support\\Facades\\DB::table("invoices")->from(as: "alias", table: "invoices")->delete(); \\Illuminate\\Support\\Facades\\DB::table("invoices")->from(as: "invoices", table: "foreign")->delete(); \\Illuminate\\Support\\Facades\\DB::table("invoices")->from("invoices", "alias")->delete(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php'], $project->root);
@@ -1004,7 +1004,7 @@ it('accepts contract annotations and manifest-backed feature configuration witho
 it('keeps read-through cache and unresolved pivot mutations subject to resource ownership', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","table:invoice_tags","store:billing"]}',
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { Cache::store("billing")->remember("key", 60, static fn (): int => 1); $query->from("invoice_tags")->insert(["invoice_id" => 1, "tag_id" => 2]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { Cache::store("billing")->remember("key", 60, static fn (): int => 1); \\Illuminate\\Support\\Facades\\DB::table("invoice_tags")->insert(["invoice_id" => 1, "tag_id" => 2]); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Support\\Facades\\Cache; use Illuminate\\Contracts\\Cache\\Repository; final readonly class Bad { public function run(Repository $cache): void { $cache->remember("key", 60, static fn (): int => 1); $cache->rememberForever("key", static fn (): int => 1); Cache::store("billing")->put("key", 1); } }',
         'app/Features/Billing/Persistence/Pivot.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Persistence; use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany; final readonly class Pivot { public function run(BelongsToMany $relation): void { $relation->sync([1, 2]); } }',
     ]), function (Project $project): void {
@@ -1041,7 +1041,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
 
 it('checks recognized auxiliary writes without imposing transaction placement', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { $query->from("invoices")->insert(["id" => 1]); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use Illuminate\\Database\\Query\\Builder; final readonly class Issue { public function run(Builder $query): void { \\Illuminate\\Support\\Facades\\DB::table("invoices")->insert(["id" => 1]); } }',
         'database/seeders/GoodSeeder.php' => '<?php declare(strict_types=1); use App\\Features\\Billing\\Actions\\Issue; use Illuminate\\Database\\Query\\Builder; function seed_owned(Issue $issue, Builder $query): void { $issue->run($query); }',
         'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; function seed_direct(ConnectionInterface $db, Builder $query): void { $query->from("invoices")->insert(["id" => 1]); $db->transaction(static fn (): int => 1); }',
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
@@ -1715,7 +1715,7 @@ it('applies runtime rules to explicitly declared workspace member auxiliary file
         'composer.json' => '{"name":"example/app","autoload":{"psr-4":{"App\\\\":"app/"}},"extra":{"dune":{"workspace":{"members":["modules/ledger"]}}}}',
         'modules/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
         'modules/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\Ledger\Actions; final readonly class Write {}',
-        'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { $query->from("invoices")->delete(); };',
+        'modules/ledger/config/bad.php' => '<?php use App\Features\Billing\Actions\Issue; use Illuminate\Database\Query\Builder; return static function (Builder $query): void { \\Illuminate\\Support\\Facades\\DB::table("invoices")->delete(); };',
     ]), function (Project $project): void {
         expect($project->auxiliaryPath('modules/ledger/config/bad.php'))->toBe('config/bad.php')
             ->and(implode("\n", new Architecture($project)->check()))->toContain('[package-host]', '[architecture.dependency.unknown]')->not->toContain('[feature-private]');
@@ -2649,6 +2649,43 @@ PHP,
     });
 });
 
+it('distinguishes literal table candidates on open query receivers from native default query roots', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Orders/feature.json' => '{"schema":1,"name":"Orders","owns":["table:orders"]}',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+class Issue
+{
+    public function run(Builder $query): void
+    {
+        $query->from('invoices')->delete();
+        $query->from('orders')->delete();
+        DB::table('invoices')->from('invoices')->delete();
+        DB::table('invoices')->from('orders')->delete();
+        DB::connection('archive')->table('invoices')->delete();
+        DB::connection(null)->table('orders')->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'line'))->toBe([9, 10, 12, 13, 14], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'unknown', 'violation', 'unknown', 'violation'])
+            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'confirmed_foreign_write', 'unresolved_connection', 'confirmed_foreign_write'])
+            ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoices')
+            ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders');
+    });
+});
+
 it('invalidates only dependent model callers on ancestor source changes and retains catalog invalidation', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; final class Invoice extends BaseInvoice {}',
@@ -2751,8 +2788,8 @@ final class Write
     /** @param 'invoices' $table */
     public function write(Builder $query, string $table): void
     {
-        $query->from($table)->delete();
-        $query->from('invoices')->delete();
+        \Illuminate\Support\Facades\DB::table($table)->delete();
+        \Illuminate\Support\Facades\DB::table('invoices')->delete();
     }
 }
 PHP,
