@@ -2551,3 +2551,47 @@ it('executes missing literal instanceof and catch operands without loading the o
     expect($process->run())->toBe(0, $process->getErrorOutput())
         ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([false, true, []]);
 });
+
+it('proves only literal native existence operands and inert strict comparisons', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Contract;
+            use Optional\Missing;
+            final class Entry {
+                public function run(string $name, object $keys): void {
+                    $exists = \class_exists(Driver::class);
+                    $exists = \class_exists('Optional\\Driver');
+                    $exists = class_exists(Driver::class);
+                    $exists = \class_exists(Contract::class);
+                    $exists = \class_exists(Missing::class);
+                    $exact = \class_exists(Driver::class) ? Driver::class : null;
+                    $sibling = \class_exists(Driver::class) ? Contract::class : null;
+                    $wrong = \class_exists(Driver::class) ? null : Driver::class;
+                    $compare = $name === Driver::class;
+                    $compare = $name !== 'Optional\\Driver';
+                    $match = match ($name) { Driver::class => true, default => false };
+                    $lookup = [Driver::class => true, 'Optional\\Contract' => false][$name] ?? null;
+                    $lookup = $keys[Driver::class];
+                    $assignment = Driver::class;
+                    $load = app(Driver::class);
+                    $loose = $name == Driver::class;
+                    $match = match ($name) { 'other' => Driver::class, default => null };
+                }
+            }
+            PHP,
+        'packages/client/src/Shadow.php' => '<?php namespace Client; function class_exists(string $name): bool { return true; }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $unknown = implode("\n", array_filter(new Architecture($project)->check(), static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':8 ', $file.':9 ', $file.':13 ', $file.':16 ', $file.':17 ', $file.':18 ', $file.':19 ')
+            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':15 ', $file.':20 ', $file.':21 ', $file.':22 ', $file.':23 ', $file.':24 ');
+    });
+});
