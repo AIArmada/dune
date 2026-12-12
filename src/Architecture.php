@@ -142,7 +142,7 @@ final readonly class Architecture
                 $proven[spl_object_id($positive)] = $guard[1];
             }
         }
-        foreach ($finder->find($ast, static fn (Node $node): bool => $node instanceof Node\Expr\BinaryOp\Identical || $node instanceof Node\Expr\BinaryOp\NotIdentical) as $comparison) {
+        foreach ([...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\Identical::class), ...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\NotIdentical::class)] as $comparison) {
             foreach ([$comparison->left, $comparison->right] as $operand) {
                 $literal = $this->literalClassNameNode($operand);
                 if ($literal !== null) {
@@ -402,7 +402,7 @@ final readonly class Architecture
         return $proven;
     }
 
-    /** @return array{Node\\Name\\FullyQualified|Node\\Scalar\\String_, string}|null */
+    /** @return array{Node\Name\FullyQualified|Node\Scalar\String_, string}|null */
     private function literalExistenceOperand(Node\Expr\FuncCall $call): ?array
     {
         if ($call->isFirstClassCallable() || count($call->getArgs()) !== 1) {

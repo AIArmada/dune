@@ -2285,9 +2285,9 @@ it('resolves only declared optional imports and directly guarded class literals'
         $file = 'packages/client/src/Entry.php';
         $messages = new Architecture($project)->check();
         $unknown = array_values(array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
-        expect($unknown)->toHaveCount(8)
-            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ')
-            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':29 ', $file.':30 ', $file.':32 ', $file.':35 ')
+        expect($unknown)->toHaveCount(7)
+            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ', $file.':29 ')
+            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':30 ', $file.':32 ', $file.':35 ')
             ->and(implode("\n", $messages))->toContain($file.':5 [feature-private]');
 
         $manifest = $project->manifest('packages/client/composer.json');
@@ -2445,7 +2445,7 @@ it('fails closed on optional target identity collisions and preserves required d
     });
 });
 
-it('retains optional function and constant imports and disables guard proof for goto', function (): void {
+it('retains optional function and constant imports and disables guard propagation for goto', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/workspace"}',
         'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
@@ -2470,8 +2470,9 @@ it('retains optional function and constant imports and disables guard proof for 
         'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
     ], function (Project $project): void {
         $messages = new Architecture($project)->check();
-        expect($messages)->toHaveCount(6)
-            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'Optional\Driver.')
+        expect($messages)->toHaveCount(5)
+            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'packages/client/src/Entry.php:13 [architecture.dependency.unknown]')
+            ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:9 [architecture.dependency.unknown]')
             ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:3 [architecture.dependency.unknown] Cannot establish the local dependency context for Optional\Driver.');
     });
 });
