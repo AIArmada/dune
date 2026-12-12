@@ -1,0 +1,60 @@
+name: PR 34 model candidate red-green proof
+on:
+  push:
+    branches: [audit/pr34-model-candidate-red-green]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.6'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - name: Red against previous analyzer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proof"
+          git fetch --no-tags --depth=1 origin c608f071d18b6a6cc229553626884218aa5fc4441a6eb3f216e2bcb4719333b4
+          git fetch --no-tags --depth=1 origin 0115d946e3bfaee39051066ca867f8391c0eddaf878f2657ad66c022703fe396
+          git show c608f071d18b6a6cc229553626884218aa5fc4441a6eb3f216e2bcb4719333b4:src/OwnershipRule.php > src/OwnershipRule.php
+          git show c608f071d18b6a6cc229553626884218aa5fc4441a6eb3f216e2bcb4719333b4:src/Diagnostics.php > src/Diagnostics.php
+          status=0
+          vendor/bin/pest tests/ArchitectureTest.php --filter='retains polymorphic model identities|preserves distinct model candidates' --no-tia --fail-on-empty-test-suite --log-junit "$RUNNER_TEMP/proof/red.xml" > "$RUNNER_TEMP/proof/red.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/proof/red.log"
+          test "$status" = 1
+          python3 - "$RUNNER_TEMP/proof/red.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases=list(ET.parse(sys.argv[1]).iter('testcase'))
+          assert len(cases)==2, cases
+          for case in cases:
+              assert len(case.findall('failure'))==1 and not case.findall('error'), case.attrib
+              assert any(x in case.get('name','') for x in ('polymorphic model identities','distinct model candidates')), case.attrib
+          PY
+      - name: Green against exact candidate
+        run: |
+          set -euo pipefail
+          git restore src/OwnershipRule.php src/Diagnostics.php
+          git diff --exit-code 0115d946e3bfaee39051066ca867f8391c0eddaf878f2657ad66c022703fe396 HEAD -- . ':!.github/workflows/pr34-model-candidate-proof.yml'
+          git diff --exit-code
+          vendor/bin/pest tests/ArchitectureTest.php --filter='retains polymorphic model identities|preserves distinct model candidates' --no-tia --fail-on-empty-test-suite --fail-on-skipped --log-junit "$RUNNER_TEMP/proof/green.xml" > "$RUNNER_TEMP/proof/green.log" 2>&1
+          cat "$RUNNER_TEMP/proof/green.log"
+          python3 - "$RUNNER_TEMP/proof/green.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases=list(ET.parse(sys.argv[1]).iter('testcase'))
+          assert len(cases)==2 and all(not any(c.findall(tag) for tag in ('failure','error','skipped')) and int(c.get('assertions',0))>0 for c in cases), cases
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pr34-model-candidate-red-green
+          path: ${{ runner.temp }}/proof/
+          if-no-files-found: error
