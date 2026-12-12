@@ -183,10 +183,10 @@ final class OwnershipRule implements Rule
             if ($sql !== null && SqlSafety::isSchemaMutation($sql)) {
                 return $this->schemaMutation();
             }
-            if ($sql !== null && $method === 'statement' && SqlSafety::isReadOnlyTransactionControl($sql)) {
+            if ($sql !== null && $method === 'statement' && $this->exactNativeSqlReceiver($node, $scope) && SqlSafety::isReadOnlyTransactionControl($sql)) {
                 return [];
             }
-            if ($sql !== null && in_array($method, self::SQL_READS, true) && SqlSafety::hasReadShape($sql)) {
+            if ($sql !== null && in_array($method, self::SQL_READS, true) && $this->exactNativeSqlReceiver($node, $scope) && SqlSafety::hasReadShape($sql)) {
                 return [];
             }
             $table = $sql === null ? null : SqlSafety::literalMutationTable($sql);
@@ -420,6 +420,22 @@ final class OwnershipRule implements Rule
         $class = $this->reflectionProvider->getClass($name);
 
         return $class->hasNativeMethod($method) && in_array($class->getNativeMethod($method)->getDeclaringClass()->getName(), [...$native, Connection::class], true);
+    }
+
+    private function exactNativeSqlReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        if ($node instanceof Node\Expr\StaticCall || ! $node->var instanceof Node\Expr\New_ || ! $node->var->class instanceof Node\Name) {
+            return false;
+        }
+
+        return in_array($scope->resolveName($node->var->class), [
+            Connection::class,
+            \Illuminate\Database\MariaDbConnection::class,
+            \Illuminate\Database\MySqlConnection::class,
+            \Illuminate\Database\PostgresConnection::class,
+            \Illuminate\Database\SQLiteConnection::class,
+            \Illuminate\Database\SqlServerConnection::class,
+        ], true);
     }
 
     private function resourceName(Node\Expr $value, bool $database, Scope $scope): ?string

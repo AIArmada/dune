@@ -652,7 +652,7 @@ it('scans package bootstrap without generated cache and rejects private imports 
 
 it('recognizes unresolved full SQL execution without prescribing read fragments', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Read { public function run(ConnectionInterface $db, Builder $query, int $id): void { $db->select("select * from invoices where id = ?", [$id]); $query->from("invoices")->whereRaw("id = ?", [$id])->get(); } }',
+        'app/Features/Billing/Queries/Read.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Read { public function run(ConnectionInterface $db, Builder $query, int $id): void { (new \Illuminate\Database\Connection(null))->select("select * from invoices where id = ?", [$id]); $query->from("invoices")->whereRaw("id = ?", [$id])->get(); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Queries; use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Query\\Builder; final readonly class Bad { /** @param literal-string $fragment */ public function run(ConnectionInterface $db, Builder $query, string $input, string $fragment): void { $db->select("select * from invoices where id = ".$input); $query->whereRaw($fragment)->get(); $db->select("/* read? */ DELETE FROM invoices RETURNING id"); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
@@ -903,7 +903,7 @@ it('discovers canonical Larastan configuration directories without importing con
 it('rejects direct SQL schema mutations outside migrations including auxiliary files', function (): void {
     duneFixture(duneApp([
         'packages/ledger/composer.json' => '{"name":"example/ledger","autoload":{"psr-4":{"Example\\\\Ledger\\\\":"src/"}}}',
-        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Write { public function run(ConnectionInterface $db): void { $db->statement("/* setup */ CREATE TYPE state AS ENUM (\'active\')"); $db->unprepared("ALTER TABLE invoices ADD COLUMN state text"); $db->select("DROP TABLE invoices"); $db->select("SELECT 1"); } }',
+        'packages/ledger/src/Actions/Write.php' => '<?php declare(strict_types=1); namespace Example\\Ledger\\Actions; use Illuminate\\Database\\ConnectionInterface; final readonly class Write { public function run(ConnectionInterface $db): void { $db->statement("/* setup */ CREATE TYPE state AS ENUM (\'active\')"); $db->unprepared("ALTER TABLE invoices ADD COLUMN state text"); $db->select("DROP TABLE invoices"); (new \Illuminate\Database\Connection(null))->select("SELECT 1"); } }',
         'database/seeders/BadSeeder.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\ConnectionInterface; use Illuminate\\Database\\Schema\\Builder; function seed_schema(ConnectionInterface $db, Builder $schema, string $method): void { $db->statement("COMMENT ON TABLE invoices IS NULL"); $schema->{$method}("invoices"); }',
         'database/migrations/2026_01_01_000000_create_state.php' => '<?php declare(strict_types=1); use Illuminate\\Database\\Migrations\\Migration; use Illuminate\\Support\\Facades\\DB; return new class extends Migration { public function up(): void { DB::statement("CREATE TYPE state AS ENUM (\'active\')"); } };',
     ]), function (Project $project): void {
@@ -1260,9 +1260,9 @@ namespace App\Features\Billing\Queries;
 use Illuminate\Support\Facades\DB;
 final readonly class SqlRead {
     public function ok(): void {
-        DB::select('SELECT * FROM invoices FOR UPDATE');
-        DB::select('WITH x AS (SELECT 1) SELECT * FROM x');
-        DB::select('SELECT replace(?, ?, ?)', ['sample', 's', 'S']);
+        (new \Illuminate\Database\Connection(null))->select('SELECT * FROM invoices FOR UPDATE');
+        (new \Illuminate\Database\Connection(null))->select('WITH x AS (SELECT 1) SELECT * FROM x');
+        (new \Illuminate\Database\Connection(null))->select('SELECT replace(?, ?, ?)', ['sample', 's', 'S']);
     }
     public function bad(): void {
         DB::select('WITH x AS (DELETE FROM invoices RETURNING *) SELECT * FROM x');
@@ -2495,6 +2495,8 @@ it('excludes literal native read-only transaction controls without excluding rea
                     $connection->statement($sql);
                     $connection->select('SELECT pg_advisory_xact_lock(1)');
                     $connection->delete('DELETE FROM invoices');
+                    (new Connection(null))->statement('SET TRANSACTION READ ONLY');
+                    (new Connection(null))->select('SELECT 1');
                 }
             }
             PHP,
@@ -2512,6 +2514,9 @@ it('excludes literal native read-only transaction controls without excluding rea
         $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
         $findings = array_map(static fn (array $message): array => [$message['line'], $message['identifier']], $messages);
         expect($findings)->toBe([
+            [7, 'architecture.writeOwner.unknown'],
+            [9, 'architecture.writeOwner.unknown'],
+            [10, 'architecture.writeOwner.unknown'],
             [11, 'architecture.writeOwner.unknown'],
             [12, 'architecture.writeOwner.unknown'],
             [13, 'architecture.schemaMutation'],
@@ -2519,5 +2524,54 @@ it('excludes literal native read-only transaction controls without excluding rea
             [15, 'architecture.writeOwner.unknown'],
             [16, 'architecture.writeOwner.unknown'],
         ]);
+    });
+});
+
+it('retains SQL exemptions when runtime connection dispatch is unresolved', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/CustomConnection.php' => <<<'PHP'
+            <?php
+            namespace App\Features\Billing\Queries;
+            use Illuminate\Database\Connection;
+            final class CustomConnection extends Connection {
+                public function statement($query, $bindings = []): bool {
+                    return parent::statement('DELETE FROM invoices');
+                }
+            }
+            PHP,
+        'app/Features/Billing/Queries/Dispatch.php' => <<<'PHP'
+            <?php
+            namespace App\Features\Billing\Queries;
+            use Illuminate\Database\Connection;
+            use Illuminate\Database\ConnectionInterface;
+            use Illuminate\Support\Facades\DB;
+            final class Dispatch {
+                public function run(Connection $connection, ConnectionInterface $interface, CustomConnection $custom): void {
+                    $connection->statement('SET TRANSACTION READ ONLY');
+                    $interface->statement('SET TRANSACTION READ ONLY');
+                    $custom->statement('SET TRANSACTION READ ONLY');
+                    $connection->select('SELECT 1');
+                    $interface->select('SELECT 1');
+                    DB::select('SELECT 1');
+                    (new Connection(null))->statement('SET TRANSACTION READ ONLY');
+                    (new Connection(null))->select('SELECT 1');
+                }
+            }
+            PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Dispatch.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration='.duneOwnershipConfig($project),
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'line'))->toBe([8, 9, 10, 11, 12, 13])
+            ->and(array_unique(array_column($messages, 'identifier')))->toBe(['architecture.writeOwner.unknown']);
     });
 });
