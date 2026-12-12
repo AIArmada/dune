@@ -2517,8 +2517,8 @@ it('resolves direct optional nonloading type operands without proving executable
         $file = 'packages/client/src/Entry.php';
         $messages = new Architecture($project)->check();
         $unknown = implode("\n", array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
-        expect($unknown)->not->toContain($file.':11 ', $file.':12 ', $file.':13 ', $file.':16 ')
-            ->and($unknown)->toContain($file.':7 ', $file.':14 ', $file.':15 ', $file.':17 ', $file.':18 ', $file.':19 ', $file.':21 ')
+        expect($unknown)->not->toContain($file.':11 ', $file.':12 ', $file.':13 ', $file.':16 ', $file.':17 ')
+            ->and($unknown)->toContain($file.':7 ', $file.':14 ', $file.':15 ', $file.':18 ', $file.':19 ', $file.':21 ')
             ->and(implode("\n", $messages))->toContain($file.':16 [feature-private]');
 
         $manifest = $project->manifest('packages/client/composer.json');
