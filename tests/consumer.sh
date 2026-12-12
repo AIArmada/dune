@@ -473,6 +473,7 @@ cat > tests/NativeOwnershipEvidenceTest.php <<'PHP'
 <?php
 declare(strict_types=1);
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Schema\Blueprint;
@@ -482,6 +483,11 @@ final class NativeTableProbe extends Model
     public $timestamps = false;
     protected $guarded = [];
     protected $table = 'dune_owner_probe_a';
+    /** @return BelongsToMany<NativeTableProbe, $this> */
+    public function links(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, config('dune.owner_probe_pivot', 'dune_owner_pivot_a'), 'parent_id', 'related_id');
+    }
 }
 final class ConfiguredTableProbe extends Model
 {
@@ -536,6 +542,38 @@ it('observes native configured table changes and explicit selection without trea
     } finally {
         config(['dune.owner_probe_table' => null]);
         Schema::dropIfExists('dune_owner_probe_b');
+        Schema::dropIfExists('dune_owner_probe_a');
+    }
+});
+it('observes native many to many writes under different runtime pivot configuration', function (): void {
+    try {
+        Schema::create('dune_owner_probe_a', static function (Blueprint $blueprint): void {
+            $blueprint->id();
+            $blueprint->string('value');
+        });
+        foreach (['dune_owner_pivot_a', 'dune_owner_pivot_b'] as $table) {
+            Schema::create($table, static function (Blueprint $blueprint): void {
+                $blueprint->unsignedBigInteger('parent_id');
+                $blueprint->unsignedBigInteger('related_id');
+                $blueprint->unique(['parent_id', 'related_id']);
+            });
+        }
+        $parent = NativeTableProbe::create(['value' => 'parent']);
+        $related = NativeTableProbe::create(['value' => 'related']);
+        config(['dune.owner_probe_pivot' => 'dune_owner_pivot_a']);
+        $parent->links()->attach($related->getKey());
+        config(['dune.owner_probe_pivot' => 'dune_owner_pivot_b']);
+        $parent->links()->sync([$related->getKey()]);
+        expect($parent->links()->getTable())->toBe('dune_owner_pivot_b')
+            ->and(DB::table('dune_owner_pivot_a')->count())->toBe(1)
+            ->and(DB::table('dune_owner_pivot_b')->count())->toBe(1);
+        $parent->links()->detach($related->getKey());
+        expect(DB::table('dune_owner_pivot_a')->count())->toBe(1)
+            ->and(DB::table('dune_owner_pivot_b')->count())->toBe(0);
+    } finally {
+        config(['dune.owner_probe_pivot' => null]);
+        Schema::dropIfExists('dune_owner_pivot_b');
+        Schema::dropIfExists('dune_owner_pivot_a');
         Schema::dropIfExists('dune_owner_probe_a');
     }
 });

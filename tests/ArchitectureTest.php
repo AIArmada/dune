@@ -2594,6 +2594,61 @@ PHP,
     });
 });
 
+it('keeps forwarded Eloquent macros unresolved and follows a native local query builder', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Orders/feature.json' => '{"schema":1,"name":"Orders","owns":["table:orders"]}',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+final class Issue
+{
+    public function forwarded(): void
+    {
+        Invoice::query()->whereIn('id', [1])->delete();
+    }
+    public function owned(): void
+    {
+        $query = DB::table('invoices');
+        $query->where('id', 1);
+        $query->delete();
+    }
+    public function foreign(): void
+    {
+        $query = DB::table('invoices');
+        $query->from('orders');
+        $query->delete();
+    }
+    public function alias(): void
+    {
+        $query = DB::table('invoices');
+        $alias = $query;
+        $alias->from('orders');
+        $query->delete();
+    }
+    public function selectedConnection(): void
+    {
+        $query = DB::connection('archive')->table('invoices');
+        $query->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'line'))->toBe([9, 21, 28, 33], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'violation', 'unknown', 'unknown'])
+            ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders');
+    });
+});
+
 it('invalidates only dependent model callers on ancestor source changes and retains catalog invalidation', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; final class Invoice extends BaseInvoice {}',

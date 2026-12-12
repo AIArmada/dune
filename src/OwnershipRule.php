@@ -71,7 +71,7 @@ final class OwnershipRule implements Rule
 
     private const array RETARGET_METHODS = ['settable', 'setconnection', 'setmodel', 'from', 'setquery'];
 
-    private const array SAFE_BUILDER_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull', 'wherebetween', 'orwherebetween', 'wherecolumn', 'orwherecolumn', 'whereintegerinraw', 'whereintegernotinraw', 'wherekey', 'wherekeynot', 'orderby', 'orderbydesc', 'latest', 'oldest', 'limit', 'offset', 'take', 'skip', 'reorder', 'inrandomorder', 'withoutglobalscope', 'withoutglobalscopes'];
+    private const array SAFE_BUILDER_MODIFIERS = ['where', 'orwhere', 'wherekey', 'wherekeynot', 'latest', 'oldest', 'withoutglobalscope', 'withoutglobalscopes'];
 
     private const array STATIC_BUILDER_METHODS = ['query', 'on', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships'];
 
@@ -220,7 +220,7 @@ final class OwnershipRule implements Rule
             $unsupported = in_array($method, self::UNRESOLVED_DB_METHODS, true);
             if (! $unsupported && ! $this->isA($type, [Factory::class])) {
                 if ($this->nativeReceiver($type, [QueryBuilder::class], $method)) {
-                    $resource = $this->literalResource($node, true, $scope);
+                    $resource = $this->literalResource($node, true, $scope) ?? $this->localQueryBuilderResource($node, $scope);
                 }
                 $model = $resource === null ? $this->modelResource($node, $scope) : null;
                 $resource ??= $model['resource'] ?? null;
@@ -429,6 +429,47 @@ final class OwnershipRule implements Rule
         }
 
         return null;
+    }
+
+    private function localQueryBuilderResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?string
+    {
+        if ($node instanceof Node\Expr\StaticCall || $this->receiverType($node, $scope)->getObjectClassNames() !== [QueryBuilder::class] || ! array_all($node->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope))) {
+            return null;
+        }
+        $local = $this->localReceiver($node, $scope);
+        if ($local === null) {
+            return null;
+        }
+        $expression = $local['root'];
+        $steps = $local['steps'];
+        while ($expression instanceof Node\Expr\MethodCall) {
+            array_unshift($steps, $expression);
+            $expression = $expression->var;
+        }
+        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || $scope->resolveName($expression->class) !== DB::class || $this->methodName($expression, $scope) !== 'table' || $expression->isFirstClassCallable() || count($expression->args) !== 1) {
+            return null;
+        }
+        $argument = $this->targetArgument($expression, 'table');
+        if ($argument === null || ! $argument->value instanceof Node\Scalar\String_) {
+            return null;
+        }
+        $resource = $this->resourceName($argument->value, true, $scope);
+        foreach ($steps as $step) {
+            if ($this->methodName($step, $scope) === 'from' && ! $step->isFirstClassCallable() && count($step->args) === 1 && $this->nativeOperation(QueryBuilder::class, 'from', [QueryBuilder::class])) {
+                $argument = $this->targetArgument($step, 'table');
+                if ($argument === null || ! $argument->value instanceof Node\Scalar\String_) {
+                    return null;
+                }
+                $resource = $this->resourceName($argument->value, true, $scope);
+
+                continue;
+            }
+            if ($step->isFirstClassCallable() || ! $this->plainQueryModifier($step, $scope)) {
+                return null;
+            }
+        }
+
+        return $resource;
     }
 
     private function plainQueryModifier(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): bool
@@ -814,7 +855,7 @@ final class OwnershipRule implements Rule
 
         return $method !== null && ! in_array($method, self::RETARGET_METHODS, true) && in_array($method, self::SAFE_BUILDER_MODIFIERS, true)
             && ! $expression->isFirstClassCallable()
-            && ($this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class]) || $this->nativeOperation(QueryBuilder::class, $method, [QueryBuilder::class]))
+            && $this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class])
             && array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope));
     }
 

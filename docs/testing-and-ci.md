@@ -108,6 +108,10 @@ For automated end-to-end verification, define `verify/harness.json` (`schema: 1`
 
 Preview with `vendor/bin/dune verify:run checkout --dry-run` before executing. Dune enforces clean artifact paths, guarantees `cleanup` runs in `finally`, and verifies non-empty artifacts survive cleanup. Keep secrets out of verification artifacts.
 
+## Native resource observations
+
+Use the existing native test suite and verification journeys for deployment-specific ownership evidence. When a diagnostic identifies a model, configuration key or pivot definition, exercise the actual operation against a disposable PostgreSQL deployment and assert which physical tables were mutated. Include alternate supported configuration, cached configuration, connection identity, custom table accessors and retargeting, relation writes, event vetoes and rollback where relevant. Bind evidence to the exact source revision, Composer context, diagnostic ID and tested configuration. Do not include credentials or production records. A passing observation establishes only the executed path and environment; it does not suppress the static ownership unknown or authorize untested paths. The native consumer suite explicitly changes table and pivot configuration at runtime and verifies writes to both physical resources.
+
 ## Production proof
 
 Verify from a clean isolated checkout with disposable services:
