@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
+use SplFileInfo;
 use Throwable;
 
 final readonly class Runner
@@ -331,7 +334,7 @@ final readonly class Runner
         $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
         $relative = '.dune/cache/phpstan/'.hash('sha256', $member);
         $cache = $this->project->root.'/'.$relative;
-        foreach ([$relative, $relative.'/cache', $relative.'/phpstan.neon', $relative.'/analysis.lock', '.dune/cache/.gitignore'] as $path) {
+        foreach ([$relative, $relative.'/cache', $relative.'/cache/resultCache.php', $relative.'/scratch', $relative.'/phpstan.neon', $relative.'/analysis.lock', '.dune/cache/.gitignore'] as $path) {
             if ($this->project->hasSymlink($path)) {
                 throw new RuntimeException('Refusing symlinked analysis cache: '.$path);
             }
@@ -349,6 +352,14 @@ final readonly class Runner
         try {
             if (! flock($lock, LOCK_EX)) {
                 throw new RuntimeException('Cannot lock PHPStan context.');
+            }
+            $scratch = $cache.'/scratch';
+            $this->removeAnalysisScratch($scratch);
+            if (! is_dir($cache.'/cache') && ! mkdir($cache.'/cache', 0700)) {
+                throw new RuntimeException('Cannot create PHPStan result cache directory.');
+            }
+            if (! mkdir($scratch, 0700)) {
+                throw new RuntimeException('Cannot create PHPStan scratch directory.');
             }
             $evidence = new AnalysisEvidence($this->project)->collect($member, $context['members']);
             $config = $cache.'/phpstan.neon';
@@ -394,8 +405,36 @@ final readonly class Runner
 
             return $analysis;
         } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+            try {
+                if (isset($scratch)) {
+                    $this->removeAnalysisScratch($scratch);
+                }
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        }
+    }
+
+    private function removeAnalysisScratch(string $path): void
+    {
+        if (is_link($path) || (file_exists($path) && ! is_dir($path))) {
+            throw new RuntimeException('Unsafe PHPStan scratch directory: '.$path);
+        }
+        if (! is_dir($path)) {
+            return;
+        }
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($iterator as $entry) {
+            if (! $entry instanceof SplFileInfo) {
+                continue;
+            }
+            if (! ($entry->isDir() && ! $entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()))) {
+                throw new RuntimeException('Cannot remove PHPStan scratch entry: '.$entry->getPathname());
+            }
+        }
+        if (! rmdir($path)) {
+            throw new RuntimeException('Cannot remove PHPStan scratch directory: '.$path);
         }
     }
 

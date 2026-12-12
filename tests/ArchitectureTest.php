@@ -45,6 +45,9 @@ function duneOwnershipConfig(Project $project): string
     $contexts = new WorkspaceContexts($project, $project->sources(), $coordinates);
     $path = $project->root.'/.dune/ownership-test.neon';
     $profile = new Installer($project)->analysisProfile('.', $contexts->observed['.'], true);
+    if (! is_dir($project->root.'/.dune/cache')) {
+        mkdir($project->root.'/.dune/cache', 0700);
+    }
     file_put_contents($path, str_replace("    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n", '', $profile));
 
     return $path;

@@ -38,6 +38,17 @@ cmp foreign-write.json foreign-write-warm.json
 cat warm-cache.log
 grep -E 'Result cache restored.*0 files will be reanalysed' warm-cache.log
 test "$(find .dune/cache/phpstan -name resultCache.php -type f | wc -l)" -ge 2
+test -z "$(find .dune/cache/phpstan -name scratch -type d)"
+for member in .dune/cache/phpstan/*; do
+  mkdir "$member/scratch"
+  printf 'stale scratch data' > "$member/scratch/stale.txt"
+done
+status=0
+vendor/bin/dune diagnose --json > restored-result-only.json 2> restored-result-only.log || status=$?
+test "$status" -eq 1
+cmp foreign-write.json restored-result-only.json
+grep -E 'Result cache restored.*0 files will be reanalysed' restored-result-only.log
+test -z "$(find .dune/cache/phpstan -name scratch -type d)"
 rm "$root/apps/second/app/Features/Shipping/Actions/Write.php"
 vendor/bin/dune diagnose --json > clean.json
 php -r '$report = json_decode(file_get_contents("clean.json"), true, 512, JSON_THROW_ON_ERROR); exit($report["status"] === "clean" && $report["findings"] === [] && $report["blockers"] === [] ? 0 : 1);'
