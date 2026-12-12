@@ -2057,6 +2057,20 @@ final class RetargetSaveInvoice extends \Illuminate\Database\Eloquent\Model
     }
 }
 PHP,
+        'app/Features/Billing/Models/RetargetDeleteInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class RetargetDeleteInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    public function delete()
+    {
+        $this->setTable('orders');
+        return parent::delete();
+    }
+}
+PHP,
         'app/Features/Billing/Models/PerformInvoice.php' => <<<'PHP'
 <?php
 declare(strict_types=1);
@@ -2090,12 +2104,13 @@ PHP,
 <?php
 declare(strict_types=1);
 namespace App\Features\Billing\Actions;
-use App\Features\Billing\Models\{ConnNameInvoice, PerformInvoice, RetargetSaveInvoice};
+use App\Features\Billing\Models\{ConnNameInvoice, PerformInvoice, RetargetDeleteInvoice, RetargetSaveInvoice};
 final readonly class Issue
 {
     public function run(): void
     {
         (new RetargetSaveInvoice)->save();
+        (new RetargetDeleteInvoice)->delete();
         PerformInvoice::query()->create(['id' => 1]);
         ConnNameInvoice::query()->delete();
     }
@@ -2108,9 +2123,9 @@ PHP,
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'], $process->getOutput())
-            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection'], $process->getOutput())
-            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe([['table:invoices'], ['table:invoices'], ['table:invoices']]);
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 4, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_connection'], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe(array_fill(0, 4, ['table:invoices']));
     });
 });
 

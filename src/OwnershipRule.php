@@ -536,7 +536,9 @@ final class OwnershipRule implements Rule
         }
         $info = $this->tables[$class];
         $methodName = $this->methodName($node, $scope);
-        $operationNative = $methodName !== null && ($this->nativeOperation($class, $methodName, [Model::class]) || $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class, QueryBuilder::class]));
+        $operationNative = $methodName !== null && ($staticRoot !== null
+            ? $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class])
+            : $this->nativeModelOperation($reflection, $methodName, $node instanceof Node\Expr\StaticCall));
 
         return $info === null || $info['table'] === null ? null : ['resource' => $info['table'], 'exact' => $exact && $info['exactModel'] && $operationNative, 'connection' => $info['connection']];
     }
@@ -544,6 +546,19 @@ final class OwnershipRule implements Rule
     private function existingFinalModel(string $class): bool
     {
         return $this->reflectionProvider->hasClass($class) && $this->reflectionProvider->getClass($class)->isFinal();
+    }
+
+    private function nativeModelOperation(ClassReflection $model, string $method, bool $static): bool
+    {
+        if ($model->hasNativeMethod($method)) {
+            $native = $model->getNativeMethod($method);
+
+            return $native->getDeclaringClass()->getName() === Model::class && (! $static || $native->isStatic());
+        }
+
+        return $this->nativeOperation($model->getName(), '__call', [Model::class])
+            && (! $static || $this->nativeOperation($model->getName(), '__callStatic', [Model::class]))
+            && $this->nativeOperation(EloquentBuilder::class, $method, [EloquentBuilder::class]);
     }
 
     /** @param list<string> $declaring */
@@ -615,7 +630,9 @@ final class OwnershipRule implements Rule
             return null;
         }
 
-        return ['class' => $scope->resolveName($expression->class), 'safe' => $safe];
+        $class = $scope->resolveName($expression->class);
+
+        return ['class' => $class, 'safe' => $safe && $this->nativeOperation($class, $method, [Model::class])];
     }
 
     /** @return array{table: ?string, exactModel: bool, connection: bool}|null */
@@ -648,6 +665,9 @@ final class OwnershipRule implements Rule
             $connection = $facts['connection'];
             $levels = [$class];
             foreach ($class->getTraitUses() as $traitUse) {
+                if ($traitUse->adaptations !== []) {
+                    $exactModel = false;
+                }
                 foreach ($this->traitFacts($traitUse, $seenTraits, $exactModel, $connection) as $trait) {
                     if ($trait === null) {
                         return null;
@@ -742,6 +762,9 @@ final class OwnershipRule implements Rule
             }
             $exactModel = $facts['exactModel'];
             $connection = $facts['connection'];
+            if (array_any($node->getTraitUses(), static fn (Node\Stmt\TraitUse $use): bool => $use->adaptations !== [])) {
+                $exactModel = false;
+            }
             $result[] = ['node' => $node, 'exactModel' => $exactModel, 'connection' => $connection];
             foreach ($node->getTraitUses() as $nested) {
                 foreach ($this->traitFacts($nested, $seenTraits, $exactModel, $connection) as $entry) {
@@ -771,7 +794,7 @@ final class OwnershipRule implements Rule
                 $connection = true;
                 $exactModel = false;
             }
-            if (in_array($name, ['__construct', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance', 'on', 'performinsert', 'performupdate', 'performdeleteonmodel', 'setkeysforsavequery'], true) || str_starts_with($name, 'initialize') || str_starts_with($name, 'boot')) {
+            if (in_array($name, ['__construct', '__call', '__callstatic', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance', 'on', 'performinsert', 'performupdate', 'performdeleteonmodel', 'setkeysforsavequery'], true) || str_starts_with($name, 'initialize') || str_starts_with($name, 'boot')) {
                 $exactModel = false;
             }
         }
