@@ -205,6 +205,11 @@ final class SqlSafety
         return $valid ? implode('.', $parts) : null;
     }
 
+    public static function isReadOnlyTransactionControl(string $sql): bool
+    {
+        return preg_match('/\A[ \t\r\n]*SET[ \t\r\n]+TRANSACTION[ \t\r\n]+(?:ISOLATION[ \t\r\n]+LEVEL[ \t\r\n]+(?:READ[ \t\r\n]+COMMITTED|READ[ \t\r\n]+UNCOMMITTED|REPEATABLE[ \t\r\n]+READ|SERIALIZABLE)[ \t\r\n]+)?READ[ \t\r\n]+ONLY[ \t\r\n]*;?[ \t\r\n]*\z/i', $sql) === 1;
+    }
+
     public static function hasReadShape(string $sql): bool
     {
         $tokens = self::tokenize($sql);

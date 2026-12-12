@@ -2475,3 +2475,49 @@ it('retains optional function and constant imports and disables guard proof for 
             ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:3 [architecture.dependency.unknown] Cannot establish the local dependency context for Optional\Driver.');
     });
 });
+
+it('excludes literal native read-only transaction controls without excluding real or unresolved mutations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Queries/Snapshot.php' => <<<'PHP'
+            <?php
+            namespace App\Features\Billing\Queries;
+            use Illuminate\Database\Connection;
+            final class Snapshot {
+                public function run(Connection $connection, string $sql): void {
+                    $connection->transaction(static function () use ($connection): void {
+                        $connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                    });
+                    $connection->statement('SET TRANSACTION READ ONLY');
+                    $connection->statement(query: 'SET TRANSACTION READ ONLY');
+                    $connection->statement('SET TRANSACTION READ WRITE');
+                    $connection->statement('SET TRANSACTION READ ONLY; DELETE FROM invoices');
+                    $connection->statement('SET TRANSACTION READ ONLY; CREATE TABLE other (id int)');
+                    $connection->statement($sql);
+                    $connection->select('SELECT pg_advisory_xact_lock(1)');
+                    $connection->delete('DELETE FROM invoices');
+                }
+            }
+            PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $file = 'app/Features/Billing/Queries/Snapshot.php';
+        $process = new Process([
+            PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse',
+            '--configuration='.duneOwnershipConfig($project),
+            '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php',
+            '--error-format=json', '--no-progress', $file,
+        ], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/'.$file]['messages'] ?? [];
+        $findings = array_map(static fn (array $message): array => [$message['line'], $message['identifier']], $messages);
+        expect($findings)->toBe([
+            [11, 'architecture.writeOwner.unknown'],
+            [12, 'architecture.writeOwner.unknown'],
+            [13, 'architecture.schemaMutation'],
+            [14, 'architecture.writeOwner.unknown'],
+            [15, 'architecture.writeOwner.unknown'],
+            [16, 'architecture.writeOwner.unknown'],
+        ]);
+    });
+});
