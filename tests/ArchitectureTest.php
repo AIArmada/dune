@@ -2668,6 +2668,9 @@ class Issue
         DB::table('invoices')->from('orders')->delete();
         DB::connection('archive')->table('invoices')->delete();
         DB::connection(null)->table('orders')->delete();
+        \Illuminate\Database\Capsule\Manager::table('invoices')->delete();
+        \Illuminate\Database\Capsule\Manager::table('orders')->delete();
+        \Illuminate\Database\Capsule\Manager::table('invoices', null, 'archive')->delete();
     }
 }
 PHP,
@@ -2678,9 +2681,9 @@ PHP,
         $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
         $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
         expect($result['blockers'])->toBe([])
-            ->and(array_column($findings, 'line'))->toBe([9, 10, 12, 13, 14], $process->getOutput())
-            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'unknown', 'violation', 'unknown', 'violation'])
-            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'confirmed_foreign_write', 'unresolved_connection', 'confirmed_foreign_write'])
+            ->and(array_column($findings, 'line'))->toBe([9, 10, 12, 13, 14, 16, 17], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'unknown', 'violation', 'unknown', 'violation', 'violation', 'unknown'])
+            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'confirmed_foreign_write', 'unresolved_connection', 'confirmed_foreign_write', 'confirmed_foreign_write', 'unconfirmed_target'])
             ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoices')
             ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders');
     });
