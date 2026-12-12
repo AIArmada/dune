@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use PDO;
 use PDOStatement;
 use PhpParser\Node;
@@ -59,7 +60,13 @@ final class OwnershipRule implements Rule
 
     private const array SCHEMA_RECEIVERS = [SchemaBuilder::class, Schema::class];
 
-    private const array CONNECTION_RECEIVERS = [ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class];
+    private const array CONNECTION_RECEIVERS = [ConnectionInterface::class, Connection::class, DB::class, DatabaseManager::class, CapsuleManager::class];
+
+    private const array RETARGET_METHODS = ['settable', 'setconnection', 'setmodel', 'from', 'setquery'];
+
+    private const array SAFE_BUILDER_MODIFIERS = ['where', 'orwhere', 'wherein', 'wherenotin', 'wherenull', 'wherenotnull', 'wherebetween', 'orwherebetween', 'wherecolumn', 'orwherecolumn', 'whereexists', 'orwhereexists', 'wherenotexists', 'orwherenotexists', 'whereintegerinraw', 'whereintegernotinraw', 'orderby', 'orderbydesc', 'latest', 'oldest', 'limit', 'offset', 'take', 'skip', 'reorder', 'inrandomorder', 'has', 'orhas', 'doesnthave', 'ordoesnthave', 'wherehas', 'orwherehas', 'wheredoesnthave', 'orwheredoesnthave', 'withoutglobalscope', 'withoutglobalscopes', 'withoutscope', 'withoutscopes'];
+
+    private const array STATIC_BUILDER_METHODS = ['query', 'on', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships'];
 
     private const array DB_METHODS = [
         'save', 'savequietly', 'saveorfail', 'saveorignore', 'performinsert', 'performupdate', 'performdeleteonmodel',
@@ -123,7 +130,7 @@ final class OwnershipRule implements Rule
 
     private readonly Parser $parser;
 
-    /** @var array<string, ?string> */
+    /** @var array<string, array{table: ?string, exactModel: bool, connection: bool}|null> */
     private array $tables = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
@@ -188,12 +195,13 @@ final class OwnershipRule implements Rule
             }
             $table = $sql === null ? null : SqlSafety::literalMutationTable($sql);
 
-            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true, ! $this->requiresConnectionEvidence($node, $scope));
+            return $this->ownershipFindings($table === null ? [] : ['table:'.$table], $relative, $scope, true, ! $this->requiresConnectionEvidence($node, $scope), in_array($method, ['statement', 'unprepared', 'affectingstatement'], true));
         }
         if ($database && in_array($method, self::DB_METHODS, true)) {
             $resource = null;
             $model = null;
-            if (! in_array($method, self::UNRESOLVED_DB_METHODS, true) && ! $this->isA($type, [Relation::class, Factory::class])) {
+            $unsupported = in_array($method, self::UNRESOLVED_DB_METHODS, true);
+            if (! $unsupported && ! $this->isA($type, [Factory::class])) {
                 if ($this->nativeReceiver($type, [QueryBuilder::class], $method)) {
                     $resource = $this->literalResource($node, true, $scope);
                 }
@@ -201,9 +209,9 @@ final class OwnershipRule implements Rule
                 $resource ??= $model['resource'] ?? null;
             }
 
-            $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope);
+            $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope) || ($model['connection'] ?? false);
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, requiresRuntimeEvidence: $unresolvedConnection, confirmedTarget: ($model['exact'] ?? true) && ! $unresolvedConnection);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -220,7 +228,7 @@ final class OwnershipRule implements Rule
                 }
             }
 
-            return $this->ownershipFindings($resources, $relative, $scope);
+            return $this->ownershipFindings($resources, $relative, $scope, unsupportedOperation: in_array($method, self::UNRESOLVED_STORE_METHODS, true));
         }
 
         return [];
@@ -236,19 +244,22 @@ final class OwnershipRule implements Rule
      * @param  list<string>  $resources
      * @return list<IdentifierRuleError>
      */
-    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true): array
+    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false): array
     {
         sort($resources, SORT_STRING);
         $class = $scope->getClassReflection()?->getName() ?? '<none>';
         $featureId = $this->catalogs->featureIdForPath($relative);
         $member = Project::memberForPath($relative, $this->catalogs->members);
         $domains = $this->catalogs->domainsForPath($relative);
-        $unknown = $resources === [] || $domains === [] || $requiresRuntimeEvidence;
+        $unknown = $resources === [] || $domains === [] || $requiresRuntimeEvidence || ! $confirmedTarget;
+        $undeclared = false;
+        $unresolvedCaller = false;
         foreach ($domains as $domain) {
             foreach ($resources as $resource) {
                 $owner = $this->catalogs->resourcesForPath($resource, $relative)[$domain] ?? null;
                 if ($owner === null) {
                     $unknown = true;
+                    $undeclared = true;
 
                     continue;
                 }
@@ -256,21 +267,31 @@ final class OwnershipRule implements Rule
                     continue;
                 }
                 if ($confirmedTarget && ($featureId !== null || $member !== $owner['member'])) {
-                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to a different declared owner. Caller: '.$class.'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->metadata(['resources' => $resources])->build()];
+                    return [RuleErrorBuilder::message('Durable resource '.$resource.' belongs to a different declared owner. Caller: '.$class.'. '.$this->describeOwners($resources, $relative).' Domain: '.$domain.'. Delegate confirmed foreign writes through the owning public API.')->identifier('architecture.writeOwner')->metadata(['resources' => $resources, 'reason' => 'confirmed_foreign_write'])->build()];
                 }
                 $unknown = true;
+                $unresolvedCaller = true;
             }
         }
         if (! $unknown) {
             return [];
         }
 
+        $reason = match (true) {
+            $unsupportedOperation => 'unsupported_operation',
+            $requiresRuntimeEvidence => 'unresolved_connection',
+            ! $confirmedTarget => 'unconfirmed_target',
+            $resources === [] => 'unresolved_resource',
+            $undeclared => 'undeclared_resource',
+            $unresolvedCaller => 'unresolved_caller',
+            default => 'unresolved_resource',
+        };
         $message = 'Unresolved durable mutation'.($resources === [] ? ' of an unresolved resource' : ' of '.implode(', ', $resources)).'. Caller: '.$class.'.';
         if ($resources !== []) {
             $message .= ' '.$this->describeOwners($resources, $relative);
         }
 
-        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata(['resources' => $resources])->build()];
+        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata(['resources' => $resources, 'reason' => $reason])->build()];
     }
 
     /** @param list<string> $resources */
@@ -415,8 +436,15 @@ final class OwnershipRule implements Rule
             return false;
         }
         $class = $this->reflectionProvider->getClass($name);
+        if ($class->isInterface()) {
+            return false;
+        }
+        $allowed = $native;
+        if (in_array(ConnectionInterface::class, $native, true) || in_array(Connection::class, $native, true)) {
+            $allowed[] = Connection::class;
+        }
 
-        return $class->hasNativeMethod($method) && in_array($class->getNativeMethod($method)->getDeclaringClass()->getName(), [...$native, Connection::class], true);
+        return $class->hasNativeMethod($method) && in_array($class->getNativeMethod($method)->getDeclaringClass()->getName(), $allowed, true);
     }
 
     private function resourceName(Node\Expr $value, bool $database, Scope $scope): ?string
@@ -428,84 +456,329 @@ final class OwnershipRule implements Rule
 
     /**
      * @param  Scope&DependencyTracker  $scope
-     * @return array{resource: string, exact: bool}|null
+     * @return array{resource: string, exact: bool, connection: bool}|null
      */
     private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
         $receiver = $this->receiverType($node, $scope);
-        $classes = $receiver->getObjectClassNames();
-        if (count($classes) !== 1) {
+        $class = null;
+        $exact = false;
+        $staticRoot = ! $node instanceof Node\Expr\StaticCall && $this->isA($receiver, [EloquentBuilder::class]) ? $this->staticModelRoot($node, $scope) : null;
+        if ($staticRoot !== null) {
+            $class = $staticRoot['class'];
+            $exact = $staticRoot['safe'];
+        } elseif ($this->isA($receiver, [Relation::class])) {
+            $class = $this->genericModelClass($receiver, Relation::class, 'TRelatedModel');
+            if ($class === null || ! $this->existingFinalModel($class)) {
+                return null;
+            }
+        } elseif ($this->isA($receiver, [Model::class])) {
+            $classes = $receiver->getObjectClassNames();
+            if (count($classes) !== 1) {
+                return null;
+            }
+            $class = $classes[0];
+            if ($node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true)) {
+                $exact = true;
+            } elseif (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
+                $exact = true;
+            } elseif (! $this->existingFinalModel($class)) {
+                return null;
+            }
+            if ($exact && $this->chainRetargeted($node, $scope)) {
+                $exact = false;
+            }
+        } elseif ($this->isA($receiver, [EloquentBuilder::class])) {
+            $class = $this->genericModelClass($receiver, EloquentBuilder::class, 'TModel');
+            if ($class === null || ! $this->existingFinalModel($class)) {
+                return null;
+            }
+        } else {
             return null;
-        }
-        $class = $classes[0];
-        $exact = $node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true);
-        if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
-            $exact = true;
-        }
-        if (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\StaticCall && $node->var->class instanceof Node\Name && in_array($this->methodName($node->var, $scope), ['query', 'on'], true) && $this->isA($receiver, [EloquentBuilder::class])) {
-            $class = $scope->resolveName($node->var->class);
-            $exact = ! in_array($node->var->class->toLowerString(), ['static', 'parent', 'self'], true);
         }
         $scope->trackClassDependency($class);
         if (! $this->isA(new ObjectType($class), [Model::class]) || ! $this->reflectionProvider->hasClass($class)) {
             return null;
         }
         $reflection = $this->reflectionProvider->getClass($class);
-        if (! $exact && ! $reflection->isFinal()) {
-            return null;
-        }
-        foreach ([$reflection, ...$reflection->getParents()] as $ancestor) {
-            if ($ancestor->getName() === Model::class) {
-                break;
-            }
+        foreach ([$reflection, ...$reflection->getParents(), ...$reflection->getTraits(true)] as $ancestor) {
             $file = $ancestor->getFileName();
             if ($file !== null) {
                 $scope->trackFileDependency($file);
             }
         }
         if (! array_key_exists($class, $this->tables)) {
-            $this->tables[$class] = $this->declaredModelTable($reflection);
+            $this->tables[$class] = $this->modelTableInfo($reflection);
         }
+        $info = $this->tables[$class];
 
-        $resource = $this->tables[$class];
-
-        return $resource === null ? null : ['resource' => $resource, 'exact' => $exact];
+        return $info === null || $info['table'] === null ? null : ['resource' => $info['table'], 'exact' => $exact && $info['exactModel'], 'connection' => $info['connection']];
     }
 
-    private function declaredModelTable(ClassReflection $model): ?string
+    private function existingFinalModel(string $class): bool
     {
-        $classes = [$model, ...$model->getParents()];
+        return $this->reflectionProvider->hasClass($class) && $this->reflectionProvider->getClass($class)->isFinal();
+    }
+
+    private function genericModelClass(Type $type, string $ancestor, string $template): ?string
+    {
+        $reflections = $type->getObjectClassReflections();
+        if (count($reflections) !== 1) {
+            return null;
+        }
+        $ancestorReflection = $reflections[0]->getAncestorWithClassName($ancestor);
+        if ($ancestorReflection === null) {
+            return null;
+        }
+        $templateType = $ancestorReflection->getPossiblyIncompleteActiveTemplateTypeMap()->getType($template);
+        if ($templateType === null) {
+            return null;
+        }
+        $names = $templateType->getObjectClassNames();
+
+        return count($names) === 1 ? $names[0] : null;
+    }
+
+    private function chainRetargeted(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        $expression = $node instanceof Node\Expr\StaticCall ? null : $node->var;
+        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
+            if (in_array($this->methodName($expression, $scope), self::RETARGET_METHODS, true)) {
+                return true;
+            }
+            $expression = $expression->var;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  Scope&DependencyTracker  $scope
+     * @return array{class: string, safe: bool}|null
+     */
+    private function staticModelRoot(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
+    {
+        if ($node instanceof Node\Expr\StaticCall) {
+            return null;
+        }
+        $expression = $node->var;
+        $safe = true;
+        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
+            $method = $this->methodName($expression, $scope);
+            if ($method === null || in_array($method, self::RETARGET_METHODS, true) || ! in_array($method, self::SAFE_BUILDER_MODIFIERS, true) || $expression->isFirstClassCallable() || ! array_all($expression->args, fn ($argument): bool => $argument instanceof Node\Arg && ! $argument->unpack && $this->plainArgument($argument->value, $scope))) {
+                $safe = false;
+            }
+            $expression = $expression->var;
+        }
+        if (! $expression instanceof Node\Expr\StaticCall || ! $expression->class instanceof Node\Name || in_array($expression->class->toLowerString(), ['static', 'parent', 'self'], true)) {
+            return null;
+        }
+        $method = $this->methodName($expression, $scope);
+        if ($method === null || ! in_array($method, self::STATIC_BUILDER_METHODS, true) || $expression->isFirstClassCallable()) {
+            return null;
+        }
+
+        return ['class' => $scope->resolveName($expression->class), 'safe' => $safe];
+    }
+
+    /** @return array{table: ?string, exactModel: bool, connection: bool}|null */
+    private function modelTableInfo(ClassReflection $model): ?array
+    {
+        $exactModel = true;
+        $connection = false;
         $table = null;
-        foreach ($classes as $reflection) {
+        $tableDecided = false;
+        $connectionDecided = false;
+        $seenTraits = [];
+        $first = true;
+        foreach ([$model, ...$model->getParents()] as $reflection) {
             if ($reflection->getName() === Model::class) {
-                return $table;
+                break;
             }
-            $file = $reflection->getFileName();
-            if ($file === null || ! is_file($file)) {
+            $class = $this->classLikeNode($reflection, Node\Stmt\Class_::class);
+            if ($class === null) {
                 return null;
             }
-            $contents = file_get_contents($file);
-            if ($contents === false) {
+            $ownTable = $this->declaredProperty($class, 'table');
+            if ($this->hasTableAttribute($class) && ! ($first && $ownTable !== null)) {
                 return null;
             }
-            $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []);
-            $class = new NodeFinder()->findFirst($ast, static fn (Node $node): bool => $node instanceof Node\Stmt\Class_ && isset($node->namespacedName) && $node->namespacedName->toString() === $reflection->getName());
-            if (! $class instanceof Node\Stmt\Class_ || $class->getMethods() !== [] || $class->getTraitUses() !== []) {
+            $facts = $this->classLikeFacts($class, $exactModel, $connection);
+            if ($facts === null) {
                 return null;
             }
-            foreach ($class->getProperties() as $property) {
-                foreach ($property->props as $prop) {
-                    $name = $prop->name->toString();
-                    if ($name === 'touches' && (! $prop->default instanceof Node\Expr\Array_ || $prop->default->items !== [])) {
+            $exactModel = $facts['exactModel'];
+            $connection = $facts['connection'];
+            $levels = [$class];
+            foreach ($class->getTraitUses() as $traitUse) {
+                foreach ($this->traitFacts($traitUse, $seenTraits, $exactModel, $connection) as $trait) {
+                    if ($trait === null) {
                         return null;
                     }
-                    if ($name !== 'table') {
+                    $levels[] = $trait['node'];
+                    $exactModel = $trait['exactModel'];
+                    $connection = $trait['connection'];
+                }
+            }
+            foreach ($levels as $level) {
+                $touches = $this->declaredProperty($level, 'touches');
+                if ($touches !== null && (! $touches['default'] instanceof Node\Expr\Array_ || $touches['default']->items !== [])) {
+                    return null;
+                }
+            }
+            if (! $tableDecided) {
+                foreach ($levels as $level) {
+                    $property = $this->declaredProperty($level, 'table');
+                    if ($property === null) {
                         continue;
                     }
-                    if (! $property->isProtected() || $property->hooks !== [] || ! $prop->default instanceof Node\Scalar\String_ || preg_match('/^[A-Za-z0-9_.:-]+$/D', $prop->default->value) !== 1) {
+                    if (! $property['protected'] || $property['hooks'] || ! $property['default'] instanceof Node\Scalar\String_ || preg_match('/^[A-Za-z0-9_.:-]+$/D', $property['default']->value) !== 1) {
                         return null;
                     }
-                    $table ??= 'table:'.$prop->default->value;
+                    $table = 'table:'.$property['default']->value;
+                    $tableDecided = true;
+
+                    break;
+                }
+            }
+            if (! $connectionDecided) {
+                foreach ($levels as $level) {
+                    $property = $this->declaredProperty($level, 'connection');
+                    if ($property === null) {
+                        continue;
+                    }
+                    $connectionDecided = true;
+                    $default = $property['default'];
+                    $connection = ! $property['protected'] || $property['hooks'] || ($default !== null && ! $default instanceof Node\Expr\ConstFetch);
+                    if ($default instanceof Node\Expr\ConstFetch && strtolower($default->name->toString()) !== 'null') {
+                        $connection = true;
+                    }
+
+                    break;
+                }
+            }
+            $first = false;
+        }
+        if ($table === null) {
+            if (! class_exists(Str::class)) {
+                return ['table' => null, 'exactModel' => $exactModel, 'connection' => $connection];
+            }
+            $base = substr($model->getName(), (int) strrpos($model->getName(), '\\') + 1);
+            $default = Str::snake(Str::pluralStudly($base));
+            $table = preg_match('/^[A-Za-z0-9_.:-]+$/D', $default) === 1 ? 'table:'.$default : null;
+        }
+
+        return ['table' => $table, 'exactModel' => $exactModel, 'connection' => $connection];
+    }
+
+    /**
+     * @param  array<string, true>  $seenTraits
+     * @return list<array{node: Node\Stmt\Trait_, exactModel: bool, connection: bool}|null>
+     */
+    private function traitFacts(Node\Stmt\TraitUse $traitUse, array &$seenTraits, bool $exactModel, bool $connection): array
+    {
+        $result = [];
+        foreach ($traitUse->traits as $traitName) {
+            $name = $traitName->toString();
+            if (isset($seenTraits[strtolower($name)])) {
+                continue;
+            }
+            $seenTraits[strtolower($name)] = true;
+            if (! $this->reflectionProvider->hasClass($name)) {
+                $result[] = null;
+
+                continue;
+            }
+            $reflection = $this->reflectionProvider->getClass($name);
+            $node = $this->classLikeNode($reflection, Node\Stmt\Trait_::class);
+            if (! $node instanceof Node\Stmt\Trait_) {
+                $result[] = null;
+
+                continue;
+            }
+            $facts = $this->classLikeFacts($node, $exactModel, $connection);
+            if ($facts === null) {
+                $result[] = null;
+
+                continue;
+            }
+            $exactModel = $facts['exactModel'];
+            $connection = $facts['connection'];
+            $result[] = ['node' => $node, 'exactModel' => $exactModel, 'connection' => $connection];
+            foreach ($node->getTraitUses() as $nested) {
+                foreach ($this->traitFacts($nested, $seenTraits, $exactModel, $connection) as $entry) {
+                    $result[] = $entry;
+                    if ($entry !== null) {
+                        $exactModel = $entry['exactModel'];
+                        $connection = $entry['connection'];
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array{exactModel: bool, connection: bool}|null
+     */
+    private function classLikeFacts(Node\Stmt\ClassLike $node, bool $exactModel, bool $connection): ?array
+    {
+        foreach ($node->getMethods() as $method) {
+            $name = strtolower($method->name->toString());
+            if ($name === 'gettable') {
+                return null;
+            }
+            if ($name === 'getconnection') {
+                $connection = true;
+            }
+            if (in_array($name, ['__construct', 'boot', 'boottraits', 'initializetraits', 'newquery', 'newmodelquery', 'newquerywithoutscopes', 'newquerywithoutrelationships', 'neweloquentbuilder', 'newbasequerybuilder', 'query', 'newinstance', 'newmodelinstance'], true) || str_starts_with($name, 'initialize')) {
+                $exactModel = false;
+            }
+        }
+
+        return ['exactModel' => $exactModel, 'connection' => $connection];
+    }
+
+    private function hasTableAttribute(Node\Stmt\ClassLike $node): bool
+    {
+        foreach ($node->attrGroups as $group) {
+            foreach ($group->attrs as $attribute) {
+                $parts = explode('\\', $attribute->name->toString());
+
+                if (end($parts) === 'Table') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param class-string<Node\Stmt\Class_|Node\Stmt\Trait_> $kind */
+    private function classLikeNode(ClassReflection $reflection, string $kind): ?Node\Stmt\ClassLike
+    {
+        $file = $reflection->getFileName();
+        if ($file === null || ! is_file($file)) {
+            return null;
+        }
+        $contents = file_get_contents($file);
+        if ($contents === false) {
+            return null;
+        }
+        $ast = new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []);
+        $found = new NodeFinder()->findFirst($ast, static fn (Node $node): bool => $node instanceof $kind && isset($node->namespacedName) && $node->namespacedName->toString() === $reflection->getName());
+
+        return $found instanceof Node\Stmt\ClassLike ? $found : null;
+    }
+
+    /** @return array{protected: bool, hooks: bool, default: ?Node\Expr}|null */
+    private function declaredProperty(Node\Stmt\ClassLike $node, string $name): ?array
+    {
+        foreach ($node->getProperties() as $property) {
+            foreach ($property->props as $prop) {
+                if ($prop->name->toString() === $name) {
+                    return ['protected' => $property->isProtected(), 'hooks' => $property->hooks !== [], 'default' => $prop->default];
                 }
             }
         }

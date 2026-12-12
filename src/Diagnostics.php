@@ -75,13 +75,17 @@ final readonly class Diagnostics
                     if (! is_array($names) || ! array_is_list($names) || ! array_all($names, static fn (mixed $name): bool => is_string($name))) {
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
+                    $reason = $metadata['reason'] ?? null;
+                    if ($reason !== null && (! is_string($reason) || preg_match('/^[a-z][a-z0-9_]+$/D', $reason) !== 1)) {
+                        throw new RuntimeException('Invalid PHPStan ownership reason metadata.');
+                    }
                     $analysisFile = $message['analysisFile'] ?? null;
                     $description = $message['analysisDescription'] ?? null;
                     $traitContexts = $message['traitContexts'] ?? [];
                     if (($analysisFile !== null && ! is_string($analysisFile)) || ($description !== null && ! is_string($description)) || ! is_array($traitContexts)) {
                         throw new RuntimeException('Invalid PHPStan trait analysis context.');
                     }
-                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile);
+                    $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile, $reason);
                     $locations = [];
                     if ($analysisFile !== null) {
                         $locations['analysis_file'] = $this->relativePath($analysisFile);
@@ -189,7 +193,7 @@ final readonly class Diagnostics
      * @param  list<string>  $names
      * @return array<string, mixed>
      */
-    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null): array
+    private function finding(string $engine, string $rule, string $file, ?int $line, string $message, array $names = [], ?string $analysisFile = null, ?string $reason = null): array
     {
         $file = $this->relativePath($file);
         $ownershipRule = in_array($rule, ['architecture.writeOwner', 'architecture.writeOwner.unknown'], true);
@@ -241,7 +245,7 @@ final readonly class Diagnostics
             default => 'review_required',
         };
 
-        return [
+        $finding = [
             'id' => 'DUNE-'.hash('sha256', json_encode([$engine, $rule, $file, $line, $message], JSON_THROW_ON_ERROR)),
             'engine' => $engine,
             'rule' => $rule,
@@ -262,6 +266,11 @@ final readonly class Diagnostics
             'preserve' => ['public contracts', 'resource ownership', 'authorization', 'transaction and connection semantics', 'runtime behavior', 'existing test coverage'],
             'verify' => ['rerun the reported check', 'run focused behavioral regression tests', 'run '.$this->binary.' doctor and '.$this->binary.' ci'],
         ];
+        if ($reason !== null) {
+            $finding['reason'] = $reason;
+        }
+
+        return $finding;
     }
 
     private function relativePath(string $path): string

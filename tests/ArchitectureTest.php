@@ -364,14 +364,19 @@ it('directs a same-root foreign writer to the existing owning feature and its pu
 
 it('accepts quiet native writes in any owning feature class and abstract model declarations', function (): void {
     duneFixture(duneApp([
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Actions; use App\Features\Billing\Models\Invoice; final readonly class Issue { public function run(): void { (new Invoice)->saveQuietly(); (new Invoice)->deleteQuietly(); } }',
         'app/Features/Billing/Queries/Bad.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Queries; use App\Features\Billing\Models\Invoice; final readonly class Bad { public function run(Invoice $invoice): void { $invoice->saveQuietly(); $invoice->deleteQuietly(); } }',
         'app/Features/Billing/Persistence/GuardedInvoice.php' => '<?php declare(strict_types=1); namespace App\Features\Billing\Persistence; abstract class GuardedInvoice extends \Illuminate\Database\Eloquent\Model { public function save(array $options = []): bool { return parent::save($options); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
-        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app/Features/Billing/Actions/Issue.php', 'app/Features/Billing/Queries/Bad.php', 'app/Features/Billing/Models/Invoice.php'], $project->root);
         $process->run();
-        expect($process->isSuccessful())->toBeTrue($process->getOutput().$process->getErrorOutput())
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $bad = $report['files'][$project->root.'/app/Features/Billing/Queries/Bad.php']['messages'] ?? [];
+        expect($process->isSuccessful())->toBeFalse()
+            ->and(array_column($bad, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'])
+            ->and(array_column(array_column($bad, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target'])
+            ->and($report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [])->toBe([], $process->getOutput())
             ->and(new Architecture($project)->check())->toBe([]);
     });
 });
@@ -1022,7 +1027,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
         'app/Features/Billing/Models/TraitInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class TraitInvoice extends \\Illuminate\\Database\\Eloquent\\Model { use CustomTable; protected $table = "invoices"; }',
         'app/Features/Billing/Models/SetterBase.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; abstract class SetterBase extends \\Illuminate\\Database\\Eloquent\\Model { public function setTable($table) { return parent::setTable("other"); } }',
         'app/Features/Billing/Models/SetterInvoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class SetterInvoice extends SetterBase { protected $table = "invoices"; }',
-        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\{Invoice,InheritedInvoice,TraitInvoice,SetterInvoice}; final readonly class Issue { public function run(Invoice $valid, InheritedInvoice $inherited, TraitInvoice $trait, SetterInvoice $setter): void { $valid->save(); $inherited->save(); $trait->save(); $setter->save(); } }',
+        'app/Features/Billing/Actions/Issue.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Models\\{Invoice,InheritedInvoice,TraitInvoice,SetterInvoice}; final readonly class Issue { public function run(Invoice $valid, InheritedInvoice $inherited, TraitInvoice $trait, SetterInvoice $setter): void { $valid->save(); $inherited->save(); $trait->save(); $setter->save(); } public function fresh(): void { (new Invoice)->save(); } }',
     ]), function (Project $project): void {
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=json', '--no-progress', 'app'], $project->root);
@@ -1030,7 +1035,7 @@ it('requires effective Laravel table accessors for inferred model write ownershi
         $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
         $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         expect($process->isSuccessful())->toBeFalse()
-            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown']);
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown', 'architecture.writeOwner.unknown']);
     });
 });
 
@@ -1356,7 +1361,7 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
         $json = json_encode([
             'totals' => ['errors' => 0, 'file_errors' => 2],
             'files' => [$path => ['errors' => 2, 'messages' => [
-                ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => ['table:invoices']]],
+                ['message' => 'Unresolved durable mutation of table:invoices. Caller: App\Features\Billing\Actions\Issue. table:invoices: owner App\Features\Billing. Manifest: app/Features/Billing/feature.json.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => ['table:invoices'], 'reason' => 'unconfirmed_target']],
                 ['message' => 'Unresolved durable mutation of an unresolved resource. table:invoices: owner invented.', 'line' => 4, 'identifier' => 'architecture.writeOwner.unknown'],
             ]]],
             'errors' => [],
@@ -1366,6 +1371,8 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
             ->and($result['findings'][0]['resources'][0]['owner']['feature_id'])->toBe('app/Features/Billing')
             ->and($result['findings'][0]['resolution'])->toBe('ownership_proof_required')
             ->and($result['findings'][0]['resources'][0]['relationship'])->toBe('same_feature')
+            ->and($result['findings'][0]['reason'])->toBe('unconfirmed_target')
+            ->and($result['findings'][1])->not->toHaveKey('reason')
             ->and($result['findings'][1]['resources'])->toBe([])
             ->and($result['findings'][1]['resolution'])->toBe('ownership_proof_required');
         expect(fn () => $diagnostics->phpstan('{"files":[],"errors":[],"totals":{"errors":0,"file_errors":1}}', 1))->toThrow(RuntimeException::class);
@@ -1984,6 +1991,191 @@ PHP,
         expect($report['errors'])->toBe([])
             ->and(array_column($messages, 'line'))->toBe([14, 15, 16, 17, 19], $process->getOutput())
             ->and(array_column($messages, 'identifier'))->toBe([...array_fill(0, 4, 'architecture.writeOwner'), 'architecture.writeOwner.unknown']);
+    });
+});
+
+it('keeps relation writes as unconfirmed candidates and pivots unsupported', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Models; final class Invoice extends \\Illuminate\\Database\\Eloquent\\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/Customer.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+final class Customer extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'customers';
+    /** @return HasMany<Invoice, Customer> */
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Customer;
+final readonly class Issue
+{
+    public function run(Customer $customer): void
+    {
+        $customer->invoices()->delete();
+        $customer->invoices()->attach(1);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(['architecture.writeOwner.unknown', 'architecture.writeOwner.unknown'], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unsupported_operation'])
+            ->and($messages[0]['metadata']['resources'] ?? [])->toBe(['table:invoices'])
+            ->and($messages[1]['metadata']['resources'] ?? [])->toBe([]);
+    });
+});
+
+it('does not silently accept mutable same-owner model instances', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+final readonly class Issue
+{
+    public function run(Invoice $invoice): void
+    {
+        $invoice->setTable('orders');
+        $invoice->delete();
+        $alias = $invoice;
+        $alias->save();
+        $invoice->setConnection('archive');
+        $invoice->delete();
+        (new Invoice)->save(); $invoice->delete();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 4, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(array_fill(0, 4, 'unconfirmed_target'))
+            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe(array_fill(0, 4, ['table:invoices']));
+    });
+});
+
+it('proves only guarded static model chains and keeps dynamic provenance unresolved', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices","table:invoice_lines"]}',
+        'app/Features/Billing/Models/MethodfulInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Builder;
+final class MethodfulInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    public function label(): string { return 'x'; }
+}
+PHP,
+        'app/Features/Billing/Models/CtorInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class CtorInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    public function __construct(array $attributes = []) { parent::__construct($attributes); $this->setTable('orders'); }
+}
+PHP,
+        'app/Features/Billing/Models/ConnInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class ConnInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    protected $table = 'invoices';
+    protected $connection = 'archive';
+}
+PHP,
+        'app/Features/Billing/Models/GetTableInvoice.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class GetTableInvoice extends \Illuminate\Database\Eloquent\Model
+{
+    public function getTable(): string { return 'invoices'; }
+}
+PHP,
+        'app/Features/Billing/Models/InvoiceLine.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Models;
+final class InvoiceLine extends \Illuminate\Database\Eloquent\Model
+{
+    public function label(): string { return 'x'; }
+}
+PHP,
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{ConnInvoice, CtorInvoice, GetTableInvoice, InvoiceLine, MethodfulInvoice};
+use Illuminate\Database\Eloquent\Builder;
+final readonly class Issue
+{
+    /**
+     * @param Builder<MethodfulInvoice> $builder
+     * @param class-string<\Illuminate\Database\Eloquent\Model> $class
+     */
+    public function run(Builder $builder, string $class): void
+    {
+        MethodfulInvoice::query()->where('id', 1)->update(['name' => 'x']);
+        MethodfulInvoice::query()->when(true, static fn (Builder $query): Builder => $query->where('active', 1))->delete();
+        CtorInvoice::query()->delete();
+        ConnInvoice::query()->delete();
+        GetTableInvoice::query()->delete();
+        InvoiceLine::query()->delete();
+        $builder->where('id', 1)->delete();
+        $class::query()->where('id', 1)->delete();
+    }
+}
+PHP,
+        'app/Features/Shipping/feature.json' => '{"schema":1,"name":"Shipping","owns":[]}',
+        'app/Features/Shipping/Actions/Ship.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Shipping\Actions;
+use App\Features\Billing\Models\MethodfulInvoice;
+final readonly class Ship
+{
+    public function run(): void
+    {
+        MethodfulInvoice::query()->where('id', 1)->update(['name' => 'x']);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $issue = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
+        $ship = $report['files'][$project->root.'/app/Features/Shipping/Actions/Ship.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_resource', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
+            ->and(array_column($ship, 'identifier'))->toBe(['architecture.writeOwner']);
     });
 });
 
