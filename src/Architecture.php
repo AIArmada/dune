@@ -155,7 +155,7 @@ final readonly class Architecture
         }
         $optional = null;
         foreach ($dependencies as [$target, $line, $proof]) {
-            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
+            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with(strtolower($target), 'aiarmada\\dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
@@ -183,6 +183,16 @@ final readonly class Architecture
                 }
                 $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
                 $targetFeature = $targetCatalog->feature($targetRelative);
+                if ($targetFeature === null || ! in_array($targetFeature, $targetCatalog->features, true)) {
+                    if (preg_match('~^features/([^/]+)/~i', $targetRelative, $featureMatch) === 1) {
+                        foreach ($targetCatalog->features as $knownFeature) {
+                            if (strcasecmp($knownFeature, $featureMatch[1]) === 0) {
+                                $targetFeature = $knownFeature;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if ($targetFeature === null) {
                     continue;
                 }

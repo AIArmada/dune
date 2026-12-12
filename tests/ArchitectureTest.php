@@ -2551,3 +2551,27 @@ it('executes missing literal instanceof and catch operands without loading the o
     expect($process->run())->toBe(0, $process->getErrorOutput())
         ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([false, true, []]);
 });
+
+it('does not silently discard case-variant local namespaces or private feature references', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","require":{"example/optional":"*"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Entry {
+                public function run(object $value): void {
+                    $value instanceof \optional\Driver;
+                    $value instanceof \optional\features\hidden\Actions\PrivateDriver;
+                }
+            }
+            PHP,
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Features/Hidden/feature.json' => '{"schema":1,"name":"Hidden","owns":[]}',
+        'packages/optional/src/Features/Hidden/Actions/PrivateDriver.php' => '<?php namespace Optional\Features\Hidden\Actions; class PrivateDriver {}',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        expect($messages)->toContain('packages/client/src/Entry.php:5 [architecture.dependency.unknown]', 'packages/client/src/Entry.php:6 [architecture.dependency.unknown]', 'packages/client/src/Entry.php:6 [feature-private]');
+    });
+});
