@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use PHPStan\Analyser\ResultCache\ResultCacheMetaExtension;
-use PhpToken;
+use RuntimeException;
 
 final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
 {
@@ -25,30 +25,19 @@ final readonly class OwnershipCacheMeta implements ResultCacheMetaExtension
         foreach ($catalogs->catalogs as $catalog) {
             $state[] = [$catalog->source, $catalog->features, $catalog->owners, $catalog->rootFeature, $catalog->exports];
         }
-        $fileState = [];
-        foreach ($project->sources() as $source) {
-            foreach ($project->phpFiles($source['path']) as $file) {
-                $contents = file_get_contents($project->root.'/'.$file);
-                if ($contents === false) {
-                    continue;
-                }
-                $tokens = PhpToken::tokenize($contents);
-                if (self::hasInheritanceOrTrait($tokens)) {
-                    $fileState[$file] = ['body', hash('sha256', $contents)];
 
-                    continue;
-                }
-            }
+        $files = glob(__DIR__.'/*.php');
+        if ($files === false) {
+            throw new RuntimeException('Cannot enumerate Dune ownership implementation.');
         }
-        ksort($fileState, SORT_STRING);
-        $state[] = $fileState;
+        foreach ($files as $file) {
+            $hash = hash_file('sha256', $file);
+            if ($hash === false) {
+                throw new RuntimeException('Cannot hash Dune ownership implementation: '.$file);
+            }
+            $state[basename($file)] = $hash;
+        }
 
         return hash('sha256', serialize($state));
-    }
-
-    /** @param array<PhpToken> $tokens */
-    private static function hasInheritanceOrTrait(array $tokens): bool
-    {
-        return array_any($tokens, static fn (PhpToken $token): bool => $token->is([T_EXTENDS, T_TRAIT]));
     }
 }

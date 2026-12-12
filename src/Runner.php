@@ -5,10 +5,7 @@ declare(strict_types=1);
 namespace AIArmada\Dune;
 
 use AIArmada\Dune\Contracts\ProcessExecutor;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use RuntimeException;
-use SplFileInfo;
 use Throwable;
 
 final readonly class Runner
@@ -332,17 +329,33 @@ final readonly class Runner
     private function captureContextAnalysis(Diagnostics $diagnostics, string $binary, string $member, array $context): array
     {
         $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
-        $temp = sys_get_temp_dir().'/dune-analysis-'.bin2hex(random_bytes(16));
-        if (! mkdir($temp, 0700)) {
-            throw new RuntimeException('Cannot create isolated PHPStan configuration directory.');
+        $relative = '.dune/cache/phpstan/'.hash('sha256', $member);
+        $cache = $this->project->root.'/'.$relative;
+        foreach ([$relative, $relative.'/cache', $relative.'/phpstan.neon', $relative.'/analysis.lock', '.dune/cache/.gitignore'] as $path) {
+            if ($this->project->hasSymlink($path)) {
+                throw new RuntimeException('Refusing symlinked analysis cache: '.$path);
+            }
+        }
+        if (! is_dir($cache) && ! mkdir($cache, 0700, true) && ! is_dir($cache)) {
+            throw new RuntimeException('Cannot create isolated PHPStan cache directory.');
+        }
+        if (! is_file($this->project->root.'/.dune/cache/.gitignore') && file_put_contents($this->project->root.'/.dune/cache/.gitignore', "*\n") === false) {
+            throw new RuntimeException('Cannot ignore generated analysis cache.');
+        }
+        $lock = fopen($cache.'/analysis.lock', 'c');
+        if ($lock === false) {
+            throw new RuntimeException('Cannot open PHPStan context lock.');
         }
         try {
+            if (! flock($lock, LOCK_EX)) {
+                throw new RuntimeException('Cannot lock PHPStan context.');
+            }
             $evidence = new AnalysisEvidence($this->project)->collect($member, $context['members']);
-            $config = $temp.'/phpstan.neon';
+            $config = $cache.'/phpstan.neon';
             if (file_put_contents($config, $this->installer->analysisProfile($member, $context['members'], true, $evidence)) === false) {
                 throw new RuntimeException('Cannot write isolated PHPStan configuration.');
             }
-            $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '--error-format=dune'];
+            $command = [PHP_BINARY, $binary, 'analyse', '--configuration='.$config, '--autoload-file='.dirname(__DIR__).'/bin/analysis-autoload.php', '--no-progress', '-vv', '--error-format=dune'];
             $paths = $context['paths'];
             foreach ($evidence['paths'] as $path) {
                 if (! array_any($paths, static fn (string $existing): bool => $path === $existing || str_starts_with($path, $existing.'/'))) {
@@ -381,14 +394,8 @@ final readonly class Runner
 
             return $analysis;
         } finally {
-            $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($temp, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-            foreach ($iterator as $entry) {
-                if (! $entry instanceof SplFileInfo) {
-                    continue;
-                }
-                $entry->isDir() && ! $entry->isLink() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
-            }
-            rmdir($temp);
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
     }
 

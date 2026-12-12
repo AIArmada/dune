@@ -39,6 +39,7 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\Parser;
 use PhpParser\ParserFactory;
+use PHPStan\Analyser\DependencyTracker;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ReflectionProvider;
@@ -138,7 +139,10 @@ final class OwnershipRule implements Rule
         return Node::class;
     }
 
-    /** @return list<IdentifierRuleError> */
+    /**
+     * @param  Scope&DependencyTracker  $scope
+     * @return list<IdentifierRuleError>
+     */
     public function processNode(Node $node, Scope $scope): array
     {
         if ((! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) || $node->isFirstClassCallable()) {
@@ -422,7 +426,10 @@ final class OwnershipRule implements Rule
         return $name !== null && preg_match('/^[A-Za-z0-9_.:-]+$/D', $name) === 1 ? ($database ? 'table:' : 'store:').$name : null;
     }
 
-    /** @return array{resource: string, exact: bool}|null */
+    /**
+     * @param  Scope&DependencyTracker  $scope
+     * @return array{resource: string, exact: bool}|null
+     */
     private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
         $receiver = $this->receiverType($node, $scope);
@@ -439,12 +446,22 @@ final class OwnershipRule implements Rule
             $class = $scope->resolveName($node->var->class);
             $exact = ! in_array($node->var->class->toLowerString(), ['static', 'parent', 'self'], true);
         }
+        $scope->trackClassDependency($class);
         if (! $this->isA(new ObjectType($class), [Model::class]) || ! $this->reflectionProvider->hasClass($class)) {
             return null;
         }
         $reflection = $this->reflectionProvider->getClass($class);
         if (! $exact && ! $reflection->isFinal()) {
             return null;
+        }
+        foreach ([$reflection, ...$reflection->getParents()] as $ancestor) {
+            if ($ancestor->getName() === Model::class) {
+                break;
+            }
+            $file = $ancestor->getFileName();
+            if ($file !== null) {
+                $scope->trackFileDependency($file);
+            }
         }
         if (! array_key_exists($class, $this->tables)) {
             $this->tables[$class] = $this->declaredModelTable($reflection);
