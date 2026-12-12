@@ -114,6 +114,18 @@ final readonly class Architecture
         }
         $dependencies = [];
         $proven = $this->guardedClassNames($ast, $finder);
+        foreach ($finder->findInstanceOf($ast, Node\Expr\Instanceof_::class) as $expression) {
+            if ($expression->class instanceof Node\Name\FullyQualified) {
+                $proven[spl_object_id($expression->class)] = 'instanceof';
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\Catch_::class) as $catch) {
+            foreach ($catch->types as $type) {
+                if ($type instanceof Node\Name\FullyQualified) {
+                    $proven[spl_object_id($type)] = 'catch';
+                }
+            }
+        }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
             foreach ($import->uses as $use) {
                 $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $import->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
@@ -143,7 +155,7 @@ final readonly class Architecture
         }
         $optional = null;
         foreach ($dependencies as [$target, $line, $proof]) {
-            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
+            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with(strtolower($target), 'aiarmada\\dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
@@ -171,6 +183,16 @@ final readonly class Architecture
                 }
                 $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
                 $targetFeature = $targetCatalog->feature($targetRelative);
+                if ($targetFeature === null || ! in_array($targetFeature, $targetCatalog->features, true)) {
+                    if (preg_match('~^features/([^/]+)/~i', $targetRelative, $featureMatch) === 1) {
+                        foreach ($targetCatalog->features as $knownFeature) {
+                            if (strcasecmp($knownFeature, $featureMatch[1]) === 0) {
+                                $targetFeature = $knownFeature;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if ($targetFeature === null) {
                     continue;
                 }
@@ -247,6 +269,8 @@ final readonly class Architecture
         $kind = $declarations[$key];
         $matchesProof = match ($proof) {
             'import' => $kind !== '',
+            'instanceof' => in_array($kind, ['class', 'interface', 'enum'], true),
+            'catch' => $kind === 'class',
             'class_exists' => in_array($kind, ['class', 'enum'], true),
             'interface_exists' => $kind === 'interface',
             'trait_exists' => $kind === 'trait',
