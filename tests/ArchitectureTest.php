@@ -2417,6 +2417,13 @@ it('fails closed on optional target identity collisions and preserves required d
         file_put_contents($project->root.'/packages/client/src/Entry.php', '<?php namespace Client; use Optional\Nested\Driver; class Entry { public function run(): void { app(Driver::class); } }');
         expect(new Architecture($project)->check())->toBe([]);
     });
+    duneFixture(array_replace($files, [
+        'packages/client/composer.json' => '{"name":"example/client","require":{"example/optional":"*"},"suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/vendor/composer/installed.json' => '{"packages":[{"name":"example/optional","version":"1.0.0","install-path":"../example/optional"}]}',
+        'packages/client/vendor/example/optional/composer.json' => '{"name":"example/optional"}',
+    ]), function (Project $project) use ($unknown): void {
+        expect(implode("\n", new Architecture($project)->check()))->toContain($unknown);
+    });
     foreach (['Optional\\', 'optional\\', 'Optional\\Nested\\'] as $namespace) {
         duneFixture(array_replace($files, [
             'packages/other/composer.json' => json_encode(['name' => 'example/other', 'autoload' => ['psr-4' => [$namespace => 'src/']]], JSON_THROW_ON_ERROR),
