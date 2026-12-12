@@ -2662,6 +2662,107 @@ it('retains optional literals that can feed unresolved dynamic class consumers',
     });
 });
 
+it('resolves only isolated private named signature types and retains externally dispatched and loading references', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Concern;
+            use Optional\Missing;
+            final class Entry {
+                private function local(?Driver $value): ?Driver { return $value; }
+                private function explicit(Driver $value): Driver { return $value; }
+                public function publicMethod(?Driver $value): ?Driver { return $value; }
+                private function __construct(?Driver $value = null) {}
+                private function consume(?Driver $value): void { app(Driver::class); }
+                private function missing(?Missing $value): ?Missing { return $value; }
+                private function wrongKind(?Concern $value): ?Concern { return $value; }
+                private function union(Driver|string $value): void {}
+                public function closure(): callable { return static fn (?Driver $value): ?Driver => $value; }
+            }
+            PHP,
+        'packages/client/src/Inherited.php' => '<?php namespace Client; final class Inherited extends \\stdClass { private function local(?\\Optional\\Driver $value): void {} }',
+        'packages/client/src/Open.php' => '<?php namespace Client; class Open { private function local(?\\Optional\\Driver $value): void {} }',
+        'packages/client/src/Composed.php' => '<?php namespace Client; final class Composed { use LocalConcern; private function local(?\\Optional\\Driver $value): void {} }',
+        'packages/client/src/LocalConcern.php' => '<?php namespace Client; trait LocalConcern {}',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Concern.php' => '<?php namespace Optional; trait Concern {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $messages = new Architecture($project)->check();
+        $unknown = implode("\n", array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':7 ', $file.':8 ')
+            ->and($unknown)->toContain($file.':5 ', $file.':9 ', $file.':10 ', $file.':11 ', $file.':12 ', $file.':13 ', $file.':14 ', $file.':15 ', 'packages/client/src/Inherited.php:1 ', 'packages/client/src/Open.php:1 ', 'packages/client/src/Composed.php:1 ');
+
+        $manifest = $project->manifest('packages/client/composer.json');
+        unset($manifest['suggest']);
+        file_put_contents($project->root.'/packages/client/composer.json', json_encode($manifest, JSON_THROW_ON_ERROR));
+        expect(implode("\n", new Architecture($project)->check()))->toContain($file.':7 [architecture.dependency.unknown]', $file.':8 [architecture.dependency.unknown]');
+    });
+});
+
+it('executes isolated private nullable type declarations with and without an optional class', function (): void {
+    $program = <<<'PHP'
+        $attempts = [];
+        spl_autoload_register(static function (string $class) use (&$attempts): void {
+            $attempts[] = $class;
+            throw new RuntimeException('Unexpected autoload: '.$class);
+        });
+        final class PrivateSignatureProbe {
+            private function pass(?OptionalDriver $driver): ?OptionalDriver { return $driver; }
+            public function absent(): bool { return $this->pass(null) === null; }
+            public function present(object $driver): bool { return $this->pass($driver) === $driver; }
+        }
+        $probe = new PrivateSignatureProbe;
+        $notLoaded = ! class_exists('OptionalDriver', false);
+        $absent = $probe->absent();
+        if ($notLoaded) {
+            class OptionalDriver {}
+        }
+        $present = $probe->present(new OptionalDriver);
+        echo json_encode([$notLoaded, $absent, $present, $attempts], JSON_THROW_ON_ERROR);
+        PHP;
+    $process = new Process([PHP_BINARY, '-n', '-r', $program]);
+    expect($process->run())->toBe(0, $process->getErrorOutput())
+        ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([true, true, true, []]);
+});
+
+it('pins attributed, static, anonymous and default-value private signature boundaries', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Entry {
+                private static function pass(?\Optional\Driver $driver): ?\Optional\Driver { return $driver; }
+                #[\Deprecated]
+                private function methodAttribute(?\Optional\Driver $driver): void {}
+                private function parameterAttribute(#[\SensitiveParameter] ?\Optional\Driver $driver): void {}
+                private function defaultValue(?\Optional\Driver $driver = new \Optional\Driver): void {}
+                private function privateFeature(?\Optional\Features\Hidden\Actions\PrivateDriver $driver): void {}
+                public function anonymous(): object {
+                    return new class { private function run(?\Optional\Driver $driver): void {} };
+                }
+            }
+            PHP,
+        'packages/client/src/Attributed.php' => '<?php namespace Client; #[\AllowDynamicProperties] final class Attributed { private function run(?\Optional\Driver $driver): void {} }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Features/Hidden/feature.json' => '{"schema":1,"name":"Hidden","owns":[]}',
+        'packages/optional/src/Features/Hidden/Actions/PrivateDriver.php' => '<?php namespace Optional\Features\Hidden\Actions; class PrivateDriver {}',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        $file = 'packages/client/src/Entry.php';
+        expect($messages)->not->toContain($file.':4 [architecture.dependency.unknown]', $file.':9 [architecture.dependency.unknown]')
+            ->toContain($file.':6 [architecture.dependency.unknown]', $file.':7 [architecture.dependency.unknown]', $file.':8 [architecture.dependency.unknown]', $file.':9 [feature-private]', $file.':11 [architecture.dependency.unknown]', 'packages/client/src/Attributed.php:1 [architecture.dependency.unknown]');
+    });
+});
+
 it('retains computed container and reflection consumers and pins literal existence kinds', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/workspace"}',
