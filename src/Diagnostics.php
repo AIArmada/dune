@@ -76,7 +76,12 @@ final readonly class Diagnostics
                         throw new RuntimeException('Invalid PHPStan resource metadata.');
                     }
                     $reason = $metadata['reason'] ?? null;
-                    if ($reason !== null && (! is_string($reason) || preg_match('/^[a-z][a-z0-9_]+$/D', $reason) !== 1)) {
+                    $allowedReasons = match ($rule) {
+                        'architecture.writeOwner' => ['confirmed_foreign_write'],
+                        'architecture.writeOwner.unknown' => ['unsupported_operation', 'unresolved_connection', 'unconfirmed_target', 'unresolved_resource', 'unresolved_model_table', 'undeclared_resource', 'unresolved_caller'],
+                        default => [],
+                    };
+                    if ($reason !== null && ! in_array($reason, $allowedReasons, true)) {
                         throw new RuntimeException('Invalid PHPStan ownership reason metadata.');
                     }
                     $analysisFile = $message['analysisFile'] ?? null;
@@ -86,6 +91,13 @@ final readonly class Diagnostics
                         throw new RuntimeException('Invalid PHPStan trait analysis context.');
                     }
                     $finding = $this->finding('phpstan', $rule, $file, $line, $message['message'], $names, $analysisFile, $reason);
+                    $modelCandidate = $metadata['model_candidate'] ?? null;
+                    if ($modelCandidate !== null) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || ! is_string($modelCandidate) || $modelCandidate === '') {
+                            throw new RuntimeException('Invalid PHPStan model candidate metadata.');
+                        }
+                        $finding['model_candidate'] = $modelCandidate;
+                    }
                     $locations = [];
                     if ($analysisFile !== null) {
                         $locations['analysis_file'] = $this->relativePath($analysisFile);

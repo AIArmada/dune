@@ -2292,9 +2292,53 @@ PHP,
         $ship = $report['files'][$project->root.'/app/Features/Shipping/Actions/Ship.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
             ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 7, 'architecture.writeOwner.unknown'), $process->getOutput())
-            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_resource', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
+            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_model_table', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
             ->and(array_column(array_column($issue, 'metadata'), 'resources'))->toContain(['table:invoice_lines'])
             ->and(array_column($ship, 'identifier'))->toBe(['architecture.writeOwner']);
+    });
+});
+
+it('retains polymorphic model identities without confirming mutable or configured resources', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/ConfiguredInvoice.php' => '<?php namespace App\Features\Billing\Models; class ConfiguredInvoice extends Invoice { public function getTable(): string { return (string) config("billing.table", "invoices"); } }',
+        'app/Features/Billing/Models/ExtendedInvoice.php' => '<?php namespace App\Features\Billing\Models; class ExtendedInvoice extends Invoice { public function delete() { return parent::delete(); } }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{ConfiguredInvoice, Invoice};
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+final class Issue
+{
+    /** @param Builder<Invoice> $builder */
+    public function run(Invoice $invoice, ConfiguredInvoice $configured, Builder $builder, Model $unknown): void
+    {
+        $invoice->save();
+        $configured->save();
+        $builder->delete();
+        $unknown->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        $inherited = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Models/ExtendedInvoice.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'classification'))->toBe(array_fill(0, 4, 'unknown'))
+            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unresolved_model_table', 'unconfirmed_target', 'unresolved_resource'])
+            ->and(array_column($findings, 'model_candidate'))->toBe(['App\\Features\\Billing\\Models\\Invoice', 'App\\Features\\Billing\\Models\\ConfiguredInvoice', 'App\\Features\\Billing\\Models\\Invoice'])
+            ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoices')
+            ->and($findings[1]['resources'])->toBe([])
+            ->and($findings[2]['resources'][0]['resource'])->toBe('table:invoices')
+            ->and($inherited)->toHaveCount(1)
+            ->and($inherited[0]['classification'])->toBe('unknown')
+            ->and($inherited[0]['model_candidate'])->toBe('App\\Features\\Billing\\Models\\ExtendedInvoice')
+            ->and($inherited[0]['resources'][0]['resource'])->toBe('table:invoices');
     });
 });
 

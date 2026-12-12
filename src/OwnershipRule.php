@@ -219,7 +219,7 @@ final class OwnershipRule implements Rule
 
             $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope) || ($model['connection'] ?? false);
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported, $model['class'] ?? null);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -252,7 +252,7 @@ final class OwnershipRule implements Rule
      * @param  list<string>  $resources
      * @return list<IdentifierRuleError>
      */
-    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false): array
+    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false, ?string $modelCandidate = null): array
     {
         sort($resources, SORT_STRING);
         $class = $scope->getClassReflection()?->getName() ?? '<none>';
@@ -288,6 +288,7 @@ final class OwnershipRule implements Rule
         $reason = match (true) {
             $unsupportedOperation => 'unsupported_operation',
             $requiresRuntimeEvidence => 'unresolved_connection',
+            $resources === [] && $modelCandidate !== null => 'unresolved_model_table',
             ! $confirmedTarget => 'unconfirmed_target',
             $resources === [] => 'unresolved_resource',
             $undeclared => 'undeclared_resource',
@@ -299,7 +300,12 @@ final class OwnershipRule implements Rule
             $message .= ' '.$this->describeOwners($resources, $relative);
         }
 
-        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata(['resources' => $resources, 'reason' => $reason])->build()];
+        $metadata = ['resources' => $resources, 'reason' => $reason];
+        if ($modelCandidate !== null) {
+            $metadata['model_candidate'] = $modelCandidate;
+        }
+
+        return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata($metadata)->build()];
     }
 
     /** @param list<string> $resources */
@@ -480,7 +486,7 @@ final class OwnershipRule implements Rule
 
     /**
      * @param  Scope&DependencyTracker  $scope
-     * @return array{resource: string, exact: bool, connection: bool}|null
+     * @return array{class: string, resource: ?string, exact: bool, connection: bool}|null
      */
     private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
@@ -493,7 +499,7 @@ final class OwnershipRule implements Rule
             $exact = $staticRoot['safe'];
         } elseif ($this->isA($receiver, [Relation::class])) {
             $class = $this->genericModelClass($receiver, Relation::class, 'TRelatedModel');
-            if ($class === null || ! $this->existingFinalModel($class)) {
+            if ($class === null) {
                 return null;
             }
         } elseif ($this->isA($receiver, [Model::class])) {
@@ -502,26 +508,27 @@ final class OwnershipRule implements Rule
                 return null;
             }
             $class = $classes[0];
+            if ($node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && in_array($node->class->toLowerString(), ['self', 'parent', 'static'], true)) {
+                $class = $scope->getClassReflection()?->getName() ?? $class;
+            }
             if ($node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true)) {
                 $exact = true;
             } elseif (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
                 $exact = true;
-            } elseif (! $this->existingFinalModel($class)) {
-                return null;
             }
             if ($exact && $this->chainRetargeted($node, $scope)) {
                 $exact = false;
             }
         } elseif ($this->isA($receiver, [EloquentBuilder::class])) {
             $class = $this->genericModelClass($receiver, EloquentBuilder::class, 'TModel');
-            if ($class === null || ! $this->existingFinalModel($class)) {
+            if ($class === null) {
                 return null;
             }
         } else {
             return null;
         }
         $scope->trackClassDependency($class);
-        if (! $this->isA(new ObjectType($class), [Model::class]) || ! $this->reflectionProvider->hasClass($class)) {
+        if ($class === Model::class || ! $this->isA(new ObjectType($class), [Model::class]) || ! $this->reflectionProvider->hasClass($class)) {
             return null;
         }
         $reflection = $this->reflectionProvider->getClass($class);
@@ -540,12 +547,7 @@ final class OwnershipRule implements Rule
             ? $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class])
             : $this->nativeModelOperation($reflection, $methodName, $node instanceof Node\Expr\StaticCall));
 
-        return $info === null || $info['table'] === null ? null : ['resource' => $info['table'], 'exact' => $exact && $info['exactModel'] && $operationNative, 'connection' => $info['connection']];
-    }
-
-    private function existingFinalModel(string $class): bool
-    {
-        return $this->reflectionProvider->hasClass($class) && $this->reflectionProvider->getClass($class)->isFinal();
+        return ['class' => $class, 'resource' => $info['table'] ?? null, 'exact' => $exact && ($info['table'] ?? null) !== null && ($info['exactModel'] ?? false) && $operationNative, 'connection' => $info['connection'] ?? false];
     }
 
     private function nativeModelOperation(ClassReflection $model, string $method, bool $static): bool
@@ -717,7 +719,7 @@ final class OwnershipRule implements Rule
             $first = false;
         }
         if ($table === null) {
-            if (! class_exists(Str::class)) {
+            if ($model->isAbstract() || ! class_exists(Str::class)) {
                 return ['table' => null, 'exactModel' => $exactModel, 'connection' => $connection];
             }
             $base = substr($model->getName(), (int) strrpos($model->getName(), '\\') + 1);
