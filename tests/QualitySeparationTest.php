@@ -114,7 +114,7 @@ final class Entry
 }
 PHP,
         'vendor/autoload.php' => '<?php',
-        'phpstan.neon' => "includes:\n    - types.neon\nparameters:\n    level: 0\n    ignoreErrors:\n        - '#.*#'\n    excludePaths:\n        - src\n    treatPhpDocTypesAsCertain: false\n    paths:\n        - evidence/Harness.php\n",
+        'phpstan.neon' => "includes:\n    - types.neon\nparameters:\n    level: 0\n    ignoreErrors:\n        - '#.*#'\n    excludePaths:\n        analyseAndScan:\n            - src\n    treatPhpDocTypesAsCertain: false\n    paths:\n        - evidence/Harness.php\n",
         'types.neon' => "parameters:\n    stubFiles:\n        - evidence/Sdk.stub.php\n    scanFiles:\n        - evidence/Sdk.php\n",
         'evidence/Sdk.php' => '<?php namespace External; final class Sdk { /** @return string */ public function value() { return 1; } }',
         'evidence/Sdk.stub.php' => '<?php namespace External; final class Sdk { /** @return int */ public function value() {} }',
