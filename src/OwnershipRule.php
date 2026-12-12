@@ -143,7 +143,7 @@ final class OwnershipRule implements Rule
     /** @var array<string, list<string>> */
     private array $tableConfigKeys = [];
 
-    /** @var array<string, list<Node\Stmt>> */
+    /** @var array<string, list<Node>> */
     private array $sourceNodes = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
@@ -646,7 +646,7 @@ final class OwnershipRule implements Rule
     /** @return array{class: string, table: ?string}|null */
     private function localFreshModelRoot(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall $node, Scope $scope): ?array
     {
-        if (! $node->var instanceof Node\Expr\Variable || ! is_string($node->var->name) || $node->getStartFilePos() < 0 || $node->getEndFilePos() < 0 || $node->args !== []) {
+        if ($scope->isInTrait() || $scope->isInAnonymousFunction() || ! $node->var instanceof Node\Expr\Variable || ! is_string($node->var->name) || $node->getStartFilePos() < 0 || $node->getEndFilePos() < 0 || $node->args !== []) {
             return null;
         }
         $variable = $node->var->name;
@@ -654,7 +654,7 @@ final class OwnershipRule implements Rule
             return null;
         }
         foreach (new NodeFinder()->findInstanceOf($this->sourceNodes($scope->getFile()), Node\Stmt\ClassMethod::class) as $method) {
-            if ($method->stmts === null || array_any($method->params, static fn (Node\Param $parameter): bool => $parameter->var instanceof Node\Expr\Variable && $parameter->var->name === $variable)) {
+            if ($method->name->toString() !== $scope->getFunctionName() || $method->stmts === null || array_any($method->params, static fn (Node\Param $parameter): bool => $parameter->var instanceof Node\Expr\Variable && $parameter->var->name === $variable)) {
                 continue;
             }
             $first = $method->stmts[0] ?? null;
@@ -687,6 +687,9 @@ final class OwnershipRule implements Rule
             return null;
         }
         $model = $this->reflectionProvider->getClass($names[0]);
+        if (! $relation->name instanceof Node\Identifier) {
+            return null;
+        }
         $method = $relation->name->toString();
         $scope->trackClassDependency($model->getName());
         foreach ([$model, ...$model->getParents(), ...$model->getTraits(true)] as $ancestor) {
@@ -996,7 +999,7 @@ final class OwnershipRule implements Rule
     }
 
     /**
-     * @param  list<Node>  $nodes
+     * @param  array<Node>  $nodes
      * @return list<string>
      */
     private function configurationKeys(array $nodes): array
@@ -1049,12 +1052,15 @@ final class OwnershipRule implements Rule
         return $found instanceof Node\Stmt\ClassLike ? $found : null;
     }
 
-    /** @return list<Node\Stmt> */
+    /** @return list<Node> */
     private function sourceNodes(string $file): array
     {
         if (! array_key_exists($file, $this->sourceNodes)) {
+            if (count($this->sourceNodes) >= 64) {
+                array_shift($this->sourceNodes);
+            }
             $contents = file_get_contents($file);
-            $this->sourceNodes[$file] = $contents === false ? [] : new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []);
+            $this->sourceNodes[$file] = $contents === false ? [] : array_values(new NodeTraverser(new NameResolver)->traverse($this->parser->parse($contents) ?? []));
         }
 
         return $this->sourceNodes[$file];
