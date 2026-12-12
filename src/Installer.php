@@ -32,7 +32,7 @@ final readonly class Installer
 
     /**
      * @param  list<string>  $members
-     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>}|null  $evidence
+     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>, excludePaths?: list<string>}|null  $evidence
      */
     public function analysisProfile(string $member, array $members, bool $temporary = false, ?array $evidence = null): string
     {
@@ -73,6 +73,12 @@ final readonly class Installer
             $stan .= '    '.$key.":\n";
             foreach ($evidence[$key] as $path) {
                 $stan .= '        - '.json_encode($root.'/'.$path, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+            }
+        }
+        if (($evidence['excludePaths'] ?? []) !== []) {
+            $stan .= "    excludePaths:\n        analyseAndScan:\n";
+            foreach ($evidence['excludePaths'] as $pattern) {
+                $stan .= '            - '.json_encode($root.'/'.$pattern, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
             }
         }
         $scope = json_encode($members, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);

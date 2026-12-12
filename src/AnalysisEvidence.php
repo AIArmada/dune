@@ -35,12 +35,12 @@ final readonly class AnalysisEvidence
 
     /**
      * @param  list<string>  $members
-     * @return array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>}
+     * @return array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>, excludePaths: list<string>}
      */
     public function collect(string $member, array $members): array
     {
         $directory = $member === '.' ? $this->project->root : $this->project->root.'/'.$member;
-        $result = ['stubFiles' => [], 'scanFiles' => [], 'paths' => []];
+        $result = ['stubFiles' => [], 'scanFiles' => [], 'paths' => [], 'excludePaths' => []];
         $visited = [];
         foreach (['phpstan.neon', 'phpstan.neon.dist', 'phpstan.dist.neon'] as $name) {
             $file = $directory.'/'.$name;
@@ -61,7 +61,7 @@ final readonly class AnalysisEvidence
     /**
      * @param  list<string>  $members
      * @param  array<string, true>  $visited
-     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>}  $result
+     * @param  array{stubFiles: list<string>, scanFiles: list<string>, paths: list<string>, excludePaths: list<string>}  $result
      */
     private function read(string $file, string $directory, array $members, array &$visited, array &$result): void
     {
@@ -103,7 +103,7 @@ final readonly class AnalysisEvidence
         if (! is_array($parameters) || ($parameters !== [] && array_is_list($parameters))) {
             throw new RuntimeException('Expected a PHPStan parameters mapping in '.$relative);
         }
-        foreach (array_keys($result) as $key) {
+        foreach (['stubFiles', 'scanFiles', 'paths'] as $key) {
             foreach ($this->entries($parameters, $key, $relative) as $entry) {
                 $path = $this->resolve($entry, dirname($file), $directory);
                 $candidate = $this->relativeCandidate($path);
@@ -120,6 +120,55 @@ final readonly class AnalysisEvidence
                 $result[$key][] = $evidence;
             }
         }
+        $excludePaths = array_key_exists('excludePaths', $parameters) ? $parameters['excludePaths'] : [];
+        if (! is_array($excludePaths) || ($excludePaths !== [] && array_is_list($excludePaths))) {
+            throw new RuntimeException('Expected a PHPStan excludePaths mapping in '.$relative);
+        }
+        foreach (array_keys($excludePaths) as $scope) {
+            if (! is_string($scope) || ! in_array($scope, ['analyse', 'analyseAndScan'], true)) {
+                throw new RuntimeException('Unsupported PHPStan excludePaths scope in '.$relative);
+            }
+        }
+        $this->entries($excludePaths, 'analyse', $relative);
+        foreach ($this->entries($excludePaths, 'analyseAndScan', $relative) as $pattern) {
+            $testingPattern = $this->testingExcludePattern($pattern, dirname($file), $directory);
+            if ($testingPattern !== null) {
+                $result['excludePaths'][] = $testingPattern;
+            }
+        }
+    }
+
+    private function testingExcludePattern(string $pattern, string $base, string $directory): ?string
+    {
+        $pattern = str_replace('%currentWorkingDirectory%', $directory, $pattern);
+        $pattern = str_replace('\\', '/', $pattern);
+        if ($pattern === '' || str_contains($pattern, '%') || str_contains($pattern, '://') || preg_match('~[\x00-\x1f\x7f]~', $pattern) === 1) {
+            return null;
+        }
+        $path = str_starts_with($pattern, '/') || preg_match('~^[A-Za-z]:/~', $pattern) === 1 ? $pattern : $base.'/'.$pattern;
+        $parts = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($parts);
+
+                continue;
+            }
+            $parts[] = $segment;
+        }
+        $normalized = implode('/', $parts);
+        $prefix = $this->project->root.'/';
+        if (! str_starts_with($normalized, $prefix)) {
+            return null;
+        }
+        $relative = substr($normalized, strlen($prefix));
+        if (! in_array('Testing', explode('/', $relative), true)) {
+            return null;
+        }
+
+        return $relative;
     }
 
     /**
