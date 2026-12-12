@@ -2653,12 +2653,15 @@ it('executes isolated private nullable type declarations with and without an opt
             public function present(object $driver): bool { return $this->pass($driver) === $driver; }
         }
         $probe = new PrivateSignatureProbe;
+        $notLoaded = ! class_exists('OptionalDriver', false);
         $absent = $probe->absent();
-        class OptionalDriver {}
+        if ($notLoaded) {
+            class OptionalDriver {}
+        }
         $present = $probe->present(new OptionalDriver);
-        echo json_encode([$absent, $present, $attempts], JSON_THROW_ON_ERROR);
+        echo json_encode([$notLoaded, $absent, $present, $attempts], JSON_THROW_ON_ERROR);
         PHP;
     $process = new Process([PHP_BINARY, '-n', '-r', $program]);
     expect($process->run())->toBe(0, $process->getErrorOutput())
-        ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([true, true, []]);
+        ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([true, true, true, []]);
 });
