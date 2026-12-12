@@ -97,6 +97,7 @@ final readonly class Diagnostics
                             throw new RuntimeException('Invalid PHPStan model candidate metadata.');
                         }
                         $finding['model_candidate'] = $modelCandidate;
+                        $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($modelCandidate, JSON_THROW_ON_ERROR));
                     }
                     $locations = [];
                     if ($analysisFile !== null) {

@@ -1383,6 +1383,27 @@ it('enriches PHPStan ownership findings from the catalog without inventing owner
     });
 });
 
+it('preserves distinct model candidates on the same diagnostic line', function (): void {
+    duneFixture(duneApp(), function (Project $project): void {
+        $diagnostics = new Diagnostics($project, new CatalogSet($project));
+        $path = $project->root.'/app/Features/Billing/Actions/Issue.php';
+        $message = ['message' => 'Unresolved durable mutation of an unresolved resource.', 'line' => 3, 'identifier' => 'architecture.writeOwner.unknown', 'metadata' => ['resources' => [], 'reason' => 'unresolved_model_table', 'model_candidate' => 'App\\First']];
+        $second = $message;
+        $second['metadata']['model_candidate'] = 'App\\Second';
+        $report = ['totals' => ['errors' => 0, 'file_errors' => 2], 'files' => [$path => ['errors' => 2, 'messages' => [$message, $second]]], 'errors' => []];
+        $result = $diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1);
+        expect($result['blockers'])->toBe([])
+            ->and(array_unique(array_column($result['findings'], 'id')))->toHaveCount(2)
+            ->and(array_column($result['findings'], 'model_candidate'))->toBe(['App\\First', 'App\\Second'])
+            ->and($diagnostics->report($result['findings'], [], ['phpstan'])['unknowns'])->toBe(2);
+        $report['files'][$path]['messages'][0]['metadata']['reason'] = 'confirmed_foreign_write';
+        expect(fn () => $diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1))->toThrow(RuntimeException::class, 'Invalid PHPStan ownership reason metadata.');
+        $report['files'][$path]['messages'][0]['metadata']['reason'] = 'unresolved_model_table';
+        $report['files'][$path]['messages'][0]['metadata']['model_candidate'] = [];
+        expect(fn () => $diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1))->toThrow(RuntimeException::class, 'Invalid PHPStan model candidate metadata.');
+    });
+});
+
 it('reports a blocked catalog without declaring architecture or ownership clean', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":{}}',
