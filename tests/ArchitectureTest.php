@@ -1401,6 +1401,11 @@ it('preserves distinct model candidates on the same diagnostic line', function (
         $report['files'][$path]['messages'][0]['metadata']['reason'] = 'unresolved_model_table';
         $report['files'][$path]['messages'][0]['metadata']['model_candidate'] = [];
         expect(fn () => $diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1))->toThrow(RuntimeException::class, 'Invalid PHPStan model candidate metadata.');
+        $report['files'][$path]['messages'][0]['metadata']['model_candidate'] = 'App\\First';
+        $report['files'][$path]['messages'][0]['metadata']['pivot_candidate'] = ['model' => 'App\\First', 'relation' => 'items', 'table' => null, 'config_keys' => []];
+        expect($diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1)['findings'][0]['pivot_candidate']['table'])->toBeNull();
+        $report['files'][$path]['messages'][0]['metadata']['pivot_candidate']['table'] = '';
+        expect(fn () => $diagnostics->phpstan(json_encode($report, JSON_THROW_ON_ERROR), 1))->toThrow(RuntimeException::class, 'Invalid PHPStan pivot candidate metadata.');
     });
 });
 
@@ -2462,15 +2467,106 @@ PHP,
     });
 });
 
+it('does not accept PHPDoc scalar arguments as inert native builder operands', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\Invoice;
+use Illuminate\Support\Facades\DB;
+class Issue
+{
+    /** @param string $filter */
+    public function unsafe($filter): void
+    {
+        DB::table('invoices')->where($filter)->delete();
+        Invoice::query()->where($filter)->update(['name' => 'x']);
+        DB::table('invoices')->orWhere($filter)->delete();
+        Invoice::query()->orWhere($filter)->delete();
+    }
+    public function safe(string $filter): void
+    {
+        DB::table('invoices')->where('name', $filter)->delete();
+        Invoice::query()->where('name', $filter)->update(['name' => 'x']);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'line'))->toBe([10, 11, 12, 13], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(array_fill(0, 4, 'unknown'))
+            ->and(array_column($findings, 'reason'))->toBe(array_fill(0, 4, 'unconfirmed_target'));
+    });
+});
+
+it('reports configuration keys only from effective table accessors and explicit parent calls', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Models/BaseInvoice.php' => '<?php namespace App\Features\Billing\Models; class BaseInvoice extends \Illuminate\Database\Eloquent\Model { public function getTable(): string { return (string) config("base.table"); } }',
+        'app/Features/Billing/Models/ChildInvoice.php' => '<?php namespace App\Features\Billing\Models; class ChildInvoice extends BaseInvoice { public function getTable(): string { return (string) config("child.table"); } }',
+        'app/Features/Billing/Models/DelegatingInvoice.php' => '<?php namespace App\Features\Billing\Models; class DelegatingInvoice extends BaseInvoice { public function getTable(): string { return (string) config("child.table", parent::getTable()); } }',
+        'app/Features/Billing/Models/InheritedInvoice.php' => '<?php namespace App\Features\Billing\Models; class InheritedInvoice extends ChildInvoice {}',
+        'app/Features/Billing/Models/HasConfiguredTable.php' => '<?php namespace App\Features\Billing\Models; trait HasConfiguredTable { public function getTable(): string { return (string) config("trait.table"); } }',
+        'app/Features/Billing/Models/TraitInvoice.php' => '<?php namespace App\Features\Billing\Models; class TraitInvoice extends BaseInvoice { use HasConfiguredTable; }',
+        'app/Features/Billing/Models/OverrideInvoice.php' => '<?php namespace App\Features\Billing\Models; class OverrideInvoice extends BaseInvoice { use HasConfiguredTable; public function getTable(): string { return (string) config("override.table"); } }',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{ChildInvoice, DelegatingInvoice, InheritedInvoice, OverrideInvoice, TraitInvoice};
+class Issue
+{
+    public function run(ChildInvoice $child, DelegatingInvoice $delegating, InheritedInvoice $inherited, TraitInvoice $trait, OverrideInvoice $override): void
+    {
+        $child->save();
+        $delegating->save();
+        $inherited->save();
+        $trait->save();
+        $override->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'classification'))->toBe(array_fill(0, 5, 'unknown'))
+            ->and(array_column($findings, 'table_config_keys'))->toBe([['child.table'], ['base.table', 'child.table'], ['child.table'], ['trait.table'], ['override.table']]);
+    });
+});
+
 it('identifies native pivot source without confusing related model tables or configuration defaults', function (): void {
     duneFixture(duneApp([
         'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model { protected $table = "invoices"; }',
+        'app/Features/Billing/Models/HasInvoices.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Models;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+trait HasInvoices
+{
+    /** @return BelongsToMany<Invoice, $this> */
+    public function traitInvoices(): BelongsToMany
+    {
+        return $this->belongsToMany(Invoice::class, 'trait_invoice_customer');
+    }
+}
+PHP,
         'app/Features/Billing/Models/Customer.php' => <<<'PHP'
 <?php
 namespace App\Features\Billing\Models;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 class Customer extends \Illuminate\Database\Eloquent\Model
 {
+    use HasInvoices;
+
     /** @return BelongsToMany<Invoice, $this> */
     public function invoices(): BelongsToMany
     {
@@ -2501,6 +2597,7 @@ class Issue
         $customer->configured()->sync([1]);
         $customer->dynamic()->detach(1);
         $customer->belongsToMany(Invoice::class, table: 'other_pivot')->detach(1);
+        $customer->traitInvoices()->attach(1);
     }
 }
 PHP,
@@ -2511,14 +2608,16 @@ PHP,
         $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
         $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
         expect($result['blockers'])->toBe([])
-            ->and(array_column($findings, 'classification'))->toBe(array_fill(0, 4, 'unknown'))
-            ->and(array_column($findings, 'reason'))->toBe(array_fill(0, 4, 'unsupported_operation'))
+            ->and(array_column($findings, 'classification'))->toBe(array_fill(0, 5, 'unknown'))
+            ->and(array_column($findings, 'reason'))->toBe(array_fill(0, 5, 'unsupported_operation'))
             ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoice_customer')
             ->and($findings[0]['pivot_candidate']['relation'])->toBe('invoices')
             ->and($findings[1]['resources'])->toBe([])
             ->and($findings[1]['pivot_candidate']['config_keys'])->toBe(['billing.pivot'])
             ->and($findings[2])->not->toHaveKey('pivot_candidate')
-            ->and($findings[3]['resources'][0]['resource'])->toBe('table:other_pivot');
+            ->and($findings[3]['resources'][0]['resource'])->toBe('table:other_pivot')
+            ->and($findings[4]['pivot_candidate']['relation'])->toBe('traitInvoices')
+            ->and($findings[4]['pivot_candidate']['table'])->toBe('table:trait_invoice_customer');
     });
 });
 
@@ -2671,6 +2770,8 @@ class Issue
         \Illuminate\Database\Capsule\Manager::table('invoices')->delete();
         \Illuminate\Database\Capsule\Manager::table('orders')->delete();
         \Illuminate\Database\Capsule\Manager::table('invoices', null, 'archive')->delete();
+        \Illuminate\Database\Capsule\Manager::table('invoices', connection: 'archive')->delete();
+        \Illuminate\Database\Capsule\Manager::table('invoices', connection: null)->delete();
     }
 }
 PHP,
@@ -2681,9 +2782,9 @@ PHP,
         $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
         $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
         expect($result['blockers'])->toBe([])
-            ->and(array_column($findings, 'line'))->toBe([9, 10, 12, 13, 14, 16, 17], $process->getOutput())
-            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'unknown', 'violation', 'unknown', 'violation', 'violation', 'unknown'])
-            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'confirmed_foreign_write', 'unresolved_connection', 'confirmed_foreign_write', 'confirmed_foreign_write', 'unconfirmed_target'])
+            ->and(array_column($findings, 'line'))->toBe([9, 10, 12, 13, 14, 16, 17, 18], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['unknown', 'unknown', 'violation', 'unknown', 'violation', 'violation', 'unknown', 'unknown'])
+            ->and(array_column($findings, 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'confirmed_foreign_write', 'unresolved_connection', 'confirmed_foreign_write', 'confirmed_foreign_write', 'unresolved_connection', 'unresolved_connection'])
             ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoices')
             ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders');
     });

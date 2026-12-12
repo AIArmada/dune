@@ -399,6 +399,10 @@ final class OwnershipRule implements Rule
                 return $resolver && ! $this->isA($type, [DB::class, DatabaseManager::class, CapsuleManager::class]);
             }
             if ($node instanceof Node\Expr\StaticCall) {
+                if ($method === 'table' && $node->class instanceof Node\Name && $scope->resolveName($node->class) === CapsuleManager::class) {
+                    return $this->capsuleConnectionUnresolved($node, $scope);
+                }
+
                 return false;
             }
             if (! $node->var instanceof Node\Expr\MethodCall && ! $node->var instanceof Node\Expr\NullsafeMethodCall && ! $node->var instanceof Node\Expr\StaticCall) {
@@ -476,16 +480,21 @@ final class OwnershipRule implements Rule
         if ($class !== CapsuleManager::class) {
             return false;
         }
-        foreach ($expression->args as $index => $argument) {
+        return ! $this->capsuleConnectionUnresolved($expression, $scope);
+    }
+
+    private function capsuleConnectionUnresolved(Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        foreach ($node->args as $index => $argument) {
             if (! $argument instanceof Node\Arg || $argument->unpack) {
-                return false;
+                return true;
             }
             if (($argument->name?->toString() === 'connection' || ($argument->name === null && $index === 2)) && ! $scope->getNativeType($argument->value)->isNull()->yes()) {
-                return false;
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     private function defaultConnectionRoot(Node\Expr $expression, Scope $scope): bool
@@ -563,7 +572,7 @@ final class OwnershipRule implements Rule
             return array_all($value->items, fn (Node\ArrayItem $item): bool => ! $item->unpack && ! $item->byRef && ($item->key === null || $this->plainArgument($item->key, $scope)) && $this->plainArgument($item->value, $scope));
         }
         if ($value instanceof Node\Scalar || $value instanceof Node\Expr\ConstFetch || $value instanceof Node\Expr\ClassConstFetch || $value instanceof Node\Expr\Variable) {
-            $type = $scope->getType($value);
+            $type = $scope->getNativeType($value);
 
             return $type->isScalar()->yes() || $type->isNull()->yes();
         }
@@ -840,9 +849,6 @@ final class OwnershipRule implements Rule
             return null;
         }
         $model = $this->reflectionProvider->getClass($names[0]);
-        if (! $relation->name instanceof Node\Identifier) {
-            return null;
-        }
         $method = $relation->name->toString();
         $scope->trackClassDependency($model->getName());
         foreach ([$model, ...$model->getParents(), ...$model->getTraits(true)] as $ancestor) {
@@ -856,8 +862,7 @@ final class OwnershipRule implements Rule
             if ($relation->args !== [] || ! $model->hasNativeMethod($method)) {
                 return null;
             }
-            $declaring = $model->getNativeMethod($method)->getDeclaringClass();
-            $declaration = $this->classLikeNode($declaring, Node\Stmt\Class_::class)?->getMethod($method);
+            $declaration = $this->effectiveMethodNode($model, $method);
             $statement = $declaration?->stmts[0] ?? null;
             if ($declaration === null || $declaration->params !== [] || count($declaration->stmts ?? []) !== 1 || ! $statement instanceof Node\Stmt\Return_) {
                 return null;
@@ -1146,25 +1151,58 @@ final class OwnershipRule implements Rule
     private function modelTableConfigKeys(ClassReflection $model): array
     {
         $keys = [];
-        foreach ([$model, ...$model->getParents(), ...$model->getTraits(true)] as $reflection) {
-            if ($reflection->getName() === Model::class) {
+        foreach ([$model, ...$model->getParents()] as $reflection) {
+            if ($reflection->getName() === Model::class || ! $reflection->hasNativeMethod('getTable')) {
+                break;
+            }
+            $declaring = $reflection->getNativeMethod('getTable')->getDeclaringClass();
+            if ($declaring->getName() !== $reflection->getName()) {
                 continue;
             }
-            $node = $this->classLikeNode($reflection, $reflection->isTrait() ? Node\Stmt\Trait_::class : Node\Stmt\Class_::class);
-            if ($node === null) {
-                continue;
+            $method = $this->effectiveMethodNode($reflection, 'getTable');
+            if ($method === null) {
+                break;
             }
-            foreach ($node->getMethods() as $method) {
-                if (strtolower($method->name->toString()) !== 'gettable') {
-                    continue;
-                }
-                $keys = [...$keys, ...$this->configurationKeys($method->stmts ?? [])];
+            $statements = $method->stmts ?? [];
+            $keys = [...$keys, ...$this->configurationKeys($statements)];
+            $parentCall = new NodeFinder()->findFirst($statements, static fn (Node $node): bool => $node instanceof Node\Expr\StaticCall
+                && $node->class instanceof Node\Name
+                && $node->class->toLowerString() === 'parent'
+                && $node->name instanceof Node\Identifier
+                && $node->name->toLowerString() === 'gettable'
+                && ! $node->isFirstClassCallable());
+            if ($parentCall === null) {
+                break;
             }
         }
         $keys = array_values(array_unique($keys));
         sort($keys, SORT_STRING);
 
         return $keys;
+    }
+
+    private function effectiveMethodNode(ClassReflection $model, string $method): ?Node\Stmt\ClassMethod
+    {
+        if (! $model->hasNativeMethod($method)) {
+            return null;
+        }
+        $declaring = $model->getNativeMethod($method)->getDeclaringClass();
+        $native = $declaring->getNativeReflection()->getMethod($method);
+        $file = $native->getFileName();
+        $line = $native->getStartLine();
+        $matches = [];
+        foreach ([$declaring, ...$declaring->getTraits(true)] as $reflection) {
+            if ($reflection->getFileName() !== $file) {
+                continue;
+            }
+            $node = $this->classLikeNode($reflection, $reflection->isTrait() ? Node\Stmt\Trait_::class : Node\Stmt\Class_::class);
+            $declaration = $node?->getMethod($method);
+            if ($declaration !== null && $declaration->getStartLine() <= $line && $declaration->getEndLine() >= $line) {
+                $matches[] = $declaration;
+            }
+        }
+
+        return count($matches) === 1 ? $matches[0] : null;
     }
 
     /**
