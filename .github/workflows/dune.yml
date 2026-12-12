@@ -36,9 +36,22 @@ jobs:
         run: |
           git ls-files -z '*.php' bin/dune | xargs -0 -n 1 php -l
       - run: composer install --no-interaction --prefer-dist
+      - name: Restore Dune PHPStan cache
+        id: dune-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .dune/cache/phpstan/*/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-php86-dune-analysis-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-php86-dune-analysis-v1-
       - run: composer ci
         env:
           DUNE_TEST_PROCESSES: ${{ vars.DUNE_TEST_PROCESSES || '1' }}
+      - name: Save Dune PHPStan cache
+        if: ${{ !cancelled() && steps.dune-cache.outcome == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && hashFiles('.dune/cache/phpstan/*/cache/resultCache.php') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .dune/cache/phpstan/*/cache
+          key: ${{ steps.dune-cache.outputs.cache-primary-key }}
   macos:
     runs-on: macos-latest
     timeout-minutes: 10

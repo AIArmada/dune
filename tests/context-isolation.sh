@@ -30,6 +30,13 @@ if ($report["status"] !== "violations" || $report["violations"] !== 1 || $report
 $f = $report["findings"][0];
 if ($f["file"] !== "apps/second/app/Features/Shipping/Actions/Write.php" || $f["rule"] !== "architecture.writeOwner" || $f["classification"] !== "violation" || $f["context"] !== "apps/second" || $f["resources"][0]["resource"] !== "table:invoices_second" || $f["resources"][0]["owner"]["feature_id"] !== "apps/second/app/Features/Billing") { exit(1); }
 '
+status=0
+vendor/bin/dune diagnose --json > foreign-write-warm.json 2> warm-cache.log || status=$?
+test "$status" -eq 1
+cmp foreign-write.json foreign-write-warm.json
+cat warm-cache.log
+grep -E 'Result cache restored.*0 files will be reanalysed' warm-cache.log
+test "$(find .dune/cache/phpstan -name resultCache.php -type f | wc -l)" -ge 2
 rm "$root/apps/second/app/Features/Shipping/Actions/Write.php"
 vendor/bin/dune diagnose --json > clean.json
 php -r '$report = json_decode(file_get_contents("clean.json"), true, 512, JSON_THROW_ON_ERROR); exit($report["status"] === "clean" && $report["findings"] === [] && $report["blockers"] === [] ? 0 : 1);'

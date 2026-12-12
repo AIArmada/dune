@@ -49,6 +49,14 @@ The exception covers only missing generic type declarations; generic misuse, mis
 
 ---
 
+## Native incremental analysis
+
+Dune retains PHPStan's native cache under `.dune/cache/phpstan/`, separated by the SHA-256 of each observed Composer member path. Each context has a regenerated canonical configuration, native result cache and exclusive process lock. This directory is disposable development output, not runtime metadata. Never commit it; discard it to force a cold run when no analyses are active. The PHPStan verbose output reports whether the result cache was reused and the number of files selected for reanalysis. Dune still discovers and passes the entire canonical analysis scope every time. PHPStan decides which files and dependencies need reanalysis.
+
+Ownership catalog and installed-context changes invalidate the relevant cache metadata. The ownership rule registers native file dependencies for each model and ancestor source it reads, even when the table was already resolved in the current process. Ordinary unrelated class and trait changes no longer invalidate all ownership findings through a whole-source hash. PHPStan's native dependency tracking handles normal symbol changes.
+
+In consumer CI, restore and save `.dune/cache/phpstan/*/cache` with separate keys from any consumer PHPStan cache. Use OS and PHP version in the prefix and a unique run/attempt key, with a compatible prefix fallback. Allow saves for completed analyses reporting ordinary violations; PHPStan rejects incomplete results itself. Restore only trusted cache data, never carry untrusted PR caches into privileged workflows. Keep all existing analysis and test gates. See [PHPStan result cache](https://phpstan.org/user-guide/result-cache).
+
 ## Distributed test sharding
 
 For large test suites, split Pest execution across parallel CI runners without losing test-selection guarantees:
