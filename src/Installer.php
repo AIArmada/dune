@@ -54,7 +54,7 @@ final readonly class Installer
             : '';
         $stan .= "parameters:\n    customRulesetUsed: true\n    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n";
         if ($temporary) {
-            $stan .= "    tmpDir: cache\n";
+            $stan .= "    tmpDir: scratch\n    resultCachePath: %tmpDir%/../cache/resultCache.php\n";
         }
         if ($larastan) {
             $configDirectories = $this->configurationDirectories($this->project->qualityPaths(), $members);

@@ -45,6 +45,9 @@ function duneOwnershipConfig(Project $project): string
     $contexts = new WorkspaceContexts($project, $project->sources(), $coordinates);
     $path = $project->root.'/.dune/ownership-test.neon';
     $profile = new Installer($project)->analysisProfile('.', $contexts->observed['.'], true);
+    if (! is_dir($project->root.'/.dune/cache')) {
+        mkdir($project->root.'/.dune/cache', 0700);
+    }
     file_put_contents($path, str_replace("    level: 8\n    ignoreErrors:\n        -\n            identifier: 'missingType.generics'\n            reportUnmatched: false\n", '', $profile));
 
     return $path;
@@ -1518,9 +1521,9 @@ it('preserves process details for valid but blocked PHPStan JSON and falls back 
 
     $failure = new ProcessFailure('fallback failure', '', 2, '', new RuntimeException('failure'));
     expect($failure->diagnosticDetail())->toContain('status 2', 'fallback failure');
-    $failure = new ProcessFailure('failure', '', 2, str_repeat('x', 5000)."\xFF".'tail', new RuntimeException('failure'));
+    $failure = new ProcessFailure('failure', '', 2, 'root cause '.str_repeat('x', 5000)."\xFF".'tail', new RuntimeException('failure'));
     expect(strlen($failure->diagnosticDetail()))->toBeLessThan(4200)
-        ->and(json_encode($failure->diagnosticDetail(), JSON_THROW_ON_ERROR))->toContain('tail');
+        ->and(json_encode($failure->diagnosticDetail(), JSON_THROW_ON_ERROR))->toContain('root cause', 'tail');
 });
 
 it('keeps clean diagnostic stdout separate from successful PHPStan stderr warnings', function (): void {
