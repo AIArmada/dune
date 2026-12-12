@@ -2719,7 +2719,7 @@ it('proves direct positive and terminating negative exact guards without deferre
     ], function (Project $project): void {
         $file = 'packages/client/src/Entry.php';
         $unknown = implode("\n", array_filter(new Architecture($project)->check(), static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
-        expect($unknown)->not->toContain($file.':8 ', $file.':9 ', $file.':18 ', $file.':25 ', $file.':26 ')
-            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':22 ', $file.':30 ', $file.':31 ', $file.':36 ');
+        expect($unknown)->not->toContain($file.':7 ', $file.':8 ', $file.':9 ', $file.':17 ', $file.':18 ', $file.':21 ', $file.':25 ', $file.':26 ', $file.':27 ', $file.':36 ')
+            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':22 ', $file.':31 ', $file.':32 ', $file.':37 ');
     });
 });
