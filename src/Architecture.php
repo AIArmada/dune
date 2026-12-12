@@ -416,26 +416,30 @@ final readonly class Architecture
     /** @param array<Node> $ast */
     private function hasDynamicClassConsumer(array $ast, NodeFinder $finder): bool
     {
-        return $finder->findFirst($ast, static function (Node $node): bool {
+        $computed = fn (Node\Arg $arg): bool => $arg->unpack || ($this->literalClassNameNode($arg->value) === null && ! ($arg->value instanceof Node\Expr\ConstFetch && $arg->value->name->toLowerString() === 'null'));
+
+        return $finder->findFirst($ast, static function (Node $node) use ($computed): bool {
             if ($node instanceof Node\Expr\New_) {
-                return ! $node->class instanceof Node\Name && ! $node->class instanceof Node\Stmt\Class_;
+                if (! $node->class instanceof Node\Name) {
+                    return ! $node->class instanceof Node\Stmt\Class_;
+                }
+
+                return in_array($node->class->toLowerString(), ['reflectionclass', 'reflectionmethod', 'reflectionproperty', 'reflectionclassconstant', 'reflectionenum'], true) && array_any($node->getArgs(), $computed);
             }
             if ($node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\StaticPropertyFetch || $node instanceof Node\Expr\ClassConstFetch) {
-                return ! $node->class instanceof Node\Name;
+                if (! $node->class instanceof Node\Name) {
+                    return true;
+                }
             }
             if ($node instanceof Node\Expr\FuncCall) {
                 if (! $node->name instanceof Node\Name) {
                     return true;
                 }
-                $name = strtolower($node->name->getLast());
-                if (! in_array($name, ['app', 'resolve', 'class_alias', 'call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array'], true) || $node->isFirstClassCallable()) {
-                    return false;
-                }
 
-                return array_any($node->getArgs(), static fn (Node\Arg $arg): bool => $arg->unpack || $arg->value instanceof Node\Expr\Variable || $arg->value instanceof Node\Expr\ArrayDimFetch || $arg->value instanceof Node\Expr\PropertyFetch);
+                return in_array(strtolower($node->name->getLast()), ['app', 'resolve', 'class_alias', 'call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array'], true) && ! $node->isFirstClassCallable() && array_any($node->getArgs(), $computed);
             }
-            if (($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall) && $node->name instanceof Node\Identifier && in_array($node->name->toLowerString(), ['make', 'makewith', 'resolve', 'build'], true) && ! $node->isFirstClassCallable()) {
-                return array_any($node->getArgs(), static fn (Node\Arg $arg): bool => $arg->unpack || $arg->value instanceof Node\Expr\Variable || $arg->value instanceof Node\Expr\ArrayDimFetch || $arg->value instanceof Node\Expr\PropertyFetch);
+            if (($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall || $node instanceof Node\Expr\StaticCall) && $node->name instanceof Node\Identifier && in_array($node->name->toLowerString(), ['make', 'makewith', 'resolve', 'build', 'fromcallable'], true) && ! $node->isFirstClassCallable()) {
+                return array_any($node->getArgs(), $computed);
             }
 
             return false;

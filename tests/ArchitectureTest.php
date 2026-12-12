@@ -2661,3 +2661,77 @@ it('retains optional literals that can feed unresolved dynamic class consumers',
         expect($unknown)->toContain('packages/client/src/Compare.php:5 [architecture.dependency.unknown]', 'packages/client/src/MatchCase.php:5 [architecture.dependency.unknown]', 'packages/client/src/Resolve.php:5 [architecture.dependency.unknown]');
     });
 });
+
+it('retains computed container and reflection consumers and pins literal existence kinds', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/StaticResolve.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class StaticResolve {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return \Illuminate\Support\Facades\App::make($name);
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/ComputedResolve.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class ComputedResolve {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return app($name ?: 'fallback');
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/Reflect.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            final class Reflect {
+                public function run(string $name): mixed {
+                    if ($name === \Optional\Driver::class) {
+                        return new \ReflectionClass($name);
+                    }
+                    return null;
+                }
+            }
+            PHP,
+        'packages/client/src/Existence.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use function class_exists as nativeClassExists;
+            final class Existence {
+                public function run(string $name): void {
+                    nativeClassExists(\Optional\Driver::class);
+                    \interface_exists(\Optional\Contract::class);
+                    \trait_exists(\Optional\Concern::class);
+                    \enum_exists(\Optional\State::class);
+                    \class_exists(\Optional\Contract::class);
+                    \class_exists(\Optional\Driver::class, false);
+                    \class_exists(class: \Optional\Driver::class);
+                    \class_exists(...[\Optional\Driver::class]);
+                    ['key' => \Optional\Driver::class][$name];
+                    $name === \Optional\Features\Hidden\Actions\PrivateDriver::class;
+                }
+            }
+            PHP,
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+        'packages/optional/src/Concern.php' => '<?php namespace Optional; trait Concern {}',
+        'packages/optional/src/State.php' => '<?php namespace Optional; enum State { case Ready; }',
+        'packages/optional/src/Features/Hidden/feature.json' => '{"schema":1,"name":"Hidden","owns":[]}',
+        'packages/optional/src/Features/Hidden/Actions/PrivateDriver.php' => '<?php namespace Optional\Features\Hidden\Actions; class PrivateDriver {}',
+    ], function (Project $project): void {
+        $messages = implode("\n", new Architecture($project)->check());
+        $file = 'packages/client/src/Existence.php';
+        expect($messages)->toContain('packages/client/src/StaticResolve.php:5 [architecture.dependency.unknown]', 'packages/client/src/ComputedResolve.php:5 [architecture.dependency.unknown]', 'packages/client/src/Reflect.php:5 [architecture.dependency.unknown]', $file.':10 [architecture.dependency.unknown]', $file.':11 [architecture.dependency.unknown]', $file.':12 [architecture.dependency.unknown]', $file.':13 [architecture.dependency.unknown]', $file.':14 [architecture.dependency.unknown]', $file.':15 [feature-private]')
+            ->not->toContain($file.':6 [architecture.dependency.unknown]', $file.':7 [architecture.dependency.unknown]', $file.':8 [architecture.dependency.unknown]', $file.':9 [architecture.dependency.unknown]', $file.':15 [architecture.dependency.unknown]');
+    });
+});
