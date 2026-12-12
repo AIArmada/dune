@@ -172,6 +172,28 @@ final readonly class Architecture
                 }
             }
         }
+        foreach ($finder->findInstanceOf($ast, Node\Stmt\Class_::class) as $class) {
+            if ($class->name === null || ! $class->isFinal() || $class->extends !== null || $class->implements !== [] || $class->attrGroups !== [] || array_any($class->stmts, static fn (Node\Stmt $statement): bool => $statement instanceof Node\Stmt\TraitUse)) {
+                continue;
+            }
+            foreach ($class->getMethods() as $method) {
+                if (! $method->isPrivate() || str_starts_with($method->name->toLowerString(), '__') || $method->attrGroups !== []) {
+                    continue;
+                }
+                $types = [$method->returnType];
+                foreach ($method->params as $parameter) {
+                    if ($parameter->attrGroups === []) {
+                        $types[] = $parameter->type;
+                    }
+                }
+                foreach ($types as $type) {
+                    $name = $type instanceof Node\NullableType ? $type->type : $type;
+                    if ($name instanceof Node\Name\FullyQualified) {
+                        $proven[spl_object_id($name)] = 'private-signature';
+                    }
+                }
+            }
+        }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
             foreach ($import->uses as $use) {
                 $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $import->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
@@ -305,7 +327,7 @@ final readonly class Architecture
         $kind = $declarations[$key];
         $matchesProof = match ($proof) {
             'import', 'literal-comparison' => $kind !== '',
-            'instanceof' => in_array($kind, ['class', 'interface', 'enum'], true),
+            'instanceof', 'private-signature' => in_array($kind, ['class', 'interface', 'enum'], true),
             'catch' => $kind === 'class',
             'class_exists' => in_array($kind, ['class', 'enum'], true),
             'interface_exists' => $kind === 'interface',
