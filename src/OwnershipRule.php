@@ -19,9 +19,14 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\MariaDbConnection;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\PostgresConnection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
+use Illuminate\Database\SQLiteConnection;
+use Illuminate\Database\SqlServerConnection;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
@@ -190,7 +195,10 @@ final class OwnershipRule implements Rule
             if ($sql !== null && SqlSafety::isSchemaMutation($sql)) {
                 return $this->schemaMutation();
             }
-            if ($sql !== null && in_array($method, self::SQL_READS, true) && SqlSafety::hasReadShape($sql)) {
+            if ($sql !== null && $method === 'statement' && $this->exactNativeSqlReceiver($node, $scope) && SqlSafety::isReadOnlyTransactionControl($sql)) {
+                return [];
+            }
+            if ($sql !== null && in_array($method, self::SQL_READS, true) && $this->exactNativeSqlReceiver($node, $scope) && SqlSafety::hasReadShape($sql)) {
                 return [];
             }
             $table = $sql === null ? null : SqlSafety::literalMutationTable($sql);
@@ -445,6 +453,22 @@ final class OwnershipRule implements Rule
         }
 
         return $class->hasNativeMethod($method) && in_array($class->getNativeMethod($method)->getDeclaringClass()->getName(), $allowed, true);
+    }
+
+    private function exactNativeSqlReceiver(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        if ($node instanceof Node\Expr\StaticCall || ! $node->var instanceof Node\Expr\New_ || ! $node->var->class instanceof Node\Name) {
+            return false;
+        }
+
+        return in_array($scope->resolveName($node->var->class), [
+            Connection::class,
+            MariaDbConnection::class,
+            MySqlConnection::class,
+            PostgresConnection::class,
+            SQLiteConnection::class,
+            SqlServerConnection::class,
+        ], true);
     }
 
     private function resourceName(Node\Expr $value, bool $database, Scope $scope): ?string
