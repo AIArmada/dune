@@ -547,7 +547,7 @@ final class OwnershipRule implements Rule
             ? $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class])
             : $this->nativeModelOperation($reflection, $methodName, $node instanceof Node\Expr\StaticCall));
 
-        return ['class' => $class, 'resource' => $info['table'] ?? null, 'exact' => $exact && ($info['table'] ?? null) !== null && ($info['exactModel'] ?? false) && $operationNative, 'connection' => $info['connection'] ?? false];
+        return ['class' => $class, 'resource' => $info['table'] ?? null, 'exact' => $exact && ($info['table'] ?? null) !== null && $info['exactModel'] && $operationNative, 'connection' => $info['connection'] ?? false];
     }
 
     private function nativeModelOperation(ClassReflection $model, string $method, bool $static): bool
