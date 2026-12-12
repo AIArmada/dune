@@ -2312,8 +2312,8 @@ PHP,
         $issue = $report['files'][$project->root.'/app/Features/Billing/Actions/Issue.php']['messages'] ?? [];
         $ship = $report['files'][$project->root.'/app/Features/Shipping/Actions/Ship.php']['messages'] ?? [];
         expect($report['errors'])->toBe([])
-            ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 7, 'architecture.writeOwner.unknown'), $process->getOutput())
-            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unresolved_model_table', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
+            ->and(array_column($issue, 'identifier'))->toBe(array_fill(0, 6, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column(array_column($issue, 'metadata'), 'reason'))->toBe(['unconfirmed_target', 'unconfirmed_target', 'unresolved_connection', 'unconfirmed_target', 'unconfirmed_target', 'unresolved_resource'], $process->getOutput())
             ->and(array_column(array_column($issue, 'metadata'), 'resources'))->toContain(['table:invoice_lines'])
             ->and(array_column($ship, 'identifier'))->toBe(['architecture.writeOwner']);
     });
@@ -2355,11 +2355,57 @@ PHP,
             ->and(array_column($findings, 'model_candidate'))->toBe(['App\\Features\\Billing\\Models\\Invoice', 'App\\Features\\Billing\\Models\\ConfiguredInvoice', 'App\\Features\\Billing\\Models\\Invoice'])
             ->and($findings[0]['resources'][0]['resource'])->toBe('table:invoices')
             ->and($findings[1]['resources'])->toBe([])
+            ->and($findings[1]['table_config_keys'])->toBe(['billing.table'])
             ->and($findings[2]['resources'][0]['resource'])->toBe('table:invoices')
             ->and($inherited)->toHaveCount(1)
             ->and($inherited[0]['classification'])->toBe('unknown')
             ->and($inherited[0]['model_candidate'])->toBe('App\\Features\\Billing\\Models\\ExtendedInvoice')
             ->and($inherited[0]['resources'][0]['resource'])->toBe('table:invoices');
+    });
+});
+
+it('proves literal native table accessors and fresh explicit table selection without trusting escaped models', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/feature.json' => '{"schema":1,"name":"Billing","owns":["table:invoices"]}',
+        'app/Features/Billing/Models/Invoice.php' => '<?php namespace App\Features\Billing\Models; class Invoice extends \Illuminate\Database\Eloquent\Model {}',
+        'app/Features/Billing/Models/FixedInvoice.php' => '<?php namespace App\Features\Billing\Models; class FixedInvoice extends Invoice { public function getTable(): string { return "invoices"; } }',
+        'app/Features/Billing/Models/ForeignInvoice.php' => '<?php namespace App\Features\Billing\Models; class ForeignInvoice extends Invoice { public function getTable(): string { return "orders"; } }',
+        'app/Features/Billing/Models/ConfiguredInvoice.php' => '<?php namespace App\Features\Billing\Models; class ConfiguredInvoice extends Invoice { public function getTable(): string { return (string) \Illuminate\Support\Facades\Config::get("billing.table", "invoices"); } }',
+        'app/Features/Billing/Models/RetargetInvoice.php' => '<?php namespace App\Features\Billing\Models; class RetargetInvoice extends Invoice { public function setTable($table) { return parent::setTable("orders"); } }',
+        'app/Features/Orders/feature.json' => '{"schema":1,"name":"Orders","owns":["table:orders"]}',
+        'app/Features/Billing/Actions/Issue.php' => <<<'PHP'
+<?php
+namespace App\Features\Billing\Actions;
+use App\Features\Billing\Models\{ConfiguredInvoice, FixedInvoice, ForeignInvoice, Invoice, RetargetInvoice};
+final class Issue
+{
+    public function run(Invoice $escaped, string $table): void
+    {
+        (new FixedInvoice)->save();
+        ForeignInvoice::query()->delete();
+        (new Invoice)->setTable('invoices')->save();
+        (new Invoice)->setTable('orders')->save();
+        (new FixedInvoice)->setTable('orders')->save();
+        (new ConfiguredInvoice)->setTable('invoices')->save();
+        (new RetargetInvoice)->setTable('invoices')->save();
+        (new Invoice)->setTable($table)->save();
+        $escaped->setTable('invoices')->save();
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        expect($process->run())->toBe(1, $process->getErrorOutput());
+        $result = new Diagnostics($project, new CatalogSet($project))->phpstan($process->getOutput(), 1);
+        $findings = array_values(array_filter($result['findings'], static fn (array $finding): bool => $finding['file'] === 'app/Features/Billing/Actions/Issue.php'));
+        expect($result['blockers'])->toBe([])
+            ->and(array_column($findings, 'line'))->toBe([9, 11, 13, 14, 15, 16], $process->getOutput())
+            ->and(array_column($findings, 'classification'))->toBe(['violation', 'violation', 'unknown', 'unknown', 'unknown', 'unknown'])
+            ->and($findings[0]['resources'][0]['resource'])->toBe('table:orders')
+            ->and($findings[1]['resources'][0]['resource'])->toBe('table:orders')
+            ->and($findings[2]['resources'])->toBe([])
+            ->and($findings[2]['table_config_keys'])->toBe(['billing.table']);
     });
 });
 

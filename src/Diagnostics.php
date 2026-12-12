@@ -99,6 +99,13 @@ final readonly class Diagnostics
                         $finding['model_candidate'] = $modelCandidate;
                         $finding['id'] = 'DUNE-'.hash('sha256', $finding['id'].'|'.json_encode($modelCandidate, JSON_THROW_ON_ERROR));
                     }
+                    $configKeys = $metadata['table_config_keys'] ?? [];
+                    if ($configKeys !== []) {
+                        if ($rule !== 'architecture.writeOwner.unknown' || $modelCandidate === null || ! is_array($configKeys) || ! array_is_list($configKeys) || ! array_all($configKeys, static fn (mixed $key): bool => is_string($key) && $key !== '')) {
+                            throw new RuntimeException('Invalid PHPStan table configuration metadata.');
+                        }
+                        $finding['table_config_keys'] = $configKeys;
+                    }
                     $locations = [];
                     if ($analysisFile !== null) {
                         $locations['analysis_file'] = $this->relativePath($analysisFile);

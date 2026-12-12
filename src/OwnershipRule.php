@@ -32,6 +32,7 @@ use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schema;
@@ -135,8 +136,11 @@ final class OwnershipRule implements Rule
 
     private readonly Parser $parser;
 
-    /** @var array<string, array{table: ?string, exactModel: bool, connection: bool}|null> */
+    /** @var array<string, array{table: ?string, exactModel: bool, tableExact: bool, nativeAccessor: bool, connection: bool}|null> */
     private array $tables = [];
+
+    /** @var array<string, list<string>> */
+    private array $tableConfigKeys = [];
 
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
     {
@@ -219,7 +223,7 @@ final class OwnershipRule implements Rule
 
             $unresolvedConnection = $this->requiresConnectionEvidence($node, $scope) || ($model['connection'] ?? false);
 
-            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported, $model['class'] ?? null);
+            return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, ($model['exact'] ?? true) && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? []);
         }
         if ($store && in_array($method, self::STORE_METHODS, true)) {
             $resources = [];
@@ -250,9 +254,10 @@ final class OwnershipRule implements Rule
 
     /**
      * @param  list<string>  $resources
+     * @param  list<string>  $configKeys
      * @return list<IdentifierRuleError>
      */
-    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false, ?string $modelCandidate = null): array
+    private function ownershipFindings(array $resources, string $relative, Scope $scope, bool $requiresRuntimeEvidence = false, bool $confirmedTarget = true, bool $unsupportedOperation = false, ?string $modelCandidate = null, array $configKeys = []): array
     {
         sort($resources, SORT_STRING);
         $class = $scope->getClassReflection()?->getName() ?? '<none>';
@@ -303,6 +308,9 @@ final class OwnershipRule implements Rule
         $metadata = ['resources' => $resources, 'reason' => $reason];
         if ($modelCandidate !== null) {
             $metadata['model_candidate'] = $modelCandidate;
+        }
+        if ($configKeys !== []) {
+            $metadata['table_config_keys'] = $configKeys;
         }
 
         return [RuleErrorBuilder::message($message.' Verify the native operation with focused behavioral tests; do not rewrite it for static proof.')->identifier('architecture.writeOwner.unknown')->metadata($metadata)->build()];
@@ -486,13 +494,14 @@ final class OwnershipRule implements Rule
 
     /**
      * @param  Scope&DependencyTracker  $scope
-     * @return array{class: string, resource: ?string, exact: bool, connection: bool}|null
+     * @return array{class: string, resource: ?string, exact: bool, connection: bool, configKeys: list<string>}|null
      */
     private function modelResource(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): ?array
     {
         $receiver = $this->receiverType($node, $scope);
         $class = null;
         $exact = false;
+        $explicitTable = null;
         $staticRoot = ! $node instanceof Node\Expr\StaticCall && $receiver->getObjectClassNames() === [EloquentBuilder::class] ? $this->staticModelRoot($node, $scope) : null;
         if ($staticRoot !== null) {
             $class = $staticRoot['class'];
@@ -513,11 +522,12 @@ final class OwnershipRule implements Rule
             }
             if ($node instanceof Node\Expr\StaticCall && $node->class instanceof Node\Name && ! in_array($node->class->toLowerString(), ['static', 'parent', 'self'], true)) {
                 $exact = true;
-            } elseif (! $node instanceof Node\Expr\StaticCall && $node->var instanceof Node\Expr\New_ && $node->var->class instanceof Node\Name && $node->var->class->toLowerString() !== 'static') {
-                $exact = true;
-            }
-            if ($exact && $this->chainRetargeted($node, $scope)) {
-                $exact = false;
+            } elseif (! $node instanceof Node\Expr\StaticCall) {
+                $fresh = $this->freshModelRoot($node->var, $scope);
+                if ($fresh !== null && $fresh['class'] === $class) {
+                    $exact = true;
+                    $explicitTable = $fresh['table'];
+                }
             }
         } elseif ($this->isA($receiver, [EloquentBuilder::class])) {
             $class = $this->genericModelClass($receiver, EloquentBuilder::class, 'TModel');
@@ -540,6 +550,7 @@ final class OwnershipRule implements Rule
         }
         if (! array_key_exists($class, $this->tables)) {
             $this->tables[$class] = $this->modelTableInfo($reflection);
+            $this->tableConfigKeys[$class] = $this->modelTableConfigKeys($reflection);
         }
         $info = $this->tables[$class];
         $methodName = $this->methodName($node, $scope);
@@ -547,7 +558,15 @@ final class OwnershipRule implements Rule
             ? $this->nativeOperation(EloquentBuilder::class, $methodName, [EloquentBuilder::class])
             : $this->nativeModelOperation($reflection, $methodName, $node instanceof Node\Expr\StaticCall));
 
-        return ['class' => $class, 'resource' => $info['table'] ?? null, 'exact' => $exact && ($info['table'] ?? null) !== null && $info['exactModel'] && $operationNative, 'connection' => $info['connection'] ?? false];
+        $table = $info['table'] ?? null;
+        $tableExact = $info['tableExact'] ?? false;
+        if ($explicitTable !== null && ($info['nativeAccessor'] ?? false)) {
+            $table = $explicitTable;
+            $tableExact = true;
+            $exact = $exact && $this->nativeOperation($class, 'setTable', [Model::class]);
+        }
+
+        return ['class' => $class, 'resource' => $table, 'exact' => $exact && $table !== null && $tableExact && ($info['exactModel'] ?? false) && $operationNative, 'connection' => $info['connection'] ?? false, 'configKeys' => $this->tableConfigKeys[$class]];
     }
 
     private function nativeModelOperation(ClassReflection $model, string $method, bool $static): bool
@@ -593,17 +612,23 @@ final class OwnershipRule implements Rule
         return count($names) === 1 ? $names[0] : null;
     }
 
-    private function chainRetargeted(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    /** @return array{class: string, table: ?string}|null */
+    private function freshModelRoot(Node\Expr $expression, Scope $scope): ?array
     {
-        $expression = $node instanceof Node\Expr\StaticCall ? null : $node->var;
-        while ($expression instanceof Node\Expr\MethodCall || $expression instanceof Node\Expr\NullsafeMethodCall) {
-            if (in_array($this->methodName($expression, $scope), self::RETARGET_METHODS, true)) {
-                return true;
+        $table = null;
+        if ($expression instanceof Node\Expr\MethodCall && $this->methodName($expression, $scope) === 'settable' && ! $expression->isFirstClassCallable() && count($expression->args) === 1) {
+            $argument = $this->targetArgument($expression, 'table');
+            $table = $argument === null ? null : $this->resourceName($argument->value, true, $scope);
+            if ($table === null) {
+                return null;
             }
             $expression = $expression->var;
         }
+        if (! $expression instanceof Node\Expr\New_ || ! $expression->class instanceof Node\Name || $expression->args !== [] || in_array($expression->class->toLowerString(), ['self', 'parent', 'static'], true)) {
+            return null;
+        }
 
-        return false;
+        return ['class' => $scope->resolveName($expression->class), 'table' => $table];
     }
 
     /**
@@ -637,13 +662,14 @@ final class OwnershipRule implements Rule
         return ['class' => $class, 'safe' => $safe && $this->nativeOperation($class, $method, [Model::class])];
     }
 
-    /** @return array{table: ?string, exactModel: bool, connection: bool}|null */
+    /** @return array{table: ?string, exactModel: bool, tableExact: bool, nativeAccessor: bool, connection: bool}|null */
     private function modelTableInfo(ClassReflection $model): ?array
     {
         $exactModel = true;
         $connection = false;
         $table = null;
         $tableDecided = false;
+        $accessorTable = null;
         $connectionDecided = false;
         $seenTraits = [];
         $first = true;
@@ -680,6 +706,7 @@ final class OwnershipRule implements Rule
                 }
             }
             foreach ($levels as $level) {
+                $accessorTable ??= $this->literalTableAccessor($level);
                 $touches = $this->declaredProperty($level, 'touches');
                 if ($touches !== null && (! $touches['default'] instanceof Node\Expr\Array_ || $touches['default']->items !== [])) {
                     return null;
@@ -718,17 +745,20 @@ final class OwnershipRule implements Rule
             }
             $first = false;
         }
+        if ($accessorTable !== null) {
+            return ['table' => $accessorTable, 'exactModel' => $exactModel, 'tableExact' => true, 'nativeAccessor' => false, 'connection' => $connection];
+        }
+        $tableExact = $table !== null;
         if ($table === null) {
             if ($model->isAbstract() || ! class_exists(Str::class)) {
-                return ['table' => null, 'exactModel' => $exactModel, 'connection' => $connection];
+                return ['table' => null, 'exactModel' => $exactModel, 'tableExact' => false, 'nativeAccessor' => true, 'connection' => $connection];
             }
             $base = substr($model->getName(), (int) strrpos($model->getName(), '\\') + 1);
             $default = Str::snake(Str::pluralStudly($base));
             $table = preg_match('/^[A-Za-z0-9_.:-]+$/D', $default) === 1 ? 'table:'.$default : null;
-            $exactModel = false;
         }
 
-        return ['table' => $table, 'exactModel' => $exactModel, 'connection' => $connection];
+        return ['table' => $table, 'exactModel' => $exactModel, 'tableExact' => $tableExact, 'nativeAccessor' => true, 'connection' => $connection];
     }
 
     /**
@@ -797,7 +827,11 @@ final class OwnershipRule implements Rule
         foreach ($node->getMethods() as $method) {
             $name = strtolower($method->name->toString());
             if ($name === 'gettable') {
-                return null;
+                if ($this->literalTableAccessor($node) === null) {
+                    return null;
+                }
+
+                continue;
             }
             if (in_array($name, ['getconnection', 'getconnectionname', 'getconnectionresolver', 'resolveconnection'], true)) {
                 $connection = true;
@@ -817,6 +851,60 @@ final class OwnershipRule implements Rule
         }
 
         return ['exactModel' => $exactModel, 'connection' => $connection];
+    }
+
+    private function literalTableAccessor(Node\Stmt\ClassLike $node): ?string
+    {
+        foreach ($node->getMethods() as $method) {
+            if (strtolower($method->name->toString()) !== 'gettable') {
+                continue;
+            }
+            $statement = $method->stmts[0] ?? null;
+            if ($method->isPublic() && ! $method->isStatic() && $method->params === [] && $method->attrGroups === [] && count($method->stmts ?? []) === 1 && $statement instanceof Node\Stmt\Return_ && $statement->expr instanceof Node\Scalar\String_ && preg_match('/^[A-Za-z0-9_.:-]+$/D', $statement->expr->value) === 1) {
+                return 'table:'.$statement->expr->value;
+            }
+
+            return null;
+        }
+
+        return null;
+    }
+
+    /** @return list<string> */
+    private function modelTableConfigKeys(ClassReflection $model): array
+    {
+        $keys = [];
+        foreach ([$model, ...$model->getParents(), ...$model->getTraits(true)] as $reflection) {
+            if ($reflection->getName() === Model::class) {
+                continue;
+            }
+            $node = $this->classLikeNode($reflection, $reflection->isTrait() ? Node\Stmt\Trait_::class : Node\Stmt\Class_::class);
+            if ($node === null) {
+                continue;
+            }
+            foreach ($node->getMethods() as $method) {
+                if (strtolower($method->name->toString()) !== 'gettable') {
+                    continue;
+                }
+                foreach (new NodeFinder()->findInstanceOf($method->stmts ?? [], Node\Expr\CallLike::class) as $call) {
+                    if ((! $call instanceof Node\Expr\FuncCall || ! $call->name instanceof Node\Name || strtolower($call->name->toString()) !== 'config')
+                        && (! $call instanceof Node\Expr\StaticCall || ! $call->class instanceof Node\Name || $call->class->toString() !== Config::class || ! $call->name instanceof Node\Identifier || strtolower($call->name->toString()) !== 'get')) {
+                        continue;
+                    }
+                    if ($call->isFirstClassCallable()) {
+                        continue;
+                    }
+                    $argument = $this->targetArgumentFromArgs($call->getArgs(), 'key');
+                    if ($argument !== null && $argument->value instanceof Node\Scalar\String_ && preg_match('/^[A-Za-z0-9_.:-]+$/D', $argument->value->value) === 1) {
+                        $keys[$argument->value->value] = true;
+                    }
+                }
+            }
+        }
+        $names = array_map(strval(...), array_keys($keys));
+        sort($names, SORT_STRING);
+
+        return $names;
     }
 
     private function hasTableAttribute(Node\Stmt\ClassLike $node): bool
