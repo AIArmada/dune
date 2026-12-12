@@ -183,6 +183,9 @@ final class OwnershipRule implements Rule
             if ($sql !== null && SqlSafety::isSchemaMutation($sql)) {
                 return $this->schemaMutation();
             }
+            if ($sql !== null && $method === 'statement' && SqlSafety::isReadOnlyTransactionControl($sql)) {
+                return [];
+            }
             if ($sql !== null && in_array($method, self::SQL_READS, true) && SqlSafety::hasReadShape($sql)) {
                 return [];
             }
