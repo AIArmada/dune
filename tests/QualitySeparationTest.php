@@ -279,7 +279,7 @@ it('preserves declared Testing analyseAndScan exclusions for test-only traits', 
     ], function (Project $project): void {
         mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
         symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
-        expect((new AnalysisEvidence($project))->collect('.', ['.'])['excludePaths'])->toContain('*/Testing/*');
+        expect(new AnalysisEvidence($project)->collect('.', ['.'])['excludePaths'])->toContain('*/Testing/*');
         new Installer($project)->install();
         $process = new Process([PHP_BINARY, dirname(__DIR__).'/bin/dune', 'diagnose', '--json'], $project->root);
         expect($process->run())->toBe(0, $process->getErrorOutput());
@@ -317,7 +317,7 @@ it('does not let analyseAndScan exclusions hide analysed source', function (): v
     ], function (Project $project): void {
         mkdir($project->root.'/vendor/phpstan/phpstan', 0775, true);
         symlink(dirname(__DIR__).'/vendor/phpstan/phpstan/phpstan.phar', $project->root.'/vendor/phpstan/phpstan/phpstan.phar');
-        expect((new AnalysisEvidence($project))->collect('.', ['.'])['excludePaths'])->toBe([]);
+        expect(new AnalysisEvidence($project)->collect('.', ['.'])['excludePaths'])->toBe([]);
         $installer = new Installer($project);
         expect($installer->managedFiles()['.dune/phpstan.neon'])->not->toContain('excludePaths');
         $installer->install();
