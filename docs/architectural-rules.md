@@ -43,3 +43,7 @@ Static checks often report every reference to a misplaced class or helper separa
 1. **Group findings by root cause** rather than patching symptoms one line at a time.
 2. **Inspect the actual call site** to confirm whether you need an `Api/` boundary, a declared resource owner, or a native Laravel dependency.
 3. **Never add suppressions or ad-hoc waivers beyond the managed `missingType.generics` exception.** If you believe a core Dune rule is firing falsely on a valid framework construct, isolate it into a minimal positive and negative fixture and report or fix it upstream.
+
+Case-variant local namespace prefixes remain unresolved instead of escaping local dependency checks; matching private feature boundaries still apply.
+
+Positive ternary and inert comparison, match and inline-array key proofs are withheld in files with detected unresolved dynamic class construction, static access, callable or container consumers; arbitrary data flow remains outside proof.

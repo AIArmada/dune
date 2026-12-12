@@ -114,6 +114,7 @@ final readonly class Architecture
         }
         $dependencies = [];
         $proven = $this->guardedClassNames($ast, $finder);
+        $dynamicConsumers = $this->hasDynamicClassConsumer($ast, $finder);
         foreach ($finder->findInstanceOf($ast, Node\Expr\Instanceof_::class) as $expression) {
             if ($expression->class instanceof Node\Name\FullyQualified) {
                 $proven[spl_object_id($expression->class)] = 'instanceof';
@@ -138,14 +139,14 @@ final readonly class Architecture
             }
             $guard = $this->literalExistenceOperand($ternary->cond);
             $positive = $this->literalClassNameNode($ternary->if);
-            if ($guard !== null && $positive !== null && $this->literalClassName($guard[0]) === $this->literalClassName($positive)) {
+            if (! $dynamicConsumers && $guard !== null && $positive !== null && $this->literalClassName($guard[0]) === $this->literalClassName($positive)) {
                 $proven[spl_object_id($positive)] = $guard[1];
             }
         }
         foreach ([...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\Identical::class), ...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\NotIdentical::class)] as $comparison) {
             foreach ([$comparison->left, $comparison->right] as $operand) {
                 $literal = $this->literalClassNameNode($operand);
-                if ($literal !== null) {
+                if (! $dynamicConsumers && $literal !== null) {
                     $proven[spl_object_id($literal)] = 'literal-comparison';
                 }
             }
@@ -153,7 +154,7 @@ final readonly class Architecture
         foreach ($finder->findInstanceOf($ast, Node\MatchArm::class) as $arm) {
             foreach ($arm->conds ?? [] as $condition) {
                 $literal = $this->literalClassNameNode($condition);
-                if ($literal !== null) {
+                if (! $dynamicConsumers && $literal !== null) {
                     $proven[spl_object_id($literal)] = 'literal-comparison';
                 }
             }
@@ -167,7 +168,7 @@ final readonly class Architecture
                     continue;
                 }
                 $literal = $this->literalClassNameNode($item->key);
-                if ($literal !== null) {
+                if (! $dynamicConsumers && $literal !== null) {
                     $proven[spl_object_id($literal)] = 'literal-comparison';
                 }
             }
@@ -223,7 +224,7 @@ final readonly class Architecture
         }
         $optional = null;
         foreach ($dependencies as [$target, $line, $proof]) {
-            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with($target, 'AIArmada\\Dune\\')) {
+            if ($runtime && $namespace !== 'AIArmada\\Dune' && str_starts_with(strtolower($target), 'aiarmada\\dune\\')) {
                 $report('development-only', $line, 'Consumer runtime code must not depend on Dune development tooling.');
             }
             $resolution = $catalogs->dependencyTargets($member, $target, $targetsByNamespace);
@@ -251,6 +252,16 @@ final readonly class Architecture
                 }
                 $targetRelative = str_replace('\\', '/', substr($target, strlen($targetCatalog->source['namespace']) + 1)).'.php';
                 $targetFeature = $targetCatalog->feature($targetRelative);
+                if ($targetFeature === null || ! in_array($targetFeature, $targetCatalog->features, true)) {
+                    if (preg_match('~^features/([^/]+)/~i', $targetRelative, $featureMatch) === 1) {
+                        foreach ($targetCatalog->features as $knownFeature) {
+                            if (strcasecmp($knownFeature, $featureMatch[1]) === 0) {
+                                $targetFeature = $knownFeature;
+                                break;
+                            }
+                        }
+                    }
+                }
                 if ($targetFeature === null) {
                     continue;
                 }
@@ -422,6 +433,35 @@ final readonly class Architecture
         }
 
         return $proven;
+    }
+
+    /** @param array<Node> $ast */
+    private function hasDynamicClassConsumer(array $ast, NodeFinder $finder): bool
+    {
+        return $finder->findFirst($ast, static function (Node $node): bool {
+            if ($node instanceof Node\Expr\New_) {
+                return ! $node->class instanceof Node\Name && ! $node->class instanceof Node\Stmt\Class_;
+            }
+            if ($node instanceof Node\Expr\StaticCall || $node instanceof Node\Expr\StaticPropertyFetch || $node instanceof Node\Expr\ClassConstFetch) {
+                return ! $node->class instanceof Node\Name;
+            }
+            if ($node instanceof Node\Expr\FuncCall) {
+                if (! $node->name instanceof Node\Name) {
+                    return true;
+                }
+                $name = strtolower($node->name->getLast());
+                if (! in_array($name, ['app', 'resolve', 'class_alias', 'call_user_func', 'call_user_func_array', 'forward_static_call', 'forward_static_call_array'], true) || $node->isFirstClassCallable()) {
+                    return false;
+                }
+
+                return array_any($node->getArgs(), static fn (Node\Arg $arg): bool => $arg->unpack || $arg->value instanceof Node\Expr\Variable || $arg->value instanceof Node\Expr\ArrayDimFetch || $arg->value instanceof Node\Expr\PropertyFetch);
+            }
+            if (($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall) && $node->name instanceof Node\Identifier && in_array($node->name->toLowerString(), ['make', 'makewith', 'resolve', 'build'], true) && ! $node->isFirstClassCallable()) {
+                return array_any($node->getArgs(), static fn (Node\Arg $arg): bool => $arg->unpack || $arg->value instanceof Node\Expr\Variable || $arg->value instanceof Node\Expr\ArrayDimFetch || $arg->value instanceof Node\Expr\PropertyFetch);
+            }
+
+            return false;
+        }) !== null;
     }
 
     /** @return array{Node\Name\FullyQualified|Node\Scalar\String_, string}|null */

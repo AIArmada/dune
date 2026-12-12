@@ -130,13 +130,13 @@ final readonly class CatalogSet
      */
     public function dependencyTargets(string $member, string $class, array $ordered): array
     {
-        $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with($class, $catalog->source['namespace'].'\\')));
+        $matches = array_values(array_filter($ordered, static fn (Catalog $catalog): bool => str_starts_with(strtolower($class), strtolower($catalog->source['namespace']).'\\')));
         if ($matches === []) {
             return ['targets' => $matches, 'ambiguous' => false, 'host_only' => false];
         }
 
         $targets = [];
-        $ambiguous = false;
+        $ambiguous = array_any($matches, static fn (Catalog $catalog): bool => ! str_starts_with($class, $catalog->source['namespace'].'\\'));
         foreach ($this->contexts->possible as $visible) {
             if (! in_array($member, $visible, true)) {
                 continue;
