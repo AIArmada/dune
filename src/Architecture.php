@@ -163,7 +163,7 @@ final readonly class Architecture
                 continue;
             }
             foreach ($access->var->items as $item) {
-                if ($item === null || $item->key === null || $item->unpack) {
+                if ($item->key === null || $item->unpack) {
                     continue;
                 }
                 $literal = $this->literalClassNameNode($item->key);
