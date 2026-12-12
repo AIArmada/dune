@@ -126,6 +126,52 @@ final readonly class Architecture
                 }
             }
         }
+        foreach ($finder->findInstanceOf($ast, Node\Expr\FuncCall::class) as $call) {
+            $guard = $this->literalExistenceOperand($call);
+            if ($guard !== null) {
+                $proven[spl_object_id($guard[0])] = $guard[1];
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Expr\Ternary::class) as $ternary) {
+            if (! $ternary->cond instanceof Node\Expr\FuncCall || $ternary->if === null) {
+                continue;
+            }
+            $guard = $this->literalExistenceOperand($ternary->cond);
+            $positive = $this->literalClassNameNode($ternary->if);
+            if ($guard !== null && $positive !== null && $this->literalClassName($guard[0]) === $this->literalClassName($positive)) {
+                $proven[spl_object_id($positive)] = $guard[1];
+            }
+        }
+        foreach ([...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\Identical::class), ...$finder->findInstanceOf($ast, Node\Expr\BinaryOp\NotIdentical::class)] as $comparison) {
+            foreach ([$comparison->left, $comparison->right] as $operand) {
+                $literal = $this->literalClassNameNode($operand);
+                if ($literal !== null) {
+                    $proven[spl_object_id($literal)] = 'literal-comparison';
+                }
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\MatchArm::class) as $arm) {
+            foreach ($arm->conds ?? [] as $condition) {
+                $literal = $this->literalClassNameNode($condition);
+                if ($literal !== null) {
+                    $proven[spl_object_id($literal)] = 'literal-comparison';
+                }
+            }
+        }
+        foreach ($finder->findInstanceOf($ast, Node\Expr\ArrayDimFetch::class) as $access) {
+            if (! $access->var instanceof Node\Expr\Array_) {
+                continue;
+            }
+            foreach ($access->var->items as $item) {
+                if ($item->key === null || $item->unpack) {
+                    continue;
+                }
+                $literal = $this->literalClassNameNode($item->key);
+                if ($literal !== null) {
+                    $proven[spl_object_id($literal)] = 'literal-comparison';
+                }
+            }
+        }
         foreach ($finder->findInstanceOf($ast, Node\Stmt\Use_::class) as $import) {
             foreach ($import->uses as $use) {
                 $classImport = ($use->type === Node\Stmt\Use_::TYPE_UNKNOWN ? $import->type : $use->type) === Node\Stmt\Use_::TYPE_NORMAL;
@@ -143,7 +189,7 @@ final readonly class Architecture
         }
         foreach ($finder->findInstanceOf($ast, Node\Scalar\String_::class) as $literal) {
             if (preg_match('~^\\\\?(?:[A-Za-z_][A-Za-z0-9_]*\\\\)+[A-Za-z_][A-Za-z0-9_]*$~D', $literal->value) === 1) {
-                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine(), null];
+                $dependencies[] = [ltrim($literal->value, '\\'), $literal->getStartLine(), $proven[spl_object_id($literal)] ?? null];
             }
         }
         foreach (token_get_all($code) as $token) {
@@ -258,7 +304,7 @@ final readonly class Architecture
         $declarations[$key] ??= $this->declarationKind($path, $class);
         $kind = $declarations[$key];
         $matchesProof = match ($proof) {
-            'import' => $kind !== '',
+            'import', 'literal-comparison' => $kind !== '',
             'instanceof' => in_array($kind, ['class', 'interface', 'enum'], true),
             'catch' => $kind === 'class',
             'class_exists' => in_array($kind, ['class', 'enum'], true),
@@ -354,6 +400,36 @@ final readonly class Architecture
         }
 
         return $proven;
+    }
+
+    /** @return array{Node\Name\FullyQualified|Node\Scalar\String_, string}|null */
+    private function literalExistenceOperand(Node\Expr\FuncCall $call): ?array
+    {
+        if ($call->isFirstClassCallable() || count($call->getArgs()) !== 1) {
+            return null;
+        }
+        $kind = $this->nativeExistenceCheck($call);
+        $argument = $call->getArgs()[0];
+        if ($kind === null || $argument->unpack || $argument->byRef || $argument->name !== null) {
+            return null;
+        }
+        $literal = $this->literalClassNameNode($argument->value);
+
+        return $literal === null ? null : [$literal, $kind];
+    }
+
+    private function literalClassNameNode(Node\Expr $expression): Node\Name\FullyQualified|Node\Scalar\String_|null
+    {
+        if ($expression instanceof Node\Scalar\String_) {
+            return $expression;
+        }
+
+        return $expression instanceof Node\Expr\ClassConstFetch && $expression->class instanceof Node\Name\FullyQualified && $expression->name instanceof Node\Identifier && strtolower($expression->name->toString()) === 'class' ? $expression->class : null;
+    }
+
+    private function literalClassName(Node\Name\FullyQualified|Node\Scalar\String_ $node): string
+    {
+        return $node instanceof Node\Name\FullyQualified ? $node->toString() : ltrim($node->value, '\\');
     }
 
     private function nativeExistenceCheck(Node\Expr\FuncCall $call): ?string

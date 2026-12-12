@@ -2285,9 +2285,9 @@ it('resolves only declared optional imports and directly guarded class literals'
         $file = 'packages/client/src/Entry.php';
         $messages = new Architecture($project)->check();
         $unknown = array_values(array_filter($messages, static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
-        expect($unknown)->toHaveCount(8)
-            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ')
-            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':29 ', $file.':30 ', $file.':32 ', $file.':35 ')
+        expect($unknown)->toHaveCount(7)
+            ->and(implode("\n", $unknown))->not->toContain($file.':3 ', $file.':4 ', $file.':5 ', $file.':8 ', $file.':11 ', $file.':23 ', $file.':29 ')
+            ->and(implode("\n", $unknown))->toContain($file.':14 ', $file.':17 ', $file.':20 ', $file.':26 ', $file.':30 ', $file.':32 ', $file.':35 ')
             ->and(implode("\n", $messages))->toContain($file.':5 [feature-private]');
 
         $manifest = $project->manifest('packages/client/composer.json');
@@ -2445,7 +2445,7 @@ it('fails closed on optional target identity collisions and preserves required d
     });
 });
 
-it('retains optional function and constant imports and disables guard proof for goto', function (): void {
+it('retains optional function and constant imports and disables guard propagation for goto', function (): void {
     duneFixture([
         'composer.json' => '{"name":"example/workspace"}',
         'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
@@ -2470,8 +2470,9 @@ it('retains optional function and constant imports and disables guard proof for 
         'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
     ], function (Project $project): void {
         $messages = new Architecture($project)->check();
-        expect($messages)->toHaveCount(6)
-            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'Optional\Driver.')
+        expect($messages)->toHaveCount(5)
+            ->and(implode("\n", $messages))->toContain('Optional\helper.', 'Optional\FLAG.', 'Optional\other.', 'Optional\OTHER.', 'packages/client/src/Entry.php:13 [architecture.dependency.unknown]')
+            ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:9 [architecture.dependency.unknown]')
             ->and(implode("\n", $messages))->not->toContain('packages/client/src/Entry.php:3 [architecture.dependency.unknown] Cannot establish the local dependency context for Optional\Driver.');
     });
 });
@@ -2550,4 +2551,48 @@ it('executes missing literal instanceof and catch operands without loading the o
     $process = new Process([PHP_BINARY, '-n', '-r', $program]);
     expect($process->run())->toBe(0, $process->getErrorOutput())
         ->and(json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR))->toBe([false, true, []]);
+});
+
+it('proves only literal native existence operands and inert strict comparisons', function (): void {
+    duneFixture([
+        'composer.json' => '{"name":"example/workspace"}',
+        'packages/client/composer.json' => '{"name":"example/client","suggest":{"example/optional":"Integration"},"autoload":{"psr-4":{"Client\\\\":"src/"}}}',
+        'packages/client/src/Entry.php' => <<<'PHP'
+            <?php
+            namespace Client;
+            use Optional\Driver;
+            use Optional\Contract;
+            use Optional\Missing;
+            final class Entry {
+                public function run(string $name, object $keys): void {
+                    $exists = \class_exists(Driver::class);
+                    $exists = \class_exists('Optional\\Driver');
+                    $exists = class_exists(Driver::class);
+                    $exists = \class_exists(Contract::class);
+                    $exists = \class_exists(Missing::class);
+                    $exact = \class_exists(Driver::class) ? Driver::class : null;
+                    $sibling = \class_exists(Driver::class) ? Contract::class : null;
+                    $wrong = \class_exists(Driver::class) ? null : Driver::class;
+                    $compare = $name === Driver::class;
+                    $compare = $name !== 'Optional\\Driver';
+                    $match = match ($name) { Driver::class => true, default => false };
+                    $lookup = [Driver::class => true, 'Optional\\Contract' => false][$name] ?? null;
+                    $lookup = $keys[Driver::class];
+                    $assignment = Driver::class;
+                    $load = app(Driver::class);
+                    $loose = $name == Driver::class;
+                    $match = match ($name) { 'other' => Driver::class, default => null };
+                }
+            }
+            PHP,
+        'packages/client/src/Shadow.php' => '<?php namespace Client; function class_exists(string $name): bool { return true; }',
+        'packages/optional/composer.json' => '{"name":"example/optional","autoload":{"psr-4":{"Optional\\\\":"src/"}}}',
+        'packages/optional/src/Driver.php' => '<?php namespace Optional; class Driver {}',
+        'packages/optional/src/Contract.php' => '<?php namespace Optional; interface Contract {}',
+    ], function (Project $project): void {
+        $file = 'packages/client/src/Entry.php';
+        $unknown = implode("\n", array_filter(new Architecture($project)->check(), static fn (string $message): bool => str_contains($message, '[architecture.dependency.unknown]')));
+        expect($unknown)->not->toContain($file.':8 ', $file.':9 ', $file.':13 ', $file.':16 ', $file.':17 ', $file.':18 ', $file.':19 ')
+            ->and($unknown)->toContain($file.':10 ', $file.':11 ', $file.':12 ', $file.':14 ', $file.':15 ', $file.':20 ', $file.':21 ', $file.':22 ', $file.':23 ', $file.':24 ');
+    });
 });
