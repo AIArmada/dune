@@ -19,9 +19,14 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\MariaDbConnection;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\PostgresConnection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Schema\Builder as SchemaBuilder;
+use Illuminate\Database\SQLiteConnection;
+use Illuminate\Database\SqlServerConnection;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Redis\Connections\Connection as RedisConnectionImplementation;
@@ -430,11 +435,11 @@ final class OwnershipRule implements Rule
 
         return in_array($scope->resolveName($node->var->class), [
             Connection::class,
-            \Illuminate\Database\MariaDbConnection::class,
-            \Illuminate\Database\MySqlConnection::class,
-            \Illuminate\Database\PostgresConnection::class,
-            \Illuminate\Database\SQLiteConnection::class,
-            \Illuminate\Database\SqlServerConnection::class,
+            MariaDbConnection::class,
+            MySqlConnection::class,
+            PostgresConnection::class,
+            SQLiteConnection::class,
+            SqlServerConnection::class,
         ], true);
     }
 
