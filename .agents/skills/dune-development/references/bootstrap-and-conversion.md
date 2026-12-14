@@ -61,7 +61,7 @@ bin/dune install
 ```
 Read the published `.agents/skills/dune-development/SKILL.md` and all three references before making runtime changes.
 Native agent-resource publishing runs automatically inside `install` / `sync`:
-- Always manages `<!-- dune:guidelines:start -->` ... `<!-- dune:guidelines:end -->` in `AGENTS.md` and `.agents/skills/dune-development/` (`SKILL.md` + `references/*.md`), preserving consumer text and unrelated skills.
+- Without Laravel Boost, manages `<!-- dune:guidelines:start -->` ... `<!-- dune:guidelines:end -->` in `AGENTS.md` and `.agents/skills/dune-development/` (`SKILL.md` + `references/*.md`), preserving consumer text and unrelated skills. With Boost detected (`boost.json`, `laravel/boost`, or `.ai/guidelines`), Boost is the single writer for guideline files via the package `resources/boost/guidelines/core.blade.php`; `sync` only removes stale standalone Dune blocks outside `<laravel-boost-guidelines>` (never modifying Boost-owned content, even for deselected agents) and `check` verifies exactly one canonical block inside it, failing closed until Boost actually publishes it.
 - Optional `extra.dune.agents` in root `composer.json` (array of `"claude_code"`, `"cursor"`, `"copilot"`) or supported agents in `boost.json` adds `CLAUDE.md`, `.claude/skills/`, `.cursor/skills/`, `.github/skills/`. Deselecting removes obsolete Dune blocks/directories without deleting consumer instructions.
 - Never place unowned files or symlinks inside selected/reserved `dune-development/` or `references/` paths (`doctor`/`sync`/`ci` fail closed).
 

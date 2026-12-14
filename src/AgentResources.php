@@ -24,6 +24,22 @@ final readonly class AgentResources
         'copilot' => '.github/skills',
     ];
 
+    private const array BOOST_GUIDELINE_PATHS = [
+        'amp' => 'AGENTS.md',
+        'antigravity' => 'AGENTS.md',
+        'claude_code' => 'CLAUDE.md',
+        'codex' => 'AGENTS.md',
+        'copilot' => 'AGENTS.md',
+        'cursor' => 'AGENTS.md',
+        'factory' => 'AGENTS.md',
+        'grok_build' => 'AGENTS.md',
+        'junie' => 'AGENTS.md',
+        'kiro' => 'AGENTS.md',
+        'opencode' => 'AGENTS.md',
+        'pi' => 'AGENTS.md',
+        'zed' => 'AGENTS.md',
+    ];
+
     public const array SKILL_REFERENCES = [
         'bootstrap-and-conversion.md',
         'rules-and-remediation.md',
@@ -36,24 +52,32 @@ final readonly class AgentResources
     public function plannedFiles(): array
     {
         $self = ($this->project->manifest()['name'] ?? null) === 'aiarmada/dune';
-        $guideline = self::canonicalGuideline(dirname(__DIR__));
-        if ($self) {
-            $guideline = str_replace('vendor/bin/dune', 'bin/dune', $guideline);
-        }
+        $guideline = $this->projectGuideline();
         $skillResources = self::canonicalSkillResources(dirname(__DIR__));
         if ($self) {
             foreach ($skillResources as $relative => $content) {
                 $skillResources[$relative] = str_replace('vendor/bin/dune', 'bin/dune', $content);
             }
         }
-        $files = ['AGENTS.md' => $this->guideline('AGENTS.md', $guideline)];
+        $boostManaged = $this->boostGuidelinesManaged();
+        $boostPresent = $this->boostPresent();
         $agents = $this->agents();
+        $files = [];
+        if (! $boostManaged) {
+            $files['AGENTS.md'] = $this->guideline('AGENTS.md', $guideline, $boostPresent);
+        } elseif ($this->guidelineExists('AGENTS.md')) {
+            $files['AGENTS.md'] = $this->guideline('AGENTS.md', $guideline, $boostPresent);
+        }
         if (in_array('claude_code', $agents, true)) {
-            $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline);
+            if (! $boostManaged) {
+                $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline, $boostPresent);
+            } elseif ($this->guidelineExists('CLAUDE.md')) {
+                $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline, $boostPresent);
+            }
         } elseif (! $this->project->hasSymlink('CLAUDE.md')) {
             $claude = $this->read('CLAUDE.md');
             if (str_contains($claude, self::START) || str_contains($claude, self::END)) {
-                $remaining = $this->guideline('CLAUDE.md', null);
+                $remaining = $this->guideline('CLAUDE.md', null, $boostPresent);
                 $files['CLAUDE.md'] = trim($remaining) === '' ? null : $remaining;
             }
         }
@@ -94,9 +118,9 @@ final readonly class AgentResources
             }
             $agents[] = $agent;
         }
-        $boost = $this->read('boost.json');
-        if (is_file($this->project->root.'/boost.json')) {
-            $selection = self::agentList(JsonDocument::decodeObject($boost, 'boost.json'), 'Boost agents');
+        $boost = $this->boostConfig();
+        if ($boost !== null) {
+            $selection = self::agentList($boost, 'Boost agents');
             foreach ($selection as $agent) {
                 if (array_key_exists($agent, self::SKILLS)) {
                     $agents[] = $agent;
@@ -105,6 +129,136 @@ final readonly class AgentResources
         }
 
         return array_values(array_unique($agents));
+    }
+
+    public function boostGuidelinesManaged(): bool
+    {
+        return $this->boostPresent() && $this->boostGuidelinesEnabled();
+    }
+
+    private function boostPresent(): bool
+    {
+        if ($this->boostConfig() !== null || is_dir($this->project->root.'/.ai/guidelines')) {
+            return true;
+        }
+        $manifest = $this->project->manifest();
+        foreach (['require', 'require-dev'] as $section) {
+            $packages = $manifest[$section] ?? [];
+            if (is_array($packages) && array_key_exists('laravel/boost', $packages)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function boostGuidelinesEnabled(): bool
+    {
+        $config = $this->boostConfig();
+        if ($config === null || ! property_exists($config, 'guidelines')) {
+            return true;
+        }
+        if (! is_bool($config->guidelines)) {
+            throw new RuntimeException('Boost guidelines must be a boolean.');
+        }
+
+        return $config->guidelines;
+    }
+
+    private function boostConfig(): ?stdClass
+    {
+        $file = $this->project->root.'/boost.json';
+        if (! is_file($file) && ! is_link($file)) {
+            return null;
+        }
+
+        return JsonDocument::decodeObject($this->read('boost.json'), 'boost.json');
+    }
+
+    /** @return array<string, list<string>> */
+    private function boostGuidelineDestinations(): array
+    {
+        $destinations = [];
+        foreach (self::BOOST_GUIDELINE_PATHS as $agent => $path) {
+            if ($agent === 'claude_code' && ! file_exists($this->project->root.'/CLAUDE.md')) {
+                $path = 'AGENTS.md';
+            }
+            $destinations[$path][] = $agent;
+        }
+
+        return $destinations;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function boostGuidelineDrift(): array
+    {
+        if (! $this->boostGuidelinesManaged()) {
+            return [];
+        }
+        $canonical = self::normalizeGuideline($this->projectGuideline());
+        $config = $this->boostConfig();
+        $selected = $config === null ? [] : self::agentList($config, 'Boost agents');
+        $errors = [];
+        $published = false;
+        foreach ($this->boostGuidelineDestinations() as $path => $agents) {
+            $parsed = $this->parseGuideline($path, $this->read($path));
+            if ($parsed['hasBoostBlock']) {
+                $insideCount = 0;
+                $insideCanonical = false;
+                foreach ($parsed['matches'] as $match) {
+                    if ($match['insideBoost']) {
+                        $insideCount++;
+                        $insideCanonical = self::normalizeGuideline($match['block']) === $canonical;
+                    }
+                }
+                if ($insideCount === 1 && $insideCanonical) {
+                    $published = true;
+                } else {
+                    $errors[$path] = $path.': Boost guidelines do not contain exactly one canonical Dune guidelines block; ensure aiarmada/dune is selected in boost.json packages, run php artisan boost:update and review the diff.';
+                }
+
+                continue;
+            }
+            if ($config !== null && array_intersect($agents, $selected) !== []) {
+                $errors[$path] = $path.': Boost guidelines block is missing; run php artisan boost:install or php artisan boost:update and review the diff.';
+            }
+        }
+        if (! $published && ! isset($errors['AGENTS.md'])) {
+            $errors['AGENTS.md'] = $config === null
+                ? 'AGENTS.md: Boost is detected but boost.json is missing, so no canonical Dune guidelines are published; run php artisan boost:install to publish Dune guidelines and review the diff.'
+                : 'AGENTS.md: no canonical Dune guidelines are published in any Boost guideline destination; ensure aiarmada/dune is selected in boost.json packages, run php artisan boost:install or php artisan boost:update and review the diff.';
+        }
+
+        return $errors;
+    }
+
+    private function projectGuideline(): string
+    {
+        $guideline = self::canonicalGuideline(dirname(__DIR__));
+        if (($this->project->manifest()['name'] ?? null) === 'aiarmada/dune') {
+            $guideline = str_replace('vendor/bin/dune', 'bin/dune', $guideline);
+        }
+
+        return $guideline;
+    }
+
+    private function guidelineExists(string $path): bool
+    {
+        $file = $this->project->root.'/'.$path;
+
+        return file_exists($file) || is_link($file) || $this->project->hasSymlink($path);
+    }
+
+    private static function normalizeGuideline(string $content): string
+    {
+        $collapsed = preg_replace('/\n{3,}/', "\n\n", str_replace(["\r\n", "\r"], "\n", trim($content)));
+        if ($collapsed === null) {
+            throw new RuntimeException('Cannot normalize Dune guideline block.');
+        }
+
+        return $collapsed;
     }
 
     private static function objectProperty(stdClass $object, string $key, string $label): stdClass
@@ -257,10 +411,11 @@ final readonly class AgentResources
         return $content;
     }
 
-    private function guideline(string $path, ?string $canonical): string
+    /**
+     * @return array{matches: list<array{block: string, offset: int, insideBoost: bool}>, hasBoostBlock: bool}
+     */
+    private function parseGuideline(string $path, string $content): array
     {
-        $content = $this->read($path);
-        $canonical = $canonical === null ? null : rtrim($canonical);
         $pattern = '~'.preg_quote(self::START, '~').'.*?'.preg_quote(self::END, '~').'~s';
         $count = preg_match_all($pattern, $content, $matches, PREG_OFFSET_CAPTURE);
         if ($count === false || substr_count($content, self::START) !== $count || substr_count($content, self::END) !== $count) {
@@ -271,21 +426,42 @@ final readonly class AgentResources
         if (($boostStart === false) !== ($boostEnd === false) || ($boostStart !== false && $boostEnd !== false && ($boostStart >= $boostEnd || substr_count($content, self::BOOST_START) !== 1 || substr_count($content, self::BOOST_END) !== 1))) {
             throw new RuntimeException('Malformed Boost guideline markers: '.$path);
         }
-        $keep = 0;
-        foreach ($matches[0] as $index => [$block, $offset]) {
+        $parsed = [];
+        foreach ($matches[0] as [$block, $offset]) {
             if (substr_count($block, self::START) !== 1 || substr_count($block, self::END) !== 1) {
                 throw new RuntimeException('Nested Dune guideline markers: '.$path);
             }
+            $insideBoost = false;
             if ($boostStart !== false && $boostEnd !== false && $offset > $boostStart && $offset < $boostEnd) {
                 if ($offset + strlen($block) > $boostEnd) {
                     throw new RuntimeException('Dune guideline crosses Boost boundary: '.$path);
                 }
-                $keep = $index;
+                $insideBoost = true;
             } elseif ($boostStart !== false && $offset < $boostStart && $offset + strlen($block) > $boostStart) {
                 throw new RuntimeException('Dune guideline crosses Boost boundary: '.$path);
             }
+            $parsed[] = ['block' => $block, 'offset' => $offset, 'insideBoost' => $insideBoost];
         }
-        if ($count === 0) {
+
+        return ['matches' => $parsed, 'hasBoostBlock' => $boostStart !== false && $boostEnd !== false];
+    }
+
+    private function guideline(string $path, ?string $canonical, bool $boostPresent): string
+    {
+        $content = $this->read($path);
+        $canonical = $canonical === null ? null : rtrim($canonical);
+        $parsed = $this->parseGuideline($path, $content);
+        $matches = $parsed['matches'];
+        if ($boostPresent && ($this->boostGuidelinesEnabled() || $parsed['hasBoostBlock'] || $canonical === null)) {
+            foreach (array_reverse($matches, true) as $match) {
+                if (! $match['insideBoost']) {
+                    $content = self::removeBlock($content, $match['offset'], strlen($match['block']));
+                }
+            }
+
+            return $content;
+        }
+        if ($matches === []) {
             if ($canonical === null) {
                 return $content;
             }
@@ -293,10 +469,16 @@ final readonly class AgentResources
 
             return $content.$separator.$canonical."\n";
         }
-        foreach (array_reverse($matches[0], true) as $index => [$block, $offset]) {
+        $keep = 0;
+        foreach ($matches as $index => $match) {
+            if ($match['insideBoost']) {
+                $keep = $index;
+            }
+        }
+        foreach (array_reverse($matches, true) as $index => $match) {
             $content = $index === $keep && $canonical !== null
-                ? substr_replace($content, $canonical, $offset, strlen($block))
-                : self::removeBlock($content, $offset, strlen($block));
+                ? substr_replace($content, $canonical, $match['offset'], strlen($match['block']))
+                : self::removeBlock($content, $match['offset'], strlen($match['block']));
         }
 
         return $content;
