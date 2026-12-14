@@ -82,6 +82,20 @@ vendor/bin/dune doctor
 test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test "$(grep -cF '<!-- dune:guidelines:start -->' CLAUDE.md)" = 1
 
+cp boost.json boost-config-before.json
+sha256sum AGENTS.md CLAUDE.md > boost-guidelines-before.txt
+php -r '$c = json_decode(file_get_contents("boost.json"), true, 512, JSON_THROW_ON_ERROR); $c["packages"] = []; file_put_contents("boost.json", json_encode($c, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune doctor; then exit 1; fi
+vendor/bin/dune sync
+sha256sum -c boost-guidelines-before.txt
+cp boost-config-before.json boost.json
+php -r '$c = json_decode(file_get_contents("boost.json"), true, 512, JSON_THROW_ON_ERROR); $c["guidelines"] = false; file_put_contents("boost.json", json_encode($c, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune doctor; then exit 1; fi
+vendor/bin/dune sync
+sha256sum -c boost-guidelines-before.txt
+mv boost-config-before.json boost.json
+vendor/bin/dune doctor
+
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
 test ! -e vendor/aiarmada/dune

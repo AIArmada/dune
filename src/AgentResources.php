@@ -63,18 +63,19 @@ final readonly class AgentResources
         $boostPresent = $this->boostPresent();
         $agents = $this->agents();
         $files = [];
+        $handoffReady = ! $boostManaged || $this->boostGuidelineDrift() === [];
         if (! $boostManaged) {
             $files['AGENTS.md'] = $this->guideline('AGENTS.md', $guideline, $boostPresent);
-        } elseif ($this->guidelineExists('AGENTS.md')) {
+        } elseif ($handoffReady && $this->guidelineExists('AGENTS.md')) {
             $files['AGENTS.md'] = $this->guideline('AGENTS.md', $guideline, $boostPresent);
         }
         if (in_array('claude_code', $agents, true)) {
             if (! $boostManaged) {
                 $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline, $boostPresent);
-            } elseif ($this->guidelineExists('CLAUDE.md')) {
+            } elseif ($handoffReady && $this->guidelineExists('CLAUDE.md')) {
                 $files['CLAUDE.md'] = $this->guideline('CLAUDE.md', $guideline, $boostPresent);
             }
-        } elseif (! $this->project->hasSymlink('CLAUDE.md')) {
+        } elseif ($handoffReady && ! $this->project->hasSymlink('CLAUDE.md')) {
             $claude = $this->read('CLAUDE.md');
             if (str_contains($claude, self::START) || str_contains($claude, self::END)) {
                 $remaining = $this->guideline('CLAUDE.md', null, $boostPresent);
@@ -175,60 +176,90 @@ final readonly class AgentResources
         return JsonDocument::decodeObject($this->read('boost.json'), 'boost.json');
     }
 
-    /** @return array<string, list<string>> */
-    private function boostGuidelineDestinations(): array
+    /**
+     * @param list<string> $selected
+     * @return list<string>
+     */
+    private function boostGuidelineDestinations(array $selected): array
     {
         $destinations = [];
-        foreach (self::BOOST_GUIDELINE_PATHS as $agent => $path) {
+        foreach ($selected as $agent) {
+            $path = self::BOOST_GUIDELINE_PATHS[$agent] ?? throw new RuntimeException('Unresolved Boost guideline destination: '.$agent);
             if ($agent === 'claude_code' && ! file_exists($this->project->root.'/CLAUDE.md')) {
                 $path = 'AGENTS.md';
             }
-            $destinations[$path][] = $agent;
+            $destinations[] = $path;
         }
 
-        return $destinations;
+        return array_values(array_unique($destinations));
     }
 
-    /**
-     * @return array<string, string>
-     */
+    /** @return array<string, string> */
     public function boostGuidelineDrift(): array
     {
-        if (! $this->boostGuidelinesManaged()) {
+        if (! $this->boostPresent()) {
             return [];
         }
-        $canonical = self::normalizeGuideline($this->projectGuideline());
+        if (! $this->boostGuidelinesEnabled()) {
+            return $this->disabledBoostGuidelineDrift();
+        }
+        $remedy = 'run php artisan boost:install or php artisan boost:update and review the diff.';
         $config = $this->boostConfig();
-        $selected = $config === null ? [] : self::agentList($config, 'Boost agents');
+        if ($config === null) {
+            return ['AGENTS.md' => 'AGENTS.md: Boost is detected but boost.json is missing; '.$remedy];
+        }
+        $selected = self::agentList($config, 'Boost agents');
+        $packages = $config->packages ?? null;
+        if (! is_array($packages) || ! array_is_list($packages) || ! in_array('aiarmada/dune', $packages, true)) {
+            return ['AGENTS.md' => 'AGENTS.md: select aiarmada/dune in boost.json packages; '.$remedy];
+        }
+        foreach ($packages as $package) {
+            if (! is_string($package) || trim($package) === '') {
+                return ['AGENTS.md' => 'AGENTS.md: invalid Boost packages selection; '.$remedy];
+            }
+        }
+        if ($selected === [] || array_diff($selected, array_keys(self::BOOST_GUIDELINE_PATHS)) !== []) {
+            return ['AGENTS.md' => 'AGENTS.md: cannot resolve all configured Boost guideline destinations; '.$remedy];
+        }
+        foreach (['config/boost.php', 'bootstrap/cache/config.php'] as $path) {
+            if (str_contains($this->read($path), 'guidelines_path')) {
+                return ['AGENTS.md' => 'AGENTS.md: cannot verify custom Boost guidelines_path configuration without resolving the application configuration ('.$path.').'];
+            }
+        }
+        $canonical = self::normalizeGuideline($this->projectGuideline());
         $errors = [];
-        $published = false;
-        foreach ($this->boostGuidelineDestinations() as $path => $agents) {
+        foreach ($this->boostGuidelineDestinations($selected) as $path) {
             $parsed = $this->parseGuideline($path, $this->read($path));
-            if ($parsed['hasBoostBlock']) {
-                $insideCount = 0;
-                $insideCanonical = false;
-                foreach ($parsed['matches'] as $match) {
-                    if ($match['insideBoost']) {
-                        $insideCount++;
-                        $insideCanonical = self::normalizeGuideline($match['block']) === $canonical;
-                    }
-                }
-                if ($insideCount === 1 && $insideCanonical) {
-                    $published = true;
-                } else {
-                    $errors[$path] = $path.': Boost guidelines do not contain exactly one canonical Dune guidelines block; ensure aiarmada/dune is selected in boost.json packages, run php artisan boost:update and review the diff.';
-                }
+            if (! $parsed['hasBoostBlock']) {
+                $errors[$path] = $path.': Boost guidelines block is missing; '.$remedy;
 
                 continue;
             }
-            if ($config !== null && array_intersect($agents, $selected) !== []) {
-                $errors[$path] = $path.': Boost guidelines block is missing; run php artisan boost:install or php artisan boost:update and review the diff.';
+            $inside = array_values(array_filter($parsed['matches'], static fn (array $match): bool => $match['insideBoost']));
+            if (count($inside) !== 1 || self::normalizeGuideline($inside[0]['block']) !== $canonical) {
+                $errors[$path] = $path.': Boost guidelines do not contain exactly one canonical Dune guidelines block; '.$remedy;
             }
         }
-        if (! $published && ! isset($errors['AGENTS.md'])) {
-            $errors['AGENTS.md'] = $config === null
-                ? 'AGENTS.md: Boost is detected but boost.json is missing, so no canonical Dune guidelines are published; run php artisan boost:install to publish Dune guidelines and review the diff.'
-                : 'AGENTS.md: no canonical Dune guidelines are published in any Boost guideline destination; ensure aiarmada/dune is selected in boost.json packages, run php artisan boost:install or php artisan boost:update and review the diff.';
+
+        return $errors;
+    }
+
+    /** @return array<string, string> */
+    private function disabledBoostGuidelineDrift(): array
+    {
+        $errors = [];
+        foreach (['AGENTS.md', 'CLAUDE.md'] as $path) {
+            if ($path === 'CLAUDE.md' && ! in_array('claude_code', $this->agents(), true) && $this->project->hasSymlink($path)) {
+                continue;
+            }
+            $parsed = $this->parseGuideline($path, $this->read($path));
+            foreach ($parsed['matches'] as $match) {
+                if ($match['insideBoost']) {
+                    $errors[$path] = $path.': Boost guidelines are disabled but a Boost-owned Dune block remains; remove the obsolete Boost block or re-enable Boost guidelines and run php artisan boost:update before dune sync.';
+
+                    break;
+                }
+            }
         }
 
         return $errors;
@@ -452,7 +483,14 @@ final readonly class AgentResources
         $canonical = $canonical === null ? null : rtrim($canonical);
         $parsed = $this->parseGuideline($path, $content);
         $matches = $parsed['matches'];
-        if ($boostPresent && ($this->boostGuidelinesEnabled() || $parsed['hasBoostBlock'] || $canonical === null)) {
+        if ($boostPresent && ! $this->boostGuidelinesEnabled()) {
+            foreach ($matches as $match) {
+                if ($match['insideBoost']) {
+                    return $content;
+                }
+            }
+        }
+        if ($boostPresent && ($this->boostGuidelinesEnabled() || $canonical === null)) {
             foreach (array_reverse($matches, true) as $match) {
                 if (! $match['insideBoost']) {
                     $content = self::removeBlock($content, $match['offset'], strlen($match['block']));

@@ -374,7 +374,7 @@ it('validates canonical reference completeness and rejects symlinked canonical p
     });
 });
 
-it('fails closed when Boost is detected without boost.json until Boost publishes guidelines', function (): void {
+it('preserves standalone guidelines until configured Boost publication is proven', function (): void {
     $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
     duneFixture(duneApp([
         'composer.json' => '{"name":"example/app","require-dev":{"laravel/boost":"^2.0"},"autoload":{"psr-4":{"App\\\\":"app/"}}}',
@@ -383,16 +383,23 @@ it('fails closed when Boost is detected without boost.json until Boost publishes
         $installer = new Installer($project);
         expect(implode("\n", $installer->drift()))->toContain('AGENTS.md', 'boost.json is missing', 'boost:install');
         $installer->install();
-        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe("Consumer policy\n")
-            ->and(substr_count((string) file_get_contents($project->root.'/AGENTS.md'), '<!-- dune:guidelines:start -->'))->toBe(0)
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe("Consumer policy\n\n".(string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php'))
+            ->and(substr_count((string) file_get_contents($project->root.'/AGENTS.md'), '<!-- dune:guidelines:start -->'))->toBe(1)
             ->and(implode("\n", $installer->drift()))->toContain('AGENTS.md', 'boost.json is missing', 'boost:install');
         $before = file_get_contents($project->root.'/AGENTS.md');
         $installer->install();
         expect($installer->changes())->toBe([])
             ->and(file_get_contents($project->root.'/AGENTS.md'))->toBe($before);
         $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
-        file_put_contents($project->root.'/AGENTS.md', duneBoostDocument($canonical, "Consumer policy\n\n", ''));
-        expect($installer->drift())->toBe([]);
+        file_put_contents($project->root.'/AGENTS.md', duneBoostDocument($canonical, "Consumer policy\n\n", '')."\n".$canonical);
+        expect(implode("\n", $installer->drift()))->toContain('boost.json is missing');
+        $before = file_get_contents($project->root.'/AGENTS.md');
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($before);
+        file_put_contents($project->root.'/boost.json', '{"agents":["codex"],"guidelines":true,"packages":["aiarmada/dune"]}');
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe(duneBoostDocument($canonical, "Consumer policy\n\n", ''))
+            ->and($installer->drift())->toBe([]);
     });
 
     duneFixture(duneApp([
@@ -439,7 +446,7 @@ it('flags Boost-selected guideline files that Boost has not written yet', functi
     ]), function (Project $project): void {
         $installer = new Installer($project);
         $installer->install();
-        expect(implode("\n", $installer->drift()))->toContain('AGENTS.md', 'no canonical Dune guidelines are published', 'boost:install');
+        expect(implode("\n", $installer->drift()))->toContain('AGENTS.md', 'cannot resolve all configured Boost guideline destinations', 'boost:install');
     });
 });
 
@@ -498,11 +505,80 @@ it('never modifies existing Boost blocks when Boost guidelines are disabled', fu
     ]), function (Project $project) use ($agents, $claude): void {
         $installer = new Installer($project);
         $installer->install();
-        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($agents)
-            ->and(file_get_contents($project->root.'/CLAUDE.md'))->toBe($claude)
-            ->and(substr_count($agents, 'skip rules'))->toBe(1)
-            ->and($installer->drift())->toBe([]);
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($agents."\n".$canonical)
+            ->and(file_get_contents($project->root.'/CLAUDE.md'))->toBe($claude."\n".$canonical)
+            ->and(implode("\n", $installer->drift()))->toContain('AGENTS.md', 'CLAUDE.md', 'Boost guidelines are disabled');
         $installer->install();
         expect($installer->changes())->toBe([]);
+    });
+});
+
+
+it('rejects historical publication when the current Boost configuration cannot establish ownership', function (string $config, string $diagnostic): void {
+    $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
+    $document = duneBoostDocument($canonical, '', '')."\n".$canonical;
+    duneFixture(duneApp([
+        'boost.json' => $config,
+        'AGENTS.md' => $document,
+    ]), function (Project $project) use ($document, $diagnostic): void {
+        $installer = new Installer($project);
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($document)
+            ->and(implode("\n", $installer->drift()))->toContain($diagnostic);
+    });
+})->with([
+    ['{"agents":["codex"],"packages":[]}', 'select aiarmada/dune'],
+    ['{"agents":["codex"]}', 'select aiarmada/dune'],
+    ['{"agents":["codex"],"packages":["aiarmada/dune",42]}', 'invalid Boost packages'],
+    ['{"agents":["codex","custom-agent"],"packages":["aiarmada/dune"]}', 'cannot resolve all configured Boost guideline destinations'],
+    ['{"agents":[],"packages":["aiarmada/dune"]}', 'cannot resolve all configured Boost guideline destinations'],
+]);
+
+it('preserves standalone blocks until every selected Boost destination is canonical', function (): void {
+    $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
+    $document = duneBoostDocument($canonical, '', '')."\n".$canonical;
+    duneFixture(duneApp([
+        'boost.json' => '{"agents":["codex","claude_code"],"packages":["aiarmada/dune"]}',
+        'AGENTS.md' => $document,
+        'CLAUDE.md' => "Consumer policy\n\n".$canonical,
+    ]), function (Project $project) use ($canonical, $document): void {
+        $installer = new Installer($project);
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($document)
+            ->and(file_get_contents($project->root.'/CLAUDE.md'))->toBe("Consumer policy\n\n".$canonical)
+            ->and(implode("\n", $installer->drift()))->toContain('CLAUDE.md', 'Boost guidelines block is missing');
+        file_put_contents($project->root.'/CLAUDE.md', duneBoostDocument($canonical, "Consumer policy\n\n", ''));
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe(duneBoostDocument($canonical, '', ''))
+            ->and($installer->drift())->toBe([]);
+    });
+});
+
+it('reports unresolved custom Boost paths instead of trusting historical default publication', function (): void {
+    $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
+    $document = duneBoostDocument($canonical, '', '')."\n".$canonical;
+    duneFixture(duneApp([
+        'boost.json' => '{"agents":["codex"],"packages":["aiarmada/dune"]}',
+        'config/boost.php' => '<?php return ["agents" => ["codex" => ["guidelines_path" => "CUSTOM.md"]]];',
+        'AGENTS.md' => $document,
+    ]), function (Project $project) use ($document): void {
+        $installer = new Installer($project);
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($document)
+            ->and(implode("\n", $installer->drift()))->toContain('cannot verify custom Boost guidelines_path');
+    });
+});
+
+it('publishes native guidelines outside a retained Boost block that contains no Dune instructions', function (): void {
+    $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
+    $boost = "<laravel-boost-guidelines>\nOther guidelines\n</laravel-boost-guidelines>\n";
+    duneFixture(duneApp([
+        'boost.json' => '{"agents":["codex"],"guidelines":false}',
+        'AGENTS.md' => $boost,
+    ]), function (Project $project) use ($canonical, $boost): void {
+        $installer = new Installer($project);
+        $installer->install();
+        expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($boost."\n".rtrim($canonical)."\n")
+            ->and($installer->drift())->toBe([]);
     });
 });
