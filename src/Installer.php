@@ -266,11 +266,27 @@ final readonly class Installer
     public function drift(): array
     {
         $errors = $this->project->developmentDependencyErrors();
-        $files = [...$this->managedFiles(), ...new AgentResources($this->project)->plannedFiles()];
+        $agentResources = new AgentResources($this->project);
+        $files = [...$this->managedFiles(), ...$agentResources->plannedFiles()];
         $this->validateDestinations(array_keys($files));
+        $boostDrift = $agentResources->boostGuidelineDrift();
+        $reportedBoost = [];
         foreach ($files as $path => $content) {
-            if ($this->status($path, $content) !== null) {
+            if ($this->status($path, $content) === null) {
+                continue;
+            }
+            if (isset($boostDrift[$path])) {
+                $errors[] = $boostDrift[$path];
+                $reportedBoost[$path] = true;
+            } elseif ($agentResources->boostGuidelinesManaged() && in_array($path, ['AGENTS.md', 'CLAUDE.md'], true)) {
+                $errors[] = $path.': stale standalone Dune guideline block outside the Boost guidelines block; run dune sync and review the diff.';
+            } else {
                 $errors[] = $path.': missing or modified managed configuration; run dune sync and review the diff.';
+            }
+        }
+        foreach ($boostDrift as $path => $message) {
+            if (! isset($reportedBoost[$path])) {
+                $errors[] = $message;
             }
         }
 

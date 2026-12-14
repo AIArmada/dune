@@ -45,10 +45,14 @@ printf '%s\n' '<?php namespace App; final class Probe {}' > app/Probe.php
 export APP_ENV=local APP_KEY="base64:$(php -r 'echo base64_encode(random_bytes(32));')"
 composer install --no-interaction --prefer-dist
 vendor/bin/dune install
-printf '%s\n' '{"agents":["codex"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
+printf '%s\n' '{"agents":["codex","claude_code","cursor","copilot"],"guidelines":true,"skills":["dune-development"],"packages":["aiarmada/dune"],"cloud":false}' > boost.json
 rm -rf .agents/skills/dune-development
 APP_ENV=local APP_DEBUG=true php artisan boost:install --guidelines --skills --no-interaction
 php -r '$content = file_get_contents("AGENTS.md"); if (!preg_match("~<laravel-boost-guidelines>.*?<!-- dune:guidelines:start -->.*?vendor/bin/dune rules.*?<!-- dune:guidelines:end -->.*?</laravel-boost-guidelines>~s", $content)) { exit(1); }'
+test ! -e CLAUDE.md
+test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
+vendor/bin/dune check
+vendor/bin/dune doctor
 test -f .agents/skills/dune-development/SKILL.md
 grep -F '## 1. Post-require bootstrap' .agents/skills/dune-development/SKILL.md
 vendor/bin/dune sync
@@ -60,6 +64,8 @@ cmp .agents/skills/dune-development/references/bootstrap-and-conversion.md vendo
 cmp .agents/skills/dune-development/references/rules-and-remediation.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/rules-and-remediation.md
 cmp .agents/skills/dune-development/references/verification-and-ci.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/verification-and-ci.md
 APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
+vendor/bin/dune check
+vendor/bin/dune doctor
 vendor/bin/dune sync
 vendor/bin/dune doctor
 sha256sum AGENTS.md .agents/skills/dune-development/SKILL.md .agents/skills/dune-development/references/*.md > boost-context-before.txt
@@ -68,6 +74,27 @@ vendor/bin/dune doctor
 sha256sum -c boost-context-before.txt
 test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
+
+printf '%s\n' 'Consumer Claude policy' > CLAUDE.md
+APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction
+vendor/bin/dune check
+vendor/bin/dune doctor
+test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
+test "$(grep -cF '<!-- dune:guidelines:start -->' CLAUDE.md)" = 1
+
+cp boost.json boost-config-before.json
+sha256sum AGENTS.md CLAUDE.md > boost-guidelines-before.txt
+php -r '$c = json_decode(file_get_contents("boost.json"), true, 512, JSON_THROW_ON_ERROR); $c["packages"] = []; file_put_contents("boost.json", json_encode($c, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune doctor; then exit 1; fi
+vendor/bin/dune sync
+sha256sum -c boost-guidelines-before.txt
+cp boost-config-before.json boost.json
+php -r '$c = json_decode(file_get_contents("boost.json"), true, 512, JSON_THROW_ON_ERROR); $c["guidelines"] = false; file_put_contents("boost.json", json_encode($c, JSON_THROW_ON_ERROR));'
+if vendor/bin/dune doctor; then exit 1; fi
+vendor/bin/dune sync
+sha256sum -c boost-guidelines-before.txt
+mv boost-config-before.json boost.json
+vendor/bin/dune doctor
 
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
 APP_ENV=production composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --classmap-authoritative
