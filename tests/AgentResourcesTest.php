@@ -513,7 +513,6 @@ it('never modifies existing Boost blocks when Boost guidelines are disabled', fu
     });
 });
 
-
 it('rejects historical publication when the current Boost configuration cannot establish ownership', function (string $config, string $diagnostic): void {
     $canonical = (string) file_get_contents(dirname(__DIR__).'/resources/boost/guidelines/core.blade.php');
     $document = duneBoostDocument($canonical, '', '')."\n".$canonical;

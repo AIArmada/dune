@@ -177,7 +177,7 @@ final readonly class AgentResources
     }
 
     /**
-     * @param list<string> $selected
+     * @param  list<string>  $selected
      * @return list<string>
      */
     private function boostGuidelineDestinations(array $selected): array
