@@ -502,7 +502,7 @@ it('never modifies existing Boost blocks when Boost guidelines are disabled', fu
         'boost.json' => '{"agents":["codex","claude_code"],"guidelines":false,"packages":["aiarmada/dune"]}',
         'AGENTS.md' => $agents."\n".$canonical,
         'CLAUDE.md' => $claude."\n".$canonical,
-    ]), function (Project $project) use ($agents, $claude): void {
+    ]), function (Project $project) use ($agents, $claude, $canonical): void {
         $installer = new Installer($project);
         $installer->install();
         expect(file_get_contents($project->root.'/AGENTS.md'))->toBe($agents."\n".$canonical)
