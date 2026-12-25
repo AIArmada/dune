@@ -4,7 +4,7 @@ Run `vendor/bin/dune diagnose --json` for live findings, ownership context, perm
 
 ## Agent-first remediation
 
-Locate the exact owning feature and public surface with `inventory` and `feature:context`. Confirmed foreign mutations require correction through the existing owner's public API. Unknown target, operation or caller association evidence requires behavioral verification rather than a code rewrite. Never invent resource ownership, weaken behavior or suppress findings. Tool failures remain blocking. Preserve native Laravel contracts and avoid duplicate abstractions.
+Locate the exact owning feature and public surface with `inventory` and `feature:context`. Confirmed foreign mutations require correction through the existing owner's public API. Unknown target, operation or caller association evidence requires behavioral verification rather than a code rewrite. Never invent resource ownership, weaken behavior or suppress findings. Tool failures remain blocking. Preserve native Laravel contracts and avoid duplicate abstractions. Prefer native Laravel features and APIs unless they hurt performance.
 
 ## Source comment review
 
