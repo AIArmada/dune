@@ -49,6 +49,8 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPStan\Analyser\DependencyTracker;
 use PHPStan\Analyser\Scope;
+use PHPStan\Node\MethodCallableNode;
+use PHPStan\Node\StaticMethodCallableNode;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
@@ -64,6 +66,10 @@ final class OwnershipRule implements Rule
     private const array DB_RECEIVERS = [Model::class, EloquentBuilder::class, Relation::class, QueryBuilder::class, ConnectionInterface::class, DB::class, DatabaseManager::class, CapsuleManager::class, Factory::class];
 
     private const array STORE_RECEIVERS = [Repository::class, Store::class, Filesystem::class, RedisConnectionImplementation::class, RedisConnection::class, RedisManager::class, CacheManager::class, FilesystemManager::class, CacheInterface::class, Cache::class, Storage::class, Redis::class];
+
+    private const array REDIS_RECEIVERS = [RedisConnectionImplementation::class, RedisConnection::class, RedisManager::class, Redis::class];
+
+    private const array REDIS_UNRESOLVED_METHODS = ['save', 'exec'];
 
     private const array SCHEMA_RECEIVERS = [SchemaBuilder::class, Schema::class];
 
@@ -146,6 +152,9 @@ final class OwnershipRule implements Rule
     /** @var array<string, list<Node>> */
     private array $sourceNodes = [];
 
+    /** @var array<string, true> */
+    private array $reportedFirstClass = [];
+
     public function __construct(private readonly ReflectionProvider $reflectionProvider, string $projectRoot)
     {
         $project = new Project($projectRoot);
@@ -165,25 +174,32 @@ final class OwnershipRule implements Rule
      */
     public function processNode(Node $node, Scope $scope): array
     {
-        if ((! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) || $node->isFirstClassCallable()) {
+        $virtualCall = $this->virtualOriginalCall($node);
+        if ($virtualCall !== null) {
+            return $this->firstClassCallFindings($virtualCall, $scope);
+        }
+        if ($node instanceof Node\Expr\FuncCall) {
+            return $this->indirectCallableFindings($node, $scope);
+        }
+        if (! $node instanceof Node\Expr\MethodCall && ! $node instanceof Node\Expr\NullsafeMethodCall && ! $node instanceof Node\Expr\StaticCall) {
             return [];
         }
 
         $method = $this->methodName($node, $scope);
-        if ($method === null || ! in_array($method, [...self::DB_METHODS, ...self::STORE_METHODS, ...self::SCHEMA_METHODS, ...self::SQL_READS, ...self::SQL_EXECUTION], true)) {
+        if ($method === null || ! in_array($method, [...self::DB_METHODS, ...self::STORE_METHODS, ...self::REDIS_UNRESOLVED_METHODS, ...self::SCHEMA_METHODS, ...self::SQL_READS, ...self::SQL_EXECUTION], true)) {
             return [];
         }
-        $file = str_replace('\\', '/', realpath($scope->getFile()) ?: $scope->getFile());
-        if (! str_starts_with($file, $this->projectRoot.'/')) {
-            return [];
-        }
-        $relative = substr($file, strlen($this->projectRoot) + 1);
-        $auxiliary = Project::memberRelativePath($relative, $this->catalogs->members);
-        if (! $this->isInRuntime($relative, $auxiliary) || $this->isExemptMigration($relative, $auxiliary, $scope)) {
+        $relative = $this->runtimeRelativePath($scope);
+        if ($relative === null) {
             return [];
         }
 
         $type = $this->receiverType($node, $scope);
+        if ($node->isFirstClassCallable()) {
+            $redisFirstClass = in_array($method, self::REDIS_UNRESOLVED_METHODS, true) && ($this->isA($type, self::REDIS_RECEIVERS) || $this->isRedisPipelineCall($node, $scope));
+
+            return $redisFirstClass && $this->markFirstClassReported($node, $scope, $method) ? $this->ownershipFindings([], $relative, $scope, unsupportedOperation: true) : [];
+        }
         $connection = $this->isA($type, self::CONNECTION_RECEIVERS);
         $database = $this->isA($type, self::DB_RECEIVERS);
         $store = $this->isA($type, self::STORE_RECEIVERS);
@@ -239,9 +255,15 @@ final class OwnershipRule implements Rule
 
             return $this->ownershipFindings($resource === null ? [] : [$resource], $relative, $scope, $unresolvedConnection, $queryConfirmed && ($model['exact'] ?? true) && $pivot === null && ! $unresolvedConnection, $unsupported, $model['class'] ?? null, $model['configKeys'] ?? [], $pivot);
         }
-        if ($store && in_array($method, self::STORE_METHODS, true)) {
+        $isRedisMethod = in_array($method, self::REDIS_UNRESOLVED_METHODS, true);
+        $redis = $isRedisMethod && $this->isA($type, self::REDIS_RECEIVERS);
+        if (! $redis && $isRedisMethod && $this->isRedisPipelineCall($node, $scope)) {
+            return $this->ownershipFindings([], $relative, $scope, unsupportedOperation: true);
+        }
+        if ($store && (in_array($method, self::STORE_METHODS, true) || $redis)) {
+            $unsupported = in_array($method, self::UNRESOLVED_STORE_METHODS, true) || $redis;
             $resources = [];
-            if (! in_array($method, self::UNRESOLVED_STORE_METHODS, true) && $this->nativeReceiver($type, [...self::STORE_RECEIVERS, CacheRepository::class, FilesystemAdapter::class], $method)) {
+            if (! $unsupported && $this->nativeReceiver($type, [...self::STORE_RECEIVERS, CacheRepository::class, FilesystemAdapter::class], $method)) {
                 $source = $this->literalResource($node, false, $scope);
                 if (in_array($method, ['copytodisk', 'movetodisk'], true)) {
                     $argument = $this->targetArgument($node, 'disk');
@@ -254,7 +276,7 @@ final class OwnershipRule implements Rule
                 }
             }
 
-            return $this->ownershipFindings($resources, $relative, $scope, unsupportedOperation: in_array($method, self::UNRESOLVED_STORE_METHODS, true));
+            return $this->ownershipFindings($resources, $relative, $scope, unsupportedOperation: $unsupported);
         }
 
         return [];
@@ -1291,6 +1313,259 @@ final class OwnershipRule implements Rule
         }
 
         return null;
+    }
+
+    /** @param Scope&DependencyTracker $scope */
+    private function runtimeRelativePath(Scope $scope): ?string
+    {
+        $file = str_replace('\\', '/', realpath($scope->getFile()) ?: $scope->getFile());
+        if (! str_starts_with($file, $this->projectRoot.'/')) {
+            return null;
+        }
+        $relative = substr($file, strlen($this->projectRoot) + 1);
+        $auxiliary = Project::memberRelativePath($relative, $this->catalogs->members);
+        if (! $this->isInRuntime($relative, $auxiliary) || $this->isExemptMigration($relative, $auxiliary, $scope)) {
+            return null;
+        }
+
+        return $relative;
+    }
+
+    private function virtualOriginalCall(Node $node): Node\Expr\MethodCall|Node\Expr\StaticCall|null
+    {
+        if ($node::class !== MethodCallableNode::class && $node::class !== StaticMethodCallableNode::class) {
+            return null;
+        }
+
+        return $node->getOriginalNode();
+    }
+
+    /** @param Scope&DependencyTracker $scope */
+    private function markFirstClassReported(Node $node, Scope $scope, string $method): bool
+    {
+        $key = $scope->getFile().':'.$node->getLine().':'.$method.':'.spl_object_id($node);
+        if (isset($this->reportedFirstClass[$key])) {
+            return false;
+        }
+        $this->reportedFirstClass[$key] = true;
+
+        return true;
+    }
+
+    /**
+     * First-class MethodCall/StaticCall captures are dispatched by PHPStan as
+     * virtual MethodCallableNode/StaticMethodCallableNode wrappers around the
+     * original call node, which carries accurate source positions.
+     *
+     * @param  Scope&DependencyTracker  $scope
+     * @return list<IdentifierRuleError>
+     */
+    private function firstClassCallFindings(Node\Expr\MethodCall|Node\Expr\StaticCall $call, Scope $scope): array
+    {
+        $method = $this->methodName($call, $scope);
+        if ($method === null || ! in_array($method, self::REDIS_UNRESOLVED_METHODS, true)) {
+            return [];
+        }
+        if (! $this->isA($this->receiverType($call, $scope), self::REDIS_RECEIVERS) && ! $this->isRedisPipelineCall($call, $scope)) {
+            return [];
+        }
+        if (! $this->markFirstClassReported($call, $scope, $method)) {
+            return [];
+        }
+        $relative = $this->runtimeRelativePath($scope);
+
+        return $relative === null ? [] : $this->ownershipFindings([], $relative, $scope, unsupportedOperation: true);
+    }
+
+    /** @return array<array-key, Node\Expr>|null */
+    private function literalArrayEntries(Node\Expr\Array_ $array): ?array
+    {
+        $byKey = [];
+        foreach ($array->items as $item) {
+            if ($item->unpack) {
+                $entries = $item->value instanceof Node\Expr\Array_ ? $this->literalArrayEntries($item->value) : null;
+                if ($entries === null) {
+                    return null;
+                }
+                foreach ($entries as $key => $value) {
+                    if (is_string($key)) {
+                        $byKey[$key] = $value;
+                    } elseif (isset($byKey[PHP_INT_MAX])) {
+                        return null;
+                    } else {
+                        $byKey[] = $value;
+                    }
+                }
+
+                continue;
+            }
+            if ($item->key === null) {
+                if (isset($byKey[PHP_INT_MAX])) {
+                    return null;
+                }
+                $byKey[] = $item->value;
+
+                continue;
+            }
+            if ($item->key instanceof Node\Scalar\LNumber) {
+                $literalKey = $item->key->value;
+            } elseif ($item->key instanceof Node\Scalar\DNumber) {
+                $literalKey = (int) $item->key->value;
+            } elseif ($item->key instanceof Node\Expr\UnaryPlus && $item->key->expr instanceof Node\Scalar\LNumber) {
+                $literalKey = $item->key->expr->value;
+            } elseif ($item->key instanceof Node\Expr\UnaryMinus && $item->key->expr instanceof Node\Scalar\LNumber) {
+                $literalKey = -$item->key->expr->value;
+            } elseif ($item->key instanceof Node\Expr\UnaryPlus && $item->key->expr instanceof Node\Scalar\DNumber) {
+                $literalKey = (int) $item->key->expr->value;
+            } elseif ($item->key instanceof Node\Expr\UnaryMinus && $item->key->expr instanceof Node\Scalar\DNumber) {
+                $literalKey = (int) -$item->key->expr->value;
+            } elseif ($item->key instanceof Node\Scalar\String_) {
+                $literalKey = $item->key->value;
+            } elseif ($item->key instanceof Node\Expr\ConstFetch) {
+                $literalKey = match (strtolower(ltrim($item->key->name->toCodeString(), '\\'))) {
+                    'true' => 1,
+                    'false' => 0,
+                    'null' => '',
+                    default => null,
+                };
+                if ($literalKey === null) {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+            $byKey[$literalKey] = $item->value;
+        }
+
+        return $byKey;
+    }
+
+    /** @param Scope&DependencyTracker $scope */
+    private function arrayCallableIsRedis(Node\Expr\Array_ $array, Scope $scope): bool
+    {
+        $byKey = $this->literalArrayEntries($array);
+        if ($byKey === null || count($byKey) !== 2 || ! isset($byKey[0], $byKey[1]) || ! $byKey[1] instanceof Node\Scalar\String_ || ! in_array(strtolower($byKey[1]->value), self::REDIS_UNRESOLVED_METHODS, true)) {
+            return false;
+        }
+        $receiver = $byKey[0];
+        if ($this->isA($scope->getType($receiver), self::REDIS_RECEIVERS) || $this->isRedisPipelineReceiver($receiver, $scope)) {
+            return true;
+        }
+        if ($receiver instanceof Node\Expr\ClassConstFetch && $receiver->class instanceof Node\Name) {
+            return $this->isA(new ObjectType($scope->resolveName($receiver->class)), self::REDIS_RECEIVERS);
+        }
+
+        return $receiver instanceof Node\Scalar\String_ && str_starts_with(ltrim($receiver->value, '\\'), 'Illuminate\\') && $this->isA(new ObjectType(ltrim($receiver->value, '\\')), self::REDIS_RECEIVERS);
+    }
+
+    /**
+     * @param  Scope&DependencyTracker  $scope
+     * @return list<IdentifierRuleError>
+     */
+    private function indirectCallableFindings(Node\Expr\FuncCall $node, Scope $scope): array
+    {
+        $isRedisCallable = false;
+        if ($node->name instanceof Node\Expr\Array_) {
+            $isRedisCallable = $this->arrayCallableIsRedis($node->name, $scope);
+        } elseif ($node->name instanceof Node\Name) {
+            $function = strtolower($node->name->getLast());
+            if (! in_array($function, ['call_user_func', 'call_user_func_array'], true)) {
+                return [];
+            }
+            if (count($node->name->getParts()) > 1 && ! $node->name->isFullyQualified()) {
+                return [];
+            }
+            $namespace = trim($scope->getNamespace() ?? '', '\\');
+            $candidate = $node->name->isFullyQualified() ? strtolower(ltrim($node->name->toCodeString(), '\\')) : ($namespace === '' ? $function : strtolower($namespace.'\\'.$function));
+            if ($node->name->isFullyQualified() && $candidate !== $function) {
+                return [];
+            }
+            $resolvedAttribute = $node->name->getAttribute('resolvedName');
+            $resolved = $resolvedAttribute instanceof Node\Name ? strtolower(ltrim($resolvedAttribute->toCodeString(), '\\')) : null;
+            if ($resolved !== null && $resolved !== $function && $resolved !== $candidate) {
+                return [];
+            }
+            if ($candidate !== $function && $this->reflectionProvider->hasFunction(new Node\Name\FullyQualified($candidate), null)) {
+                return [];
+            }
+            $callback = null;
+            $positional = [];
+            foreach ($node->args as $argument) {
+                if (! $argument instanceof Node\Arg) {
+                    continue;
+                }
+                if ($argument->name !== null && strtolower($argument->name->toString()) === 'callback') {
+                    $callback = $argument->value;
+                } elseif ($argument->name === null) {
+                    $positional[] = $argument->value;
+                }
+            }
+            $callback ??= $positional[0] ?? null;
+            $isRedisCallable = $callback instanceof Node\Expr\Array_ && $this->arrayCallableIsRedis($callback, $scope);
+        }
+        if (! $isRedisCallable) {
+            return [];
+        }
+        $relative = $this->runtimeRelativePath($scope);
+
+        return $relative === null ? [] : $this->ownershipFindings([], $relative, $scope, unsupportedOperation: true);
+    }
+
+    /** @param Scope&DependencyTracker $scope */
+    private function isRedisPipelineReceiver(Node\Expr $receiver, Scope $scope): bool
+    {
+        $current = $receiver;
+        if ($current instanceof Node\Expr\StaticCall && $current->name instanceof Node\Identifier && in_array(strtolower($current->name->toString()), ['multi', 'transaction', 'pipeline'], true) && $current->class instanceof Node\Name) {
+            return $this->isA(new ObjectType($scope->resolveName($current->class)), self::REDIS_RECEIVERS);
+        }
+        while ($current instanceof Node\Expr\MethodCall || $current instanceof Node\Expr\NullsafeMethodCall) {
+            $innerName = $current->name instanceof Node\Identifier ? strtolower($current->name->toString()) : null;
+            if ($innerName !== null && in_array($innerName, ['multi', 'transaction', 'pipeline'], true)) {
+                $base = $current->var;
+                if ($base instanceof Node\Expr\StaticCall && $base->class instanceof Node\Name && $this->isA(new ObjectType($scope->resolveName($base->class)), self::REDIS_RECEIVERS)) {
+                    return true;
+                }
+                if ($this->isA($scope->getType($base), self::REDIS_RECEIVERS)) {
+                    return true;
+                }
+            }
+            $current = $current->var;
+            if ($current instanceof Node\Expr\StaticCall && $current->name instanceof Node\Identifier && in_array(strtolower($current->name->toString()), ['multi', 'transaction', 'pipeline'], true) && $current->class instanceof Node\Name && $this->isA(new ObjectType($scope->resolveName($current->class)), self::REDIS_RECEIVERS)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param Scope&DependencyTracker $scope */
+    private function isRedisPipelineCall(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): bool
+    {
+        if ($node instanceof Node\Expr\StaticCall) {
+            return false;
+        }
+        $current = $node->var;
+        if ($current instanceof Node\Expr\StaticCall && $current->name instanceof Node\Identifier && in_array(strtolower($current->name->toString()), ['multi', 'transaction', 'pipeline'], true) && $current->class instanceof Node\Name && $this->isA(new ObjectType($scope->resolveName($current->class)), self::REDIS_RECEIVERS)) {
+            return true;
+        }
+        while ($current instanceof Node\Expr\MethodCall || $current instanceof Node\Expr\NullsafeMethodCall) {
+            $innerName = $current->name instanceof Node\Identifier ? strtolower($current->name->toString()) : null;
+            if ($innerName !== null && in_array($innerName, ['multi', 'transaction', 'pipeline'], true)) {
+                $base = $current->var;
+                if ($base instanceof Node\Expr\StaticCall && $base->class instanceof Node\Name && $this->isA(new ObjectType($scope->resolveName($base->class)), self::REDIS_RECEIVERS)) {
+                    return true;
+                }
+                if ($this->isA($scope->getType($base), self::REDIS_RECEIVERS)) {
+                    return true;
+                }
+            }
+            $current = $current->var;
+            if ($current instanceof Node\Expr\StaticCall && $current->name instanceof Node\Identifier && in_array(strtolower($current->name->toString()), ['multi', 'transaction', 'pipeline'], true) && $current->class instanceof Node\Name && $this->isA(new ObjectType($scope->resolveName($current->class)), self::REDIS_RECEIVERS)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function receiverType(Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall|Node\Expr\StaticCall $node, Scope $scope): Type

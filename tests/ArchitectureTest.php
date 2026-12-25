@@ -17,28 +17,6 @@ use AIArmada\Dune\VerificationMap;
 use AIArmada\Dune\WorkspaceContexts;
 use Symfony\Component\Process\Process;
 
-function duneFixture(array $files, Closure $test): void
-{
-    $root = sys_get_temp_dir().'/dune-'.bin2hex(random_bytes(8));
-    mkdir($root);
-    try {
-        foreach ($files as $path => $content) {
-            $file = $root.'/'.$path;
-            if (! is_dir(dirname($file))) {
-                mkdir(dirname($file), 0775, true);
-            }
-            file_put_contents($file, $content);
-        }
-        $test(new Project($root));
-    } finally {
-        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
-        foreach ($iterator as $file) {
-            $file->isDir() && ! $file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
-        }
-        rmdir($root);
-    }
-}
-
 function duneOwnershipConfig(Project $project): string
 {
     $coordinates = $project->memberCoordinates($project->memberDirectories());
@@ -2017,6 +1995,124 @@ PHP,
         expect($report['errors'])->toBe([])
             ->and(array_column($messages, 'line'))->toBe([14, 15, 16, 17, 19], $process->getOutput())
             ->and(array_column($messages, 'identifier'))->toBe([...array_fill(0, 4, 'architecture.writeOwner'), 'architecture.writeOwner.unknown']);
+    });
+});
+
+it('classifies direct Redis persistence and queued execution as unresolved store operations', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/RedisWrite.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use Illuminate\Contracts\Redis\Connection as RedisContract;
+use Illuminate\Redis\Connections\Connection as RedisConnection;
+use Illuminate\Redis\RedisManager;
+use Illuminate\Support\Facades\Redis;
+final readonly class RedisWrite
+{
+    public function run(RedisConnection $connection, RedisContract $contract, RedisManager $manager): void
+    {
+        $connection->save();
+        $connection->exec();
+        $contract->save();
+        $contract->exec();
+        $manager->connection()->save();
+        $manager->connection()->exec();
+        Redis::connection()->save();
+        Redis::connection()->exec();
+        Redis::save();
+        Redis::exec();
+        $connection->get('key');
+        Redis::get('key');
+    }
+}
+PHP,
+        'app/Features/Billing/Support/FakeCache.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Support; final class FakeCache extends \\Illuminate\\Cache\\Repository { public function save(): void {} public function exec(): void {} }',
+        'app/Features/Billing/Actions/CacheWrite.php' => '<?php declare(strict_types=1); namespace App\\Features\\Billing\\Actions; use App\\Features\\Billing\\Support\\FakeCache; final readonly class CacheWrite { public function run(FakeCache $cache): void { $cache->save(); $cache->exec(); } }',
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/RedisWrite.php']['messages'] ?? [];
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 10, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column($messages, 'line'))->toBe(range(12, 21), $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(array_fill(0, 10, 'unsupported_operation'))
+            ->and(array_column(array_column($messages, 'metadata'), 'resources'))->toBe(array_fill(0, 10, []))
+            ->and($report['files'][$project->root.'/app/Features/Billing/Actions/CacheWrite.php']['messages'] ?? [])->toBe([]);
+    });
+});
+
+it('classifies chained pipeline, first-class capture and direct array callable Redis execution as unresolved', function (): void {
+    duneFixture(duneApp([
+        'app/Features/Billing/Actions/RedisIndirect.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Actions;
+use Illuminate\Redis\Connections\Connection as RedisConnection;
+use Illuminate\Support\Facades\Redis;
+final readonly class RedisIndirect
+{
+    public function run(RedisConnection $connection, bool $condition): void
+    {
+        $connection->multi()->exec();
+        Redis::multi()->exec();
+        $exec = $connection->exec(...);
+        call_user_func([$connection, 'exec']);
+        call_user_func([Redis::class, 'exec']);
+        call_user_func_array(args: [], callback: [$connection, 'exec']);
+        $cb = $condition ? $connection->exec(...) : Redis::save(...);
+        ($connection->exec(...))();
+        [$connection, 'exec']();
+        $connection->multi()->get('a')->exec();
+        call_user_func_array([$connection, 'exec'], []);
+        Redis::multi()->get('foo')->exec();
+        \App\Features\Billing\Shadow\call_user_func([$connection, 'exec']);
+        call_user_func([1 => 'exec', 0 => $connection]);
+        [$connection->multi(), 'exec']();
+        [0 => $connection, 'exec']();
+        call_user_func(['1' => 'exec', '0' => $connection]);
+        [false => $connection, 'exec']();
+        [\false => $connection, 'exec']();
+        [0 => $connection, 0 => $connection, 'exec']();
+        [0 => $connection, 1 => 'exec', 2 => 'extra']();
+        call_user_func(['-0' => $connection, '1' => 'exec']);
+        [...[1, 2, 3], 0 => $connection, 1 => 'exec']();
+        [...[], $connection, 'exec']();
+        [...[8 => null, 8 => $connection, ...[4 => 'exec']]]();
+        [...['extra' => 1], 0 => $connection, 1 => 'exec']();
+        [...['connection' => $connection], 'exec']();
+        [...($condition ? [] : [1]), 0 => $connection, 1 => 'exec']();
+        $connection->get('key');
+    }
+}
+PHP,
+        'app/Features/Billing/Shadow/RedisShadow.php' => <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace App\Features\Billing\Shadow;
+use Illuminate\Redis\Connections\Connection as RedisConnection;
+function call_user_func(mixed $callback): void {}
+final readonly class RedisShadow
+{
+    public function run(RedisConnection $connection): void
+    {
+        call_user_func([$connection, 'exec']);
+    }
+}
+PHP,
+    ]), function (Project $project): void {
+        new Installer($project)->install();
+        $process = new Process([PHP_BINARY, dirname(__DIR__).'/vendor/bin/phpstan', 'analyse', '--configuration='.duneOwnershipConfig($project), '--autoload-file='.dirname(__DIR__).'/vendor/autoload.php', '--error-format=dune', '--no-progress', 'app'], $project->root);
+        $process->run();
+        $report = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+        $messages = $report['files'][$project->root.'/app/Features/Billing/Actions/RedisIndirect.php']['messages'] ?? [];
+        expect($report['files'][$project->root.'/app/Features/Billing/Shadow/RedisShadow.php']['messages'] ?? [])->toBe([], $process->getOutput());
+        expect($report['errors'])->toBe([])
+            ->and(array_column($messages, 'identifier'))->toBe(array_fill(0, 22, 'architecture.writeOwner.unknown'), $process->getOutput())
+            ->and(array_column($messages, 'line'))->toBe([10, 11, 12, 13, 14, 15, 16, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 33, 34], $process->getOutput())
+            ->and(array_column(array_column($messages, 'metadata'), 'reason'))->toBe(array_fill(0, 22, 'unsupported_operation'));
     });
 });
 
