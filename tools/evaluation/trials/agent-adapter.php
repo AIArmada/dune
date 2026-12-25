@@ -21,9 +21,9 @@ $systemRoot = getenv('SystemRoot');
 if (is_string($systemRoot) && $systemRoot !== '') {
     $environment['SystemRoot'] = $systemRoot;
 }
-$openRouterKey = getenv('OPENROUTER_API_KEY');
-if (is_string($openRouterKey) && $openRouterKey !== '') {
-    $environment['OPENROUTER_API_KEY'] = $openRouterKey;
+$openCodeKey = getenv('OPENCODE_API_KEY');
+if (is_string($openCodeKey) && $openCodeKey !== '') {
+    $environment['OPENCODE_API_KEY'] = $openCodeKey;
 }
 
 $command = match ($alias) {

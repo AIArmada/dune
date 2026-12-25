@@ -1174,9 +1174,9 @@ function runTrials(string $controlInput, string $adapterInput): void
         if (is_string($systemRoot) && $systemRoot !== '') {
             $adapterEnvironment['SystemRoot'] = $systemRoot;
         }
-        $openRouterKey = getenv('OPENROUTER_API_KEY');
-        if (is_string($openRouterKey) && $openRouterKey !== '') {
-            $adapterEnvironment['OPENROUTER_API_KEY'] = $openRouterKey;
+        $openCodeKey = getenv('OPENCODE_API_KEY');
+        if (is_string($openCodeKey) && $openCodeKey !== '') {
+            $adapterEnvironment['OPENCODE_API_KEY'] = $openCodeKey;
         }
         if (regularFileHash($adapterPath, 'evaluation adapter') !== $adapter['adapterHash']) {
             throw new RuntimeException('Evaluation adapter changed during execution before trial '.$id);

@@ -13,9 +13,6 @@ on:
 permissions:
   contents: read
 
-env:
-  OPENCODE_MODEL: openrouter/deepseek/deepseek-v4-flash
-
 jobs:
   measured-trials:
     runs-on: ubuntu-latest
@@ -33,10 +30,10 @@ jobs:
       - name: Require trial credentials
         env:
           MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           missing=0
-          for name in MUSE_API_KEY OPENROUTER_API_KEY; do
+          for name in MUSE_API_KEY OPENCODE_API_KEY; do
             if [ -z "${!name:-}" ]; then
               echo "Missing required secret: $name"
               missing=1
@@ -56,11 +53,15 @@ jobs:
         run: |
           npm install -g opencode-ai
           opencode --version
-      - name: Adapt protocol and adapter to CI model
+      - name: Authenticate OpenCode
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
-          sed -i "s|opencode-go/deepseek-v4.1-flash|${OPENCODE_MODEL}|g" \
-            tools/evaluation/trials/agent-adapter.php \
-            tools/evaluation/trials/protocol.json
+          mkdir -p "$HOME/.local/share/opencode"
+          jq -n --arg key "$OPENCODE_API_KEY" '{"opencode-go": {type: "api", key: $key}}' > "$HOME/.local/share/opencode/auth.json"
+          chmod 600 "$HOME/.local/share/opencode/auth.json"
+      - name: Adapt protocol repetitions
+        run: |
           jq --argjson reps "${{ inputs.repetitions }}" \
             '.sampleSize.repetitions = $reps | .stoppingThresholds.minCompletedTrials = (16 * $reps)' \
             tools/evaluation/trials/protocol.json > "$RUNNER_TEMP/protocol.json"
@@ -73,8 +74,6 @@ jobs:
           muse-ember-1.1 opencode-deepseek-v4.1-flash
           "--protocol=$RUNNER_TEMP/protocol.json"
       - name: Run measured trials
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: >
           php tools/evaluation/run.php run
           "$RUNNER_TEMP/eval/control"
