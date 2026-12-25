@@ -54,7 +54,8 @@ jobs:
           printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
       - name: Install OpenCode
         run: |
-          npm install -g opencode-ai
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
           opencode --version
       - name: Authenticate OpenCode
         env:
