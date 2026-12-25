@@ -40,7 +40,6 @@ $command = match ($alias) {
     'opencode-deepseek-v4.1-flash' => [
         'opencode', 'run',
         '--auto',
-        '--archived',
         '--model', 'opencode-go/deepseek-v4.1-flash',
         $prompt,
     ],
