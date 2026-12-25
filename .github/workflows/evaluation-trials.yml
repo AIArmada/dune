@@ -44,11 +44,14 @@ jobs:
         run: |
           curl -fsSL https://api.meta.ai/muse-launcher.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          cd "$HOME" && muse --trust-workspace --version
+          command -v muse
       - name: Authenticate Muse
         env:
           MUSE_API_KEY: ${{ secrets.META_API_KEY }}
-        run: printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
+        run: |
+          cd "$HOME"
+          unset GITHUB_WORKSPACE
+          printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
       - name: Install OpenCode
         run: |
           npm install -g opencode-ai
