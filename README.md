@@ -87,14 +87,17 @@ php bin/dune install
 composer ci
 ```
 
-The source repository also contains an agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) across separate trial workspaces using pre- and post-execution SHA-256 tree digests. Because the harness invokes the adapter directly with its working directory set to the workspace, external sandboxing (container/VM filesystem and network isolation) must be enforced by the caller or adapter:
+The source repository also contains an agent ablation harness (`tools/evaluation/run.php`) comparing context treatments (`none`, `guideline`, `skill`, `both`) across separate control and trial workspaces. Preparation records harness/source provenance, initial workspace hashes, task/context/test hashes, and optional pre-registered protocol metadata; receipts bind first-attempt state, and scoring runs the gate and oracle in a disposable copy. Local digests and the oracle channel provide accident detection and local channel separation, not adversarial authentication: external container/VM sandboxing (filesystem, network, unprivileged user) must be enforced by the caller or adapter before any real comparative claims. The harness authorizes no credentials or paid trial spend.
 
 ```sh
-php tools/evaluation/run.php prepare /tmp/experiment 5 model-a model-b
-php tools/evaluation/run.php run /tmp/experiment /absolute/path/to/agent-adapter
-php tools/evaluation/run.php score /tmp/experiment
+mkdir -p /tmp/experiment
+php tools/evaluation/run.php prepare /tmp/experiment/control /tmp/experiment/workspaces 5 model-a model-b
+php tools/evaluation/run.php run /tmp/experiment/control /absolute/path/to/agent-adapter
+php tools/evaluation/run.php score /tmp/experiment/control
 ```
 
-See [verification notes](docs/testing-and-ci.md) and run `bash tests/evaluation-smoke.sh` to verify the deterministic evaluation harness locally. (The smoke run exercises harness orchestration only; cross-model efficacy judgments remain out of scope.)
+Control and workspace directories must be new, distinct and not nested; their parent must exist. Receipts use an exact schema bound to the manifest, protocol hash and adapter record — experiments recorded by older harness versions must be re-prepared. When a protocol is registered, its budgets, model snapshot, allowed tools and isolation profile are passed to the adapter via `DUNE_EVAL_*` environment variables and the duration budget bounds the adapter timeout; adapter enforcement of token/tool limits is not independently attested.
+
+Pass `--protocol=<file>` to pre-register model snapshots, tools, budgets, sample size, stopping thresholds and isolation profile (requires clean git provenance unless `--allow-dirty` is supplied for fixture smoke). See [verification notes](docs/testing-and-ci.md) and run `bash tests/evaluation-smoke.sh` to verify the deterministic evaluation harness locally. The reports keep `claimEligibility: false` without external isolation attestation and real independent trials; the smoke run exercises orchestration only and makes no cross-model efficacy claims.
 
 License: [MIT](LICENSE)
