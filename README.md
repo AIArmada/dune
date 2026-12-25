@@ -2,7 +2,7 @@
 
 **Agent-first, deterministic architecture governance for Laravel. Development-only enforcement, explicit ownership, strict testing and native AI agent context (with optional Laravel Boost integration).**
 
-Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel mechanisms where they fit the canonical path. Do not weaken safety or add indirection solely to satisfy a diagnostic. Preserve native behavior; unknown evidence is not a violation.
+Dune is **agent-first**: minimize architectural ambiguity through one canonical implementation path per responsibility, explicit ownership, deterministic discovery and mechanically verifiable rules. Laravel remains the runtime; use native Laravel features and APIs unless they hurt performance. Do not weaken safety or add indirection solely to satisfy a diagnostic. Preserve native behavior; unknown evidence is not a violation.
 
 Dune verifies Laravel applications, standalone packages, modular packages, and Composer monorepos against strict architectural boundaries without adding any runtime dependency to production.
 

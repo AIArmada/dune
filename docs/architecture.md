@@ -1,6 +1,6 @@
 # Architecture
 
-Dune is development-only governance for native Laravel applications and Composer packages. It reduces agent decision space through predictable feature identity, logical ownership, public boundaries, deterministic navigation and verified changes. Laravel owns execution.
+Dune is development-only governance for native Laravel applications and Composer packages. It reduces agent decision space through predictable feature identity, logical ownership, public boundaries, deterministic navigation and verified changes. Laravel owns execution; prefer native Laravel features and APIs unless they hurt performance.
 
 ## What Dune enforces
 
