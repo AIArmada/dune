@@ -29,7 +29,7 @@ jobs:
       - run: composer install --no-interaction --prefer-dist
       - name: Require trial credentials
         env:
-          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
+          MUSE_API_KEY: ${{ secrets.META_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           missing=0
@@ -47,7 +47,7 @@ jobs:
           muse --version
       - name: Authenticate Muse
         env:
-          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
+          MUSE_API_KEY: ${{ secrets.META_API_KEY }}
         run: printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
       - name: Install OpenCode
         run: |
