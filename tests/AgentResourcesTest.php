@@ -21,9 +21,10 @@ it('installs agent context without Boost and preserves consumer instructions', f
         $installer->install();
         $guidelines = file_get_contents($project->root.'/AGENTS.md');
         expect($guidelines)->toStartWith("# Project policy\n\nKeep consumer instructions.\n")
-            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->', 'Composer require alone does not publish agent context', 'vendor/bin/dune ci', 'bootstrap-and-conversion.md', 'Agent-first: minimize architectural ambiguity', 'One canonical path per responsibility')
+            ->toContain('vendor/bin/dune rules', '<!-- dune:guidelines:start -->', 'Composer require alone does not publish agent context', 'vendor/bin/dune ci', 'bootstrap-and-conversion.md', 'Agent-first: minimize architectural ambiguity', 'One canonical path per responsibility', 'Laravel-native first')
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/SKILL.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/SKILL.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/bootstrap-and-conversion.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md'))
+            ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/laravel-native-first.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/laravel-native-first.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/rules-and-remediation.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/rules-and-remediation.md'))
             ->and(file_get_contents($project->root.'/.agents/skills/dune-development/references/verification-and-ci.md'))->toBe(file_get_contents(dirname(__DIR__).'/resources/boost/skills/dune-development/references/verification-and-ci.md'))
             ->and($installer->changes())->toBe([])
@@ -361,7 +362,7 @@ it('validates canonical reference completeness and rejects symlinked canonical p
             copy(dirname(__DIR__).'/resources/boost/skills/dune-development/references/'.$name, $refsDir.'/'.$name);
         }
 
-        expect(array_keys(AgentResources::canonicalSkillResources($pkg)))->toContain('SKILL.md', 'references/verification-and-ci.md');
+        expect(array_keys(AgentResources::canonicalSkillResources($pkg)))->toContain('SKILL.md', 'references/laravel-native-first.md', 'references/verification-and-ci.md');
 
         $missingTarget = $refsDir.'/verification-and-ci.md';
         unlink($missingTarget);

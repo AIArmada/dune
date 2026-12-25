@@ -61,6 +61,7 @@ test "$(grep -cF '<!-- dune:guidelines:start -->' AGENTS.md)" = 1
 test "$(grep -cF 'vendor/bin/dune rules' AGENTS.md)" = 1
 cmp .agents/skills/dune-development/SKILL.md vendor/aiarmada/dune/resources/boost/skills/dune-development/SKILL.md
 cmp .agents/skills/dune-development/references/bootstrap-and-conversion.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/bootstrap-and-conversion.md
+cmp .agents/skills/dune-development/references/laravel-native-first.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/laravel-native-first.md
 cmp .agents/skills/dune-development/references/rules-and-remediation.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/rules-and-remediation.md
 cmp .agents/skills/dune-development/references/verification-and-ci.md vendor/aiarmada/dune/resources/boost/skills/dune-development/references/verification-and-ci.md
 APP_ENV=local APP_DEBUG=true php artisan boost:update --no-interaction

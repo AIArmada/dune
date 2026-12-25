@@ -46,7 +46,7 @@ it('keeps the published rule descriptions and agent remediation aligned with the
         expect($documented)->toBe($expected);
     }
     expect((string) file_get_contents($root.'/AGENTS.md'))->toBe(str_replace('vendor/bin/dune', 'bin/dune', (string) file_get_contents($root.'/resources/boost/guidelines/core.blade.php')));
-    $files = ['SKILL.md', 'references/bootstrap-and-conversion.md', 'references/rules-and-remediation.md', 'references/verification-and-ci.md'];
+    $files = ['SKILL.md', 'references/bootstrap-and-conversion.md', 'references/laravel-native-first.md', 'references/rules-and-remediation.md', 'references/verification-and-ci.md'];
     foreach ($files as $path) {
         expect((string) file_get_contents($root.'/.agents/skills/dune-development/'.$path))->toBe(str_replace('vendor/bin/dune', 'bin/dune', (string) file_get_contents($root.'/resources/boost/skills/dune-development/'.$path)));
     }
