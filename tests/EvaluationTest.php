@@ -49,7 +49,8 @@ it('prepares balanced neutral trials without claiming agent performance', functi
             ->and($report['passRateWilson95'])->toBeNull()
             ->and($report['claimEligibility'])->toBeFalse()
             ->and($report['claimBlockers'])->not->toBeEmpty()
-            ->and($report['missingMeasurements'])->toBe(['telemetry', 'externalIsolationAttestation', 'adapterEnforcementAttestation'])
+            ->and($report['missingMeasurements'])->toBe(ciAttestation() === null ? ['telemetry', 'externalIsolationAttestation', 'adapterEnforcementAttestation'] : ['telemetry', 'adapterEnforcementAttestation'])
+            ->and($report['attestation'])->toBe(ciAttestation())
             ->and($report['outcomes']['unrun'])->toBe(8)
             ->and(is_file($control.'/report.json'))->toBeTrue();
     });
@@ -890,5 +891,64 @@ it('does not leave the oracle fixture worker running when posix_kill is unavaila
         expect($run->getOutput())->toContain('124');
         sleep(4);
         expect(file_exists($marker))->toBeFalse();
+    });
+});
+
+it('records GitHub Actions attestation and drops only the sandbox blocker', function (): void {
+    duneFixture([], function (Project $project): void {
+        $control = $project->root.'/control';
+        $workspaces = $project->root.'/workspaces';
+        prepare($control, $workspaces, 1, ['model-a']);
+        $keys = ['GITHUB_ACTIONS', 'GITHUB_WORKFLOW', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB', 'RUNNER_NAME', 'GITHUB_REPOSITORY', 'GITHUB_SHA'];
+        $saved = [];
+        foreach ($keys as $key) {
+            $saved[$key] = getenv($key);
+            putenv($key);
+        }
+        try {
+            $local = scoreTrials($control);
+            expect($local['attestation'])->toBeNull()
+                ->and($local['claimBlockers'])->toContain('External container or VM sandbox isolation attestation is required for empirical claims.')
+                ->and($local['missingMeasurements'])->toContain('externalIsolationAttestation');
+
+            $values = [
+                'GITHUB_ACTIONS' => 'true',
+                'GITHUB_WORKFLOW' => 'Evaluation trials (measured)',
+                'GITHUB_RUN_ID' => '123456',
+                'GITHUB_RUN_ATTEMPT' => '1',
+                'GITHUB_JOB' => 'measured-trials',
+                'RUNNER_NAME' => 'GitHub Actions 1001',
+                'GITHUB_REPOSITORY' => 'AIArmada/dune',
+                'GITHUB_SHA' => str_repeat('a', 40),
+            ];
+            foreach ($values as $key => $value) {
+                putenv($key.'='.$value);
+            }
+            $attested = scoreTrials($control);
+            expect($attested['attestation'])->toBe([
+                'workflow' => 'Evaluation trials (measured)',
+                'runId' => '123456',
+                'runAttempt' => '1',
+                'job' => 'measured-trials',
+                'runnerName' => 'GitHub Actions 1001',
+                'repository' => 'AIArmada/dune',
+                'sha' => str_repeat('a', 40),
+            ])
+                ->and($attested['claimBlockers'])->not->toContain('External container or VM sandbox isolation attestation is required for empirical claims.')
+                ->and($attested['claimBlockers'])->not->toBeEmpty()
+                ->and($attested['claimEligibility'])->toBeFalse()
+                ->and($attested['missingMeasurements'])->not->toContain('externalIsolationAttestation');
+
+            putenv('RUNNER_NAME');
+            expect(ciAttestation())->toBeNull();
+        } finally {
+            foreach ($saved as $key => $value) {
+                if (is_string($value)) {
+                    putenv($key.'='.$value);
+                } else {
+                    putenv($key);
+                }
+            }
+        }
     });
 });
