@@ -44,7 +44,7 @@ jobs:
         run: |
           curl -fsSL https://api.meta.ai/muse-launcher.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          muse --version
+          cd "$HOME" && muse --trust-workspace --version
       - name: Authenticate Muse
         env:
           MUSE_API_KEY: ${{ secrets.META_API_KEY }}
