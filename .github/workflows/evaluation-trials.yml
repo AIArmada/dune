@@ -30,15 +30,18 @@ jobs:
       - name: Require trial credentials
         env:
           MUSE_API_KEY: ${{ secrets.META_API_KEY }}
+          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           missing=0
-          for name in MUSE_API_KEY OPENCODE_API_KEY; do
-            if [ -z "${!name:-}" ]; then
-              echo "Missing required secret: $name"
-              missing=1
-            fi
-          done
+          if [ -z "${OPENCODE_API_KEY:-}" ]; then
+            echo "Missing required secret: OPENCODE_API_KEY"
+            missing=1
+          fi
+          if [ -z "${MUSE_AUTH_JSON:-}" ] && [ -z "${MUSE_API_KEY:-}" ]; then
+            echo "Missing required Muse credential: set MUSE_AUTH_JSON (CLI login file) or META_API_KEY"
+            missing=1
+          fi
           exit "$missing"
       - name: Install Muse
         run: |
@@ -48,10 +51,17 @@ jobs:
       - name: Authenticate Muse
         env:
           MUSE_API_KEY: ${{ secrets.META_API_KEY }}
+          MUSE_AUTH_JSON: ${{ secrets.MUSE_AUTH_JSON }}
         run: |
           cd "$HOME"
           unset GITHUB_WORKSPACE
-          printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
+          if [ -n "$MUSE_AUTH_JSON" ]; then
+            mkdir -p "$HOME/.config/muse"
+            printf '%s' "$MUSE_AUTH_JSON" > "$HOME/.config/muse/auth.json"
+            chmod 600 "$HOME/.config/muse/auth.json"
+          else
+            printf '%s' "$MUSE_API_KEY" | muse auth set --provider meta --api-key-stdin
+          fi
       - name: Install OpenCode
         run: |
           curl -fsSL https://opencode.ai/install | bash
