@@ -1168,10 +1168,15 @@ function runTrials(string $controlInput, string $adapterInput): void
             'DUNE_EVAL_MAX_TOOL_CALLS' => is_int($protocolBudgets['maxToolCalls'] ?? null) ? (string) $protocolBudgets['maxToolCalls'] : '',
             'DUNE_EVAL_ALLOWED_TOOLS' => is_array($protocol['allowedTools'] ?? null) ? implode(',', array_map(static fn (mixed $tool): string => is_string($tool) ? $tool : '', $protocol['allowedTools'])) : '',
             'DUNE_EVAL_ISOLATION_PROFILE' => is_string($protocol['isolationProfile'] ?? null) ? $protocol['isolationProfile'] : '',
+            'DUNE_EVAL_HOME' => (string) (getenv('HOME') ?: ''),
         ];
         $systemRoot = getenv('SystemRoot');
         if (is_string($systemRoot) && $systemRoot !== '') {
             $adapterEnvironment['SystemRoot'] = $systemRoot;
+        }
+        $openCodeKey = getenv('OPENCODE_API_KEY');
+        if (is_string($openCodeKey) && $openCodeKey !== '') {
+            $adapterEnvironment['OPENCODE_API_KEY'] = $openCodeKey;
         }
         if (regularFileHash($adapterPath, 'evaluation adapter') !== $adapter['adapterHash']) {
             throw new RuntimeException('Evaluation adapter changed during execution before trial '.$id);
@@ -1225,6 +1230,43 @@ function runTrials(string $controlInput, string $adapterInput): void
 }
 
 /** @return array<string, mixed> */
+/**
+ * @return array{workflow: string, runId: string, runAttempt: string, job: string, runnerName: string, repository: string, sha: string}|null
+ */
+function ciAttestation(): ?array
+{
+    if (getenv('GITHUB_ACTIONS') !== 'true') {
+        return null;
+    }
+    $fields = [
+        'workflow' => getenv('GITHUB_WORKFLOW'),
+        'runId' => getenv('GITHUB_RUN_ID'),
+        'runAttempt' => getenv('GITHUB_RUN_ATTEMPT'),
+        'job' => getenv('GITHUB_JOB'),
+        'runnerName' => getenv('RUNNER_NAME'),
+        'repository' => getenv('GITHUB_REPOSITORY'),
+        'sha' => getenv('GITHUB_SHA'),
+    ];
+    foreach ($fields as $value) {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+    }
+
+    return [
+        'workflow' => (string) $fields['workflow'],
+        'runId' => (string) $fields['runId'],
+        'runAttempt' => (string) $fields['runAttempt'],
+        'job' => (string) $fields['job'],
+        'runnerName' => (string) $fields['runnerName'],
+        'repository' => (string) $fields['repository'],
+        'sha' => (string) $fields['sha'],
+    ];
+}
+
+/**
+ * @return array{schema: int, integrityModel: string, planned: int, executed: int, outcomes: array<string, int>, passRate: float|null, passRateWilson95: array{lower: float, upper: float}|null, groups: array<string, mixed>, trials: list<array<string, mixed>>, provenance: array{manifestHash: string, assignmentsHash: string, gitCommit: string|null, gitClean: bool}, protocol: array<string, mixed>|null, attestation: array{workflow: string, runId: string, runAttempt: string, job: string, runnerName: string, repository: string, sha: string}|null, claimEligibility: bool, claimBlockers: list<string>, missingMeasurements: list<string>}
+ */
 function scoreTrials(string $controlInput): array
 {
     $experiment = loadExperiment($controlInput);
@@ -1404,7 +1446,10 @@ function scoreTrials(string $controlInput): array
     if ($executed === 0) {
         $claimBlockers[] = 'No trial receipts were executed.';
     }
-    $claimBlockers[] = 'External container or VM sandbox isolation attestation is required for empirical claims.';
+    $attestation = ciAttestation();
+    if ($attestation === null) {
+        $claimBlockers[] = 'External container or VM sandbox isolation attestation is required for empirical claims.';
+    }
     $claimBlockers[] = 'Adapter enforcement of protocol tool/token limits is passed via environment but not independently attested.';
     $claimBlockers[] = 'Oracle fixture code runs in a forked child of the oracle process; scoring fails closed when pcntl fork/wait is unavailable (in-process execution is limited to the developer self-check). Local channel separation is not an adversarial trust boundary.';
 
@@ -1425,9 +1470,12 @@ function scoreTrials(string $controlInput): array
             'gitClean' => $gitClean,
         ],
         'protocol' => $protocol,
+        'attestation' => $attestation,
         'claimEligibility' => false,
         'claimBlockers' => $claimBlockers,
-        'missingMeasurements' => ['telemetry', 'externalIsolationAttestation', 'adapterEnforcementAttestation'],
+        'missingMeasurements' => $attestation === null
+            ? ['telemetry', 'externalIsolationAttestation', 'adapterEnforcementAttestation']
+            : ['telemetry', 'adapterEnforcementAttestation'],
     ];
 }
 

@@ -1,0 +1,19 @@
+{
+    "modelSnapshots": {
+        "muse-ember-1.1": "muse-ember-1.1",
+        "opencode-deepseek-v4.1-flash": "opencode-go/deepseek-v4.1-flash"
+    },
+    "allowedTools": ["file_read", "file_write", "shell"],
+    "budgets": {
+        "maxTokens": 200000,
+        "maxDurationSeconds": 600,
+        "maxToolCalls": 100
+    },
+    "sampleSize": {
+        "repetitions": 1
+    },
+    "stoppingThresholds": {
+        "minCompletedTrials": 16
+    },
+    "isolationProfile": "local disposable workspaces on forge host; harness env scrub with adapter HOME passthrough for CLI auth; no external sandbox attestation"
+}
