@@ -42,6 +42,7 @@ final readonly class AgentResources
 
     public const array SKILL_REFERENCES = [
         'bootstrap-and-conversion.md',
+        'laravel-native-first.md',
         'rules-and-remediation.md',
         'verification-and-ci.md',
     ];

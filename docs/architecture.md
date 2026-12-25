@@ -2,6 +2,10 @@
 
 Dune is development-only governance for native Laravel applications and Composer packages. It reduces agent decision space through predictable feature identity, logical ownership, public boundaries, deterministic navigation and verified changes. Laravel owns execution; prefer native Laravel features and APIs unless they hurt performance.
 
+## Laravel-native first
+
+The canonical Laravel-native policy ships with the Dune skill in [laravel-native-first.md](../resources/boost/skills/dune-development/references/laravel-native-first.md). Prefer native Laravel APIs and idioms by default, confirm APIs against the installed Laravel major version, avoid reimplementing built-in Laravel facilities with custom or plain-PHP substitutes, keep wrappers thin, and explain any genuinely required non-native deviation in the change description. Native Laravel behavior is valid by default.
+
 ## What Dune enforces
 
 - A class follows its actual Composer PSR-4 mapping. Local namespace resolution is contextual to each Composer installation.
